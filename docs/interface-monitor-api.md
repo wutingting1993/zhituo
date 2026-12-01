@@ -43,7 +43,7 @@
 
 ## POST /api/v1/interface-monitor/refresh
 
-`periodType` 为必填字符串，取值 `day`、`week`、`month`，分别从当天、本周周一、本月第一天开始。`offset` 为整数，默认 0，取值 0 至 4294967295。0 表示当前周期，只更新截至触发时已闭合的 10 分钟桶。正数向历史回退相应周期并更新整个周期。无闭合桶时直接成功。无效周期、偏移或早于 ClickHouse Date 起点的日期返回 `10000`。
+`periodType` 为必填字符串，取值 `day`、`week`、`month`，分别从当天、本周周一、本月第一天开始。`offset` 为整数，默认 0，取值 0 至 4294967295。0 表示当前周期，只更新截至触发时已闭合的桶。接口执行统计使用 10 分钟桶，批量请求统计使用 1 分钟桶。正数向历史回退相应周期并更新整个周期。无闭合桶时直接成功。无效周期、偏移或早于 ClickHouse Date 起点的日期返回 `10000`。
 
 应用通过 MyBatis 和 ClickHouse JDBC 从 `interface_monitor_event` 生成指标和覆盖数据，逐日通过 `INSERT INTO` 直接写入 `interface_monitor_offline_daily`。正式表使用 `ReplicatedReplacingMergeTree()`，以 `(stat_date, bucket_start, row_kind, interface_id, agent_id, metric_scope)` 为覆盖键，重算时整行替换计数、耗时聚合状态和桶内活跃秒计数。上线前先在各分片及查询分布式表应用 [秒级计数列迁移](../database/clickhouse-monitor-second-counts.sql)。仅对原始事件仍完整保留的历史周期调用刷新回填。每个日期先写指标，再写覆盖记录与统计完成时间。数据库操作失败返回 `10006`，已写入的数据保留，可重试同一周期。请求示例为 `{"periodType":"week","offset":1}`，成功响应为 `{"code":200,"message":"成功","data":null,"success":true}`。
 
@@ -134,7 +134,7 @@ summary 和 points 的每项均返回下表字段，计数为非负 int64。buck
 
 本机表结构见 [批量监控迁移](../database/clickhouse-monitor-batch.sql)，其集群名为 local_monitor。部署到其他集群时应采用实际集群名及复制表引擎，并保证同一事件或离线覆盖键写入同一分片。查询使用分布式表后的 FINAL 去重，事件重发及同键重算不会重复累加。
 
-批量分钟统计随现有 refresh 请求生成，只发布已闭合的自然分钟。配置 `BATCH_MONITOR_AVAILABLE_FROM` 为完整采集链路生效后的第一个完整自然分钟，格式为 `yyyy-MM-dd HH:mm:ss.SSS`。默认空字符串时不发布批量覆盖，避免把历史缺少终态的时间误报为空闲。回填前须确认开始和结束事件在该范围完整保留。重算按已有 ReplacingMergeTree 整行替换模式，刷新中可能读到新旧指标，统计失败需重试同一周期。
+批量分钟统计随 refresh 请求生成，并为指定周期内每个已闭合的自然分钟发布覆盖。已刷新的分钟没有批量事件时，计数和吞吐返回 0，耗时及无分母比率返回 null。重算按已有 ReplacingMergeTree 整行替换模式，刷新中可能读到新旧指标，统计失败需重试同一周期。
 
 迁移文件不会启动 Kafka 或发布 Flink 作业。引擎事件映射需同步采用 api-config 项目 sql/flink/interface_monitor_kafka_to_clickhouse.sql 的 BATCH_STARTED/BATCH_FINISHED 映射。若事件被迟到写入已发布分钟，应重算受影响的日期。
 

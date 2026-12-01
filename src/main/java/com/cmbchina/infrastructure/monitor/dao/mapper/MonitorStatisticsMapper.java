@@ -16,12 +16,11 @@ public interface MonitorStatisticsMapper {
     List<MonitorBatchMetric> queryBatchStatistics(MonitorFilter filter);
 
     /** 更新指定日期的批量请求分钟指标。 */
-    void saveBatchMetrics(@Param("statDate") String statDate, @Param("coveredUntil") String coveredUntil,
-            @Param("availableFrom") String availableFrom);
+    void saveBatchMetrics(@Param("statDate") String statDate, @Param("coveredUntil") String coveredUntil);
 
     /** 发布指定日期的批量请求分钟覆盖。 */
     void saveBatchCoverage(@Param("statDate") String statDate, @Param("coveredUntil") String coveredUntil,
-            @Param("availableFrom") String availableFrom, @Param("statisticsCompletedAt") String statisticsCompletedAt);
+            @Param("statisticsCompletedAt") String statisticsCompletedAt);
 
     List<MonitorCoverageRow> queryCoverage(MonitorRange range);
 

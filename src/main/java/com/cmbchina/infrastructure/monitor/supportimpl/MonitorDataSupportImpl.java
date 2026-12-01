@@ -4,7 +4,6 @@ import com.cmbchina.domain.monitor.model.MonitorCoverage;
 import com.cmbchina.domain.monitor.model.MonitorFilter;
 import com.cmbchina.domain.monitor.model.MonitorMetric;
 import com.cmbchina.domain.monitor.model.MonitorBatchMetric;
-import org.springframework.beans.factory.annotation.Value;
 import com.cmbchina.domain.monitor.model.MonitorMetricRow;
 import com.cmbchina.domain.monitor.model.MonitorRange;
 import com.cmbchina.domain.monitor.model.MonitorRefreshCommand;
@@ -38,9 +37,6 @@ import org.springframework.stereotype.Component;
 public class MonitorDataSupportImpl implements MonitorDataSupport {
     private static final int BUCKET_MINUTES = 10;
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSS");
-
-    @Value("${app.monitor.batch-available-from:}")
-    private String batchAvailableFrom;
 
     @Autowired
     private MonitorNameMapper nameMapper;
@@ -83,7 +79,7 @@ public class MonitorDataSupportImpl implements MonitorDataSupport {
                 .effectiveSeconds(row.getEffectiveSeconds()).statisticsCompletedAt(toApiTime(row.getStatisticsCompletedAt())).build();
     }
 
-    /** 按闭合的十分钟桶逐日重算并覆盖写入离线指标。 */
+    /** 按已闭合的十分钟和一分钟桶逐日重算离线指标。 */
     @Override
     public synchronized void refresh(MonitorRefreshCommand request) {
         LocalDateTime now = LocalDateTime.now();
@@ -114,12 +110,9 @@ public class MonitorDataSupportImpl implements MonitorDataSupport {
 
                 statisticsMapper.saveMetrics(statDate, coveredUntil);
                 statisticsMapper.saveCoverage(statDate, coveredUntil, TIME.format(LocalDateTime.now()));
-                if (!batchAvailableFrom.isEmpty()) {
-                    String batchCoveredUntil = TIME.format(nextDay.isBefore(minuteCutoff) ? nextDay : minuteCutoff);
-                    statisticsMapper.saveBatchMetrics(statDate, batchCoveredUntil, batchAvailableFrom);
-                    statisticsMapper.saveBatchCoverage(statDate, batchCoveredUntil, batchAvailableFrom, TIME.format(LocalDateTime.now()));
-                }
-
+                String batchCoveredUntil = TIME.format(nextDay.isBefore(minuteCutoff) ? nextDay : minuteCutoff);
+                statisticsMapper.saveBatchMetrics(statDate, batchCoveredUntil);
+                statisticsMapper.saveBatchCoverage(statDate, batchCoveredUntil, TIME.format(LocalDateTime.now()));
             }
         } catch (DataAccessException error) {
             throw new BusinessException(ResponseEnum.MONITOR_UPSTREAM_ERROR.getCode(), "ClickHouse 监控离线更新失败", error);
