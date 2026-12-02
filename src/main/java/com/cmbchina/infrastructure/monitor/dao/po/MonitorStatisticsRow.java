@@ -32,4 +32,5 @@ public class MonitorStatisticsRow {
     private Double cacheHitRate;
     private Double p95Millis;
     private Double p99Millis;
+    private boolean statisticsConflict;
 }
