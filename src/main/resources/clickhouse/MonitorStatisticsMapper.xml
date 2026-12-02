@@ -1,6 +1,52 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.cmbchina.infrastructure.monitor.dao.mapper.MonitorStatisticsMapper">
+    <sql id="statisticsRange"><![CDATA[
+        stat_date >= toDate(parseDateTime64BestEffort(#{range.startTime}, 3, 'Asia/Shanghai'), 'Asia/Shanghai')
+        AND stat_date < toDate(parseDateTime64BestEffort(#{range.endTime}, 3, 'Asia/Shanghai'), 'Asia/Shanghai')
+        AND bucket_start >= parseDateTime64BestEffort(#{range.startTime}, 3, 'Asia/Shanghai')
+        AND bucket_start < parseDateTime64BestEffort(#{range.endTime}, 3, 'Asia/Shanghai')
+    ]]></sql>
+
+    <sql id="deduplicatedInterfaceMetrics">
+        <![CDATA[
+        SELECT
+            bucket_start, interface_id, agent_id, metric_scope,
+            argMax(metric_row, statistics_time_ms) AS metric,
+            max(statistics_time_ms) = 0 AND uniqExact(toString(metric_row)) > 1 AS statistics_conflict
+        FROM
+        (
+            SELECT
+                stat_date, bucket_start, row_kind, interface_id, agent_id, metric_scope,
+                toUnixTimestamp64Milli(ifNull(statistics_completed_at, toDateTime64(0, 3, 'Asia/Shanghai'))) AS statistics_time_ms,
+                tuple(started_count, success_count, failure_count, timeout_count, cancelled_count,
+                    cache_read_count, cache_hit_count, latency_sample_count, latency_state, second_counts) AS metric_row
+            FROM LQ13_DataGovernance.interface_monitor_offline_daily_all FINAL
+            WHERE row_kind = 'METRIC' AND
+        ]]>
+        <include refid="statisticsRange"/>
+        <![CDATA[
+                AND (#{interfaceId} = '' OR interface_id = #{interfaceId})
+                AND (#{agentId} = '' OR agent_id = #{agentId})
+                AND (toUInt8(#{unattributedOnly}) = 0 OR agent_id = '')
+        )
+        GROUP BY stat_date, bucket_start, row_kind, interface_id, agent_id, metric_scope
+        ]]>
+    </sql>
+
+    <sql id="deduplicatedInterfaceCoverage">
+        <![CDATA[
+        SELECT bucket_start,
+            max(toUnixTimestamp64Milli(ifNull(statistics_completed_at, toDateTime64(0, 3, 'Asia/Shanghai')))) AS completed_at_ms
+        FROM LQ13_DataGovernance.interface_monitor_offline_daily_all FINAL
+        WHERE row_kind = 'COVERAGE' AND
+        ]]>
+        <include refid="statisticsRange"/>
+        <![CDATA[
+        GROUP BY stat_date, bucket_start, row_kind, interface_id, agent_id, metric_scope
+        ]]>
+    </sql>
+
     <select id="queryStatistics" resultType="com.cmbchina.infrastructure.monitor.dao.po.MonitorStatisticsRow">
         <![CDATA[
         SELECT
@@ -31,7 +77,8 @@
             cache_hit_count / nullIf(cache_read_count, 0) AS cache_hit_rate,
             if(total_latency_samples = 0, NULL, latency_quantiles[1]) AS p95_millis,
             if(total_latency_samples = 0, NULL, latency_quantiles[2]) AS p99_millis,
-            total_latency_samples AS latency_sample_count
+            total_latency_samples AS latency_sample_count,
+            statistics_conflict
         FROM
         (
             SELECT
@@ -59,6 +106,7 @@
                 length(throughput.1) AS active_seconds,
                 intDiv(95 * active_seconds + 99, 100) AS percentile_rank,
                 sum(latency_sample_count) AS total_latency_samples,
+                max(statistics_conflict) AS statistics_conflict,
                 quantilesTDigestIfMerge(0.95, 0.99)(latency_state) AS latency_quantiles
             FROM
             (
@@ -66,31 +114,28 @@
                     metric_scope,
                     agent_id,
                     interface_id,
-                    started_count,
-                    success_count,
-                    failure_count,
-                    timeout_count,
-                    cancelled_count,
-                    cache_read_count,
-                    cache_hit_count,
-                    latency_sample_count,
-                    latency_state,
-                    second_counts,
+                    metric.1 AS started_count,
+                    metric.2 AS success_count,
+                    metric.3 AS failure_count,
+                    metric.4 AS timeout_count,
+                    metric.5 AS cancelled_count,
+                    metric.6 AS cache_read_count,
+                    metric.7 AS cache_hit_count,
+                    metric.8 AS latency_sample_count,
+                    metric.9 AS latency_state,
+                    metric.10 AS second_counts,
+                    statistics_conflict,
                     intDiv(toUnixTimestamp64Milli(bucket_start), 1000) AS bucket_epoch_second,
                     toInt64(toUInt32(#{range.bucketSeconds})) * 1000 AS bucket_ms,
                     multiIf(#{groupBy} = 'interface', interface_id, #{groupBy} = 'expert', agent_id, '') AS group_key,
                     if(bucket_ms = 0, toInt64(0),
                         intDiv(toUnixTimestamp64Milli(bucket_start) + 28800000, greatest(bucket_ms, 1))
                             * bucket_ms - 28800000) AS bucket_key
-                FROM LQ13_DataGovernance.interface_monitor_offline_daily_all FINAL
-                WHERE row_kind = 'METRIC'
-                    AND stat_date >= toDate(parseDateTime64BestEffort(#{range.startTime}, 3, 'Asia/Shanghai'), 'Asia/Shanghai')
-                    AND stat_date < toDate(parseDateTime64BestEffort(#{range.endTime}, 3, 'Asia/Shanghai'), 'Asia/Shanghai')
-                    AND bucket_start >= parseDateTime64BestEffort(#{range.startTime}, 3, 'Asia/Shanghai')
-                    AND bucket_start < parseDateTime64BestEffort(#{range.endTime}, 3, 'Asia/Shanghai')
-                    AND (#{interfaceId} = '' OR interface_id = #{interfaceId})
-                    AND (#{agentId} = '' OR agent_id = #{agentId})
-                    AND (toUInt8(#{unattributedOnly}) = 0 OR agent_id = '')
+                FROM (
+        ]]>
+        <include refid="deduplicatedInterfaceMetrics"/>
+        <![CDATA[
+                )
             ) AS metrics
             INNER JOIN
             (
@@ -102,12 +147,11 @@
                     min(bucket_start) AS covered_start_at,
                     max(bucket_start + INTERVAL 10 MINUTE) AS covered_end_at,
                     count() * 600 AS covered_seconds
-                FROM LQ13_DataGovernance.interface_monitor_offline_daily_all FINAL
-                WHERE row_kind = 'COVERAGE'
-                    AND stat_date >= toDate(parseDateTime64BestEffort(#{range.startTime}, 3, 'Asia/Shanghai'), 'Asia/Shanghai')
-                    AND stat_date < toDate(parseDateTime64BestEffort(#{range.endTime}, 3, 'Asia/Shanghai'), 'Asia/Shanghai')
-                    AND bucket_start >= parseDateTime64BestEffort(#{range.startTime}, 3, 'Asia/Shanghai')
-                    AND bucket_start < parseDateTime64BestEffort(#{range.endTime}, 3, 'Asia/Shanghai')
+                FROM (
+        ]]>
+        <include refid="deduplicatedInterfaceCoverage"/>
+        <![CDATA[
+                )
                 GROUP BY coverage_key
             ) AS coverage ON metrics.bucket_key = coverage.coverage_key
             GROUP BY group_key, metric_scope, metrics.bucket_key, coverage.covered_start_at, coverage.covered_end_at, coverage.covered_seconds
@@ -117,26 +161,25 @@
     </select>
 
     <select id="queryCoverage" resultType="com.cmbchina.infrastructure.monitor.dao.po.MonitorCoverageRow">
+        <bind name="range" value="_parameter"/>
         <![CDATA[
         SELECT
             CAST(first_at AS String) AS available_from,
             CAST(last_at AS String) AS available_through,
             effective_seconds,
-            if(isNull(completed_at), NULL,
-                CAST(assumeNotNull(completed_at) AS String)) AS statistics_completed_at
+            CAST(fromUnixTimestamp64Milli(nullIf(publication_ms, 0), 'Asia/Shanghai') AS String) AS statistics_completed_at
         FROM
         (
             SELECT
                 min(bucket_start) AS first_at,
                 max(bucket_start + INTERVAL 10 MINUTE) AS last_at,
                 count() * 600 AS effective_seconds,
-                maxOrNull(statistics_completed_at) AS completed_at
-            FROM LQ13_DataGovernance.interface_monitor_offline_daily_all FINAL
-            WHERE row_kind = 'COVERAGE'
-                AND stat_date >= toDate(parseDateTime64BestEffort(#{startTime}, 3, 'Asia/Shanghai'), 'Asia/Shanghai')
-                AND stat_date < toDate(parseDateTime64BestEffort(#{endTime}, 3, 'Asia/Shanghai'), 'Asia/Shanghai')
-                AND bucket_start >= parseDateTime64BestEffort(#{startTime}, 3, 'Asia/Shanghai')
-                AND bucket_start < parseDateTime64BestEffort(#{endTime}, 3, 'Asia/Shanghai')
+                max(completed_at_ms) AS publication_ms
+            FROM (
+        ]]>
+        <include refid="deduplicatedInterfaceCoverage"/>
+        <![CDATA[
+            )
             GROUP BY if(toUInt32(#{bucketSeconds}) = 0, toInt64(0),
                 intDiv(toUnixTimestamp64Milli(bucket_start) + 28800000, greatest(toInt64(toUInt32(#{bucketSeconds})) * 1000, 1)))
         )
@@ -159,7 +202,7 @@
                 intDiv(toUnixTimestamp64Milli(occurred_at) + 28800000, 600000) * 600000 - 28800000, 'Asia/Shanghai'
             ) AS metric_bucket_start,
             'METRIC',
-            NULL,
+            parseDateTime64BestEffort(#{statisticsCompletedAt}, 3, 'Asia/Shanghai'),
             interface_id,
             agent_id,
             metric_scope,
@@ -225,47 +268,66 @@
         ]]>
     </insert>
 
-    <sql id="batchExpertRange"><![CDATA[
-        stat_date >= toDate(parseDateTime64BestEffort(#{range.startTime}, 3, 'Asia/Shanghai'), 'Asia/Shanghai')
-        AND stat_date < toDate(parseDateTime64BestEffort(#{range.endTime}, 3, 'Asia/Shanghai'), 'Asia/Shanghai')
-        AND bucket_start >= parseDateTime64BestEffort(#{range.startTime}, 3, 'Asia/Shanghai')
-        AND bucket_start < parseDateTime64BestEffort(#{range.endTime}, 3, 'Asia/Shanghai')
-]]></sql>
+    <sql id="deduplicatedBatchRows">
+        <![CDATA[
+        SELECT
+            bucket_start, row_kind, agent_id,
+            max(statistics_time_ms) AS completed_at_ms,
+            argMax(metric_row, statistics_time_ms) AS metric,
+            row_kind = 'METRIC' AND completed_at_ms = 0 AND uniqExact(toString(metric_row)) > 1 AS statistics_conflict
+        FROM
+        (
+            SELECT
+                stat_date, bucket_start, row_kind, entrypoint, agent_id,
+                toUnixTimestamp64Milli(ifNull(statistics_completed_at, toDateTime64(0, 3, 'Asia/Shanghai'))) AS statistics_time_ms,
+                tuple(started_count, success_count, partial_failure_count, failure_count, cancelled_count,
+                    latency_sum_millis, latency_sample_count, latency_state) AS metric_row
+            FROM LQ13_DataGovernance.interface_monitor_batch_minute_all FINAL
+            WHERE
+        ]]>
+        <include refid="statisticsRange"/>
+        <![CDATA[
+                AND (row_kind = 'COVERAGE' OR
+                    (row_kind = 'METRIC' AND (#{agentId} = '' OR agent_id = #{agentId})
+                        AND (toUInt8(#{unattributedOnly}) = 0 OR agent_id = '')))
+        )
+        GROUP BY stat_date, bucket_start, row_kind, entrypoint, agent_id
+        ]]>
+    </sql>
 
     <select id="queryBatchStatistics" resultType="com.cmbchina.domain.monitor.model.MonitorBatchMetric">
         <choose>
             <when test="groupBy == 'expert'">
                 SELECT agent_id AS group_key,
-                    sum(started_count) AS started_count,
-                    sum(success_count) AS success_count,
-                    sum(partial_failure_count) AS partial_failure_count,
-                    sum(failure_count) AS failure_count,
-                    sum(cancelled_count) AS cancelled_count,
+                    max(statistics_conflict) AS statistics_conflict,
+                    sum(metric.1) AS started_count,
+                    sum(metric.2) AS success_count,
+                    sum(metric.3) AS partial_failure_count,
+                    sum(metric.4) AS failure_count,
+                    sum(metric.5) AS cancelled_count,
                     success_count + partial_failure_count + failure_count AS completed_count,
-                    sum(latency_sample_count) AS latency_sample_count,
-                    sum(latency_sum_millis) / nullIf(latency_sample_count, 0) AS average_millis,
-                    if(latency_sample_count = 0, NULL,
-                quantilesTDigestIfMerge(0.95, 0.99)(latency_state)[1]) AS p95_millis,
+                    sum(metric.7) AS latency_sample_count,
+                    sum(metric.6) / nullIf(latency_sample_count, 0) AS average_millis,
+                    if(latency_sample_count = 0, NULL, quantilesTDigestIfMerge(0.95, 0.99)(metric.8)[1]) AS p95_millis,
                     partial_failure_count / nullIf(completed_count, 0) AS partial_failure_rate,
                     failure_count / nullIf(completed_count, 0) AS failure_rate
-                FROM LQ13_DataGovernance.interface_monitor_batch_minute_all FINAL
-                WHERE row_kind = 'METRIC' AND <include refid="batchExpertRange"/>
-                    AND (#{agentId} = '' OR agent_id = #{agentId})
-                    AND (toUInt8(#{unattributedOnly}) = 0 OR agent_id = '')
-                    AND bucket_start IN (
+                FROM (<include refid="deduplicatedBatchRows"/>)
+                WHERE row_kind = 'METRIC'
+                    AND bucket_start GLOBAL IN (
                         SELECT bucket_start FROM LQ13_DataGovernance.interface_monitor_batch_minute_all FINAL
-                        WHERE row_kind = 'COVERAGE' AND <include refid="batchExpertRange"/>
+                        WHERE row_kind = 'COVERAGE' AND <include refid="statisticsRange"/>
                     )
                 GROUP BY agent_id
                 ORDER BY started_count DESC, agent_id
-                    </when>
+            </when>
             <otherwise>
         <![CDATA[
         SELECT
             CAST(min(minute_at) AS String) AS bucket_start,
             CAST(max(minute_at + INTERVAL 1 MINUTE) AS String) AS bucket_end,
             count() * 60 AS effective_seconds,
-            CAST(max(statistics_completed_at) AS String) AS statistics_completed_at,
+            max(statistics_conflict) AS statistics_conflict,
+            CAST(fromUnixTimestamp64Milli(nullIf(max(completed_at_ms), 0), 'Asia/Shanghai') AS String) AS statistics_completed_at,
             sum(started_count) AS started_count,
             sum(success_count) AS success_count,
             sum(partial_failure_count) AS partial_failure_count,
@@ -285,23 +347,21 @@
         (
             SELECT
                 bucket_start AS minute_at,
-                max(statistics_completed_at) AS statistics_completed_at,
-                sum(started_count) AS started_count,
-                sum(success_count) AS success_count,
-                sum(partial_failure_count) AS partial_failure_count,
-                sum(failure_count) AS failure_count,
-                sum(cancelled_count) AS cancelled_count,
-                sum(latency_sum_millis) AS latency_sum_millis,
-                sum(latency_sample_count) AS latency_sample_count,
-                quantilesTDigestIfMergeState(0.95, 0.99)(latency_state) AS latency_state
-            FROM LQ13_DataGovernance.interface_monitor_batch_minute_all FINAL
-            WHERE stat_date >= toDate(parseDateTime64BestEffort(#{range.startTime}, 3, 'Asia/Shanghai'), 'Asia/Shanghai')
-                AND stat_date < toDate(parseDateTime64BestEffort(#{range.endTime}, 3, 'Asia/Shanghai'), 'Asia/Shanghai')
-                AND bucket_start >= parseDateTime64BestEffort(#{range.startTime}, 3, 'Asia/Shanghai')
-                AND bucket_start < parseDateTime64BestEffort(#{range.endTime}, 3, 'Asia/Shanghai')
-                AND (row_kind = 'COVERAGE' OR
-                    (row_kind = 'METRIC' AND (#{agentId} = '' OR agent_id = #{agentId})
-                        AND (toUInt8(#{unattributedOnly}) = 0 OR agent_id = '')))
+                maxIf(completed_at_ms, row_kind = 'COVERAGE') AS completed_at_ms,
+                max(statistics_conflict) AS statistics_conflict,
+                sum(metric.1) AS started_count,
+                sum(metric.2) AS success_count,
+                sum(metric.3) AS partial_failure_count,
+                sum(metric.4) AS failure_count,
+                sum(metric.5) AS cancelled_count,
+                sum(metric.6) AS latency_sum_millis,
+                sum(metric.7) AS latency_sample_count,
+                quantilesTDigestIfMergeState(0.95, 0.99)(metric.8) AS latency_state
+            FROM (
+        ]]>
+        <include refid="deduplicatedBatchRows"/>
+        <![CDATA[
+            )
             GROUP BY bucket_start
             HAVING countIf(row_kind = 'COVERAGE') > 0
         )
@@ -324,7 +384,7 @@
             toDate(#{statDate}),
             toDateTime64(toStartOfMinute(occurred_at), 3, 'Asia/Shanghai') AS minute_start,
             'METRIC',
-            NULL,
+            parseDateTime64BestEffort(#{statisticsCompletedAt}, 3, 'Asia/Shanghai'),
             entrypoint,
             agent_id,
             countIf(event_phase = 'START'),
@@ -340,7 +400,6 @@
                 event_phase = 'FINISH' AND outcome IN ('SUCCESS', 'PARTIAL_FAILURE', 'FAILURE') AND isNotNull(elapsed_millis))
         FROM LQ13_DataGovernance.interface_monitor_batch_event_all FINAL
         WHERE occurred_date = toDate(#{statDate})
-            AND occurred_at >= parseDateTime64BestEffort(#{availableFrom}, 3, 'Asia/Shanghai')
             AND minute_start + INTERVAL 1 MINUTE <= parseDateTime64BestEffort(#{coveredUntil}, 3, 'Asia/Shanghai')
         GROUP BY minute_start, entrypoint, agent_id
         ]]>
@@ -363,8 +422,7 @@
             toUInt64(0), toUInt64(0),
             quantilesTDigestIfState(0.95, 0.99)(toUInt64(0), toUInt8(0))
         FROM numbers(1440)
-        WHERE minute_start >= parseDateTime64BestEffort(#{availableFrom}, 3, 'Asia/Shanghai')
-            AND minute_start + INTERVAL 1 MINUTE <= parseDateTime64BestEffort(#{coveredUntil}, 3, 'Asia/Shanghai')
+        WHERE minute_start + INTERVAL 1 MINUTE <= parseDateTime64BestEffort(#{coveredUntil}, 3, 'Asia/Shanghai')
         GROUP BY minute_start
         ]]>
     </insert>

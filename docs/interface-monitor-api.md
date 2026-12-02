@@ -14,7 +14,7 @@
 | unattributedOnly | boolean | 默认 false，查询未归属调用。与 `agentId` 互斥 |
 | bucketSeconds | integer | 默认 0，返回整个区间。正数须为 600 的倍数 |
 
-日期按服务本地日期校验，最早为当天向前推六个自然月。服务通过 MyBatis 和 ClickHouse JDBC 查询 `LQ13_DataGovernance.interface_monitor_offline_daily_all`，按 `stat_date` 过滤分区，通过表名后的 `FINAL` 对底层替换表去重（兼容 ClickHouse 22.3），再聚合统计和覆盖记录。自定义日期的截止边界为结束日期次日零点。接口、专家名称按聚合键批量查询同一个 MySQL 库的 `api_interface`、`operation_task`。
+日期按服务本地日期校验，最早为当天向前推六个自然月。服务通过 MyBatis 和 ClickHouse JDBC 查询 `LQ13_DataGovernance.interface_monitor_offline_daily_all`，按 `stat_date` 过滤分区。接口执行和上游调用的指标及覆盖行均按 `(stat_date, bucket_start, row_kind, interface_id, agent_id, metric_scope)` 全局去重后再汇总。同键指标取已有 `statistics_completed_at` 最新的完整记录，覆盖行只计一次。历史同键指标无时间且内容冲突时返回 `10006`，应使用完整明细重算所选日期。此规则同样适用于总览、列表、排行、趋势、详情和专家执行对比。自定义日期的截止边界为结束日期次日零点。接口、专家名称按聚合键批量查询同一个 MySQL 库的 `api_interface`、`operation_task`。
 
 `data` 包含以下字段。
 
@@ -43,9 +43,9 @@
 
 ## POST /api/v1/interface-monitor/refresh
 
-`periodType` 为必填字符串，取值 `day`、`week`、`month`，分别从当天、本周周一、本月第一天开始。`offset` 为整数，默认 0，取值 0 至 4294967295。0 表示当前周期，只更新截至触发时已闭合的 10 分钟桶。正数向历史回退相应周期并更新整个周期。无闭合桶时直接成功。无效周期、偏移或早于 ClickHouse Date 起点的日期返回 `10000`。
+`periodType` 为必填字符串，取值 `day`、`week`、`month`，分别从当天、本周周一、本月第一天开始。`offset` 为整数，默认 0，取值 0 至 4294967295。0 表示当前周期，只更新截至触发时已闭合的桶。接口执行统计使用 10 分钟桶，批量请求统计使用 1 分钟桶。正数向历史回退相应周期并更新整个周期。无闭合桶时直接成功。无效周期、偏移或早于 ClickHouse Date 起点的日期返回 `10000`。
 
-应用通过 MyBatis 和 ClickHouse JDBC 从 `interface_monitor_event` 生成指标和覆盖数据，逐日通过 `INSERT INTO` 直接写入 `interface_monitor_offline_daily`。正式表使用 `ReplicatedReplacingMergeTree()`，以 `(stat_date, bucket_start, row_kind, interface_id, agent_id, metric_scope)` 为覆盖键，重算时整行替换计数、耗时聚合状态和桶内活跃秒计数。上线前先在各分片及查询分布式表应用 [秒级计数列迁移](../database/clickhouse-monitor-second-counts.sql)。仅对原始事件仍完整保留的历史周期调用刷新回填。每个日期先写指标，再写覆盖记录与统计完成时间。数据库操作失败返回 `10006`，已写入的数据保留，可重试同一周期。请求示例为 `{"periodType":"week","offset":1}`，成功响应为 `{"code":200,"message":"成功","data":null,"success":true}`。
+应用通过 MyBatis 和 ClickHouse JDBC 从 `interface_monitor_event` 生成指标和覆盖数据，逐日通过 `INSERT INTO` 直接写入 `interface_monitor_offline_daily`。正式表使用 `ReplicatedReplacingMergeTree()`，以 `(stat_date, bucket_start, row_kind, interface_id, agent_id, metric_scope)` 为覆盖键，重算时整行替换计数、耗时聚合状态和桶内活跃秒计数。上线前先在各分片及查询分布式表应用 [秒级计数列迁移](../database/clickhouse-monitor-second-counts.sql)。普通接口刷新读取连接节点的原始事件表，须确认该数据源覆盖要重算范围内的完整事件。每个日期先写指标并把计算开始时间填入已有 `statistics_completed_at`，再写覆盖和实际完成时间。数据库操作失败返回 `10006`，已写入的数据保留，可重试同一周期。请求示例为 `{"periodType":"week","offset":1}`，成功响应为 `{"code":200,"message":"成功","data":null,"success":true}`。
 
 生产环境使用 `CLICKHOUSE_JDBC_URL`、`CLICKHOUSE_USER`、`CLICKHOUSE_PASSWORD` 配置读写账号。JDBC 需指向可写的 ClickHouse 节点，正式表须是查询表 `interface_monitor_offline_daily_all` 的数据来源。同一覆盖键的写入必须路由到相同分片。刷新在单个实例内串行执行，部署时须保证只有一个刷新执行方。当前表未配置版本列，按写入顺序替换。刷新过程中可能读到新旧混合数据，失败后须重试。本方案按原始事件持续追加的口径运行，历史事件删除或改变接口、专家归属需要额外处理旧分组。Mock 联调时设置 `APP_MONITOR_MOCK_ENABLED=true`。
 
@@ -132,9 +132,9 @@ summary 和 points 的每项均返回下表字段，计数为非负 int64。buck
 
 ### 迁移和数据覆盖
 
-本机表结构见 [批量监控迁移](../database/clickhouse-monitor-batch.sql)，其集群名为 local_monitor。部署到其他集群时应采用实际集群名及复制表引擎，并保证同一事件或离线覆盖键写入同一分片。查询使用分布式表后的 FINAL 去重，事件重发及同键重算不会重复累加。
+本机表结构见 [批量监控建表脚本](../database/clickhouse-monitor-batch.sql)，其集群名为 local_monitor。批量刷新从分布式原始事件表计算全量结果，写入 `CLICKHOUSE_JDBC_URL` 所连节点的本地 `interface_monitor_batch_minute`。`batch-metrics` 和 `experts` 从 `interface_monitor_batch_minute_all` 读取，按 `(stat_date, bucket_start, row_kind, entrypoint, agent_id)` 全局去重，再汇总计数与耗时。覆盖行只计一次，指标行按已有 `statistics_completed_at` 选时间最新的完整记录。刷新时将指标开始计算的时间写入该字段，页面统计完成时间仍来自覆盖行。
 
-批量分钟统计随现有 refresh 请求生成，只发布已闭合的自然分钟。配置 `BATCH_MONITOR_AVAILABLE_FROM` 为完整采集链路生效后的第一个完整自然分钟，格式为 `yyyy-MM-dd HH:mm:ss.SSS`。默认空字符串时不发布批量覆盖，避免把历史缺少终态的时间误报为空闲。回填前须确认开始和结束事件在该范围完整保留。重算按已有 ReplacingMergeTree 整行替换模式，刷新中可能读到新旧指标，统计失败需重试同一周期。
+批量分钟统计随 refresh 请求生成，并为指定周期内每个已闭合的自然分钟发布覆盖。已刷新的分钟没有批量事件时，计数和吞吐返回 0，耗时及无分母比率返回 null。重算按已有 ReplacingMergeTree 整行替换模式，刷新中可能读到新旧指标，统计失败需重试同一周期。历史同键指标无时间且内容有冲突时，查询返回 `10006`，应使用新版刷新从完整原始事件重算受影响日期。
 
 迁移文件不会启动 Kafka 或发布 Flink 作业。引擎事件映射需同步采用 api-config 项目 sql/flink/interface_monitor_kafka_to_clickhouse.sql 的 BATCH_STARTED/BATCH_FINISHED 映射。若事件被迟到写入已发布分钟，应重算受影响的日期。
 
