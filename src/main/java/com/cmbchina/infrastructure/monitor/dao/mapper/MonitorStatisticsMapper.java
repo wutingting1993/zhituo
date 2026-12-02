@@ -16,7 +16,8 @@ public interface MonitorStatisticsMapper {
     List<MonitorBatchMetric> queryBatchStatistics(MonitorFilter filter);
 
     /** 更新指定日期的批量请求分钟指标。 */
-    void saveBatchMetrics(@Param("statDate") String statDate, @Param("coveredUntil") String coveredUntil);
+    void saveBatchMetrics(@Param("statDate") String statDate, @Param("coveredUntil") String coveredUntil,
+            @Param("statisticsCompletedAt") String statisticsCompletedAt);
 
     /** 发布指定日期的批量请求分钟覆盖。 */
     void saveBatchCoverage(@Param("statDate") String statDate, @Param("coveredUntil") String coveredUntil,
@@ -24,7 +25,8 @@ public interface MonitorStatisticsMapper {
 
     List<MonitorCoverageRow> queryCoverage(MonitorRange range);
 
-    void saveMetrics(@Param("statDate") String statDate, @Param("coveredUntil") String coveredUntil);
+    void saveMetrics(@Param("statDate") String statDate, @Param("coveredUntil") String coveredUntil,
+            @Param("statisticsCompletedAt") String statisticsCompletedAt);
 
     void saveCoverage(@Param("statDate") String statDate, @Param("coveredUntil") String coveredUntil,
             @Param("statisticsCompletedAt") String statisticsCompletedAt);
