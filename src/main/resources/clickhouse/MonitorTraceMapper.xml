@@ -43,35 +43,14 @@
             <if test="cursor != null">
                 AND (occurred_at, batch_id) &lt; (toDateTime64(#{cursor.startedAt}, 3, 'Asia/Shanghai'), #{cursor.batchId})
             </if>
-            <if test="ruleId != null or interfaceIds != null or errorCode != null or errorMessage != null">
+            <if test="interfaceIds != null or errorCode != null or errorMessage != null">
                 AND batch_id GLOBAL IN
                 (
-                    SELECT batch_id FROM LQ13_DataGovernance.interface_monitor_rule_event_all FINAL
-                    WHERE <include refid="searchPeriod"/>
-                    <if test="ruleId != null">AND rule_id = #{ruleId}</if>
-                    <include refid="errorMatch"/>
-                    <if test="interfaceIds != null">
-                        AND (batch_id, query_index) GLOBAL IN
-                        (
-                            SELECT batch_id, query_index FROM LQ13_DataGovernance.interface_monitor_rule_event_all FINAL
-                            WHERE <include refid="searchPeriod"/> AND event_type = 'RULE_EXECUTION_LINKED'
-                            <include refid="interfaceMatch"/>
-                        )
-                    </if>
-                    UNION ALL
                     SELECT batch_id FROM LQ13_DataGovernance.interface_monitor_event_all FINAL
                     WHERE <include refid="searchPeriod"/>
                     <include refid="interfaceMatch"/>
                     <include refid="errorMatch"/>
-                    <if test="ruleId != null">
-                        AND (batch_id, execution_id) GLOBAL IN
-                        (
-                            SELECT batch_id, assumeNotNull(execution_id) FROM LQ13_DataGovernance.interface_monitor_rule_event_all FINAL
-                            WHERE <include refid="searchPeriod"/> AND event_type = 'RULE_EXECUTION_LINKED' AND rule_id = #{ruleId}
-                            <include refid="interfaceMatch"/>
-                        )
-                    </if>
-                    <if test="ruleId == null and interfaceIds == null">
+                    <if test="interfaceIds == null">
                         UNION ALL
                         SELECT batch_id FROM LQ13_DataGovernance.interface_monitor_batch_event_all FINAL
                         WHERE <include refid="searchPeriod"/> AND event_phase = 'FINISH'
@@ -87,28 +66,22 @@
     <select id="findEvents" resultType="com.cmbchina.domain.monitor.model.MonitorTrace$Event">
         SELECT DISTINCT event_id, batch_id, CAST(events.occurred_at AS String) AS occurred_at, trace_id, entrypoint,
             agent_id, agent_version, kind, phase, outcome, business_outcome, write_outcome,
-            elapsed_millis, http_status, rule_id, query_index, interface_id, execution_id, attempt_id, cache_result,
+            elapsed_millis, http_status, interface_id, execution_id, attempt_id, cache_result,
             error_code, error_message
         FROM
         (
             SELECT event_id, batch_id, occurred_at, trace_id, entrypoint, agent_id, agent_version,
                 'HTTP' AS kind, event_phase AS phase, outcome, business_outcome, write_outcome,
                 if(latency_scope = 'HTTP', elapsed_millis, NULL) AS elapsed_millis, http_status,
-                NULL AS rule_id, NULL AS query_index, NULL AS interface_id, NULL AS execution_id,
+                NULL AS interface_id, NULL AS execution_id,
                 NULL AS attempt_id, NULL AS cache_result, error_code, error_message
             FROM LQ13_DataGovernance.interface_monitor_batch_event_all FINAL
             WHERE <include refid="detailPeriod"/>
             UNION ALL
             SELECT event_id, batch_id, occurred_at, trace_id, NULL, agent_id, agent_version,
                 toString(metric_scope), toString(event_phase), toString(outcome), NULL, NULL, elapsed_millis, http_status,
-                NULL, NULL, interface_id, execution_id, attempt_id, toString(cache_result), error_code, error_message
+                interface_id, execution_id, attempt_id, toString(cache_result), error_code, error_message
             FROM LQ13_DataGovernance.interface_monitor_event_all FINAL
-            WHERE <include refid="detailPeriod"/>
-            UNION ALL
-            SELECT event_id, batch_id, occurred_at, NULL, NULL, NULL, NULL,
-                toString(event_type), 'FINISH', outcome, NULL, NULL, NULL, NULL,
-                rule_id, query_index, interface_id, execution_id, NULL, NULL, error_code, error_message
-            FROM LQ13_DataGovernance.interface_monitor_rule_event_all FINAL
             WHERE <include refid="detailPeriod"/>
         ) AS events
         ORDER BY events.occurred_at, event_id

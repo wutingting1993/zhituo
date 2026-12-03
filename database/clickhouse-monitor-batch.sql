@@ -25,30 +25,6 @@ PARTITION BY occurred_date
 ORDER BY (occurred_date, event_id)
 COMMENT '批量入口完整请求周期的阶段事件';
 
-CREATE TABLE IF NOT EXISTS LQ13_DataGovernance.interface_monitor_rule_event
-(
-    event_id String COMMENT '重发时沿用的事件标识',
-    occurred_at DateTime64(3, 'Asia/Shanghai') COMMENT '事件发生时间',
-    occurred_date Date MATERIALIZED toDate(occurred_at) COMMENT '按北京时间派生的分区日期',
-    batch_id String COMMENT '所属批次标识',
-    event_type LowCardinality(String) COMMENT '规则终态或执行关联',
-    query_index UInt32 COMMENT '规则项在本批请求中的下标',
-    rule_id String COMMENT '规则标识',
-    interface_id Nullable(String) COMMENT '关联执行使用的配置接口',
-    execution_id Nullable(String) COMMENT '共享接口执行标识',
-    outcome Nullable(String) COMMENT '规则业务结果',
-    error_code Nullable(String) COMMENT '已知错误码',
-    error_message Nullable(String) COMMENT '脱敏错误摘要'
-)
-ENGINE = ReplacingMergeTree
-PARTITION BY occurred_date
-ORDER BY (batch_id, occurred_at, event_id)
-COMMENT '请求链路的规则执行结果和接口关联';
-
-CREATE TABLE IF NOT EXISTS LQ13_DataGovernance.interface_monitor_rule_event_all
-AS LQ13_DataGovernance.interface_monitor_rule_event
-ENGINE = Distributed('local_monitor', 'LQ13_DataGovernance', 'interface_monitor_rule_event', cityHash64(batch_id));
-
 CREATE TABLE IF NOT EXISTS LQ13_DataGovernance.interface_monitor_batch_event_all
 AS LQ13_DataGovernance.interface_monitor_batch_event
 ENGINE = Distributed('local_monitor', 'LQ13_DataGovernance', 'interface_monitor_batch_event', rand())

@@ -19,7 +19,6 @@ public final class MonitorTrace {
         private String endTime;
         private String traceId;
         private String batchId;
-        private String ruleId;
         private String errorMessage;
         private String errorCode;
         private String expert;
@@ -59,8 +58,6 @@ public final class MonitorTrace {
         private String writeOutcome;
         private Long elapsedMillis;
         private Integer httpStatus;
-        private String ruleId;
-        private Integer queryIndex;
         private String interfaceId;
         private String executionId;
         private String attemptId;

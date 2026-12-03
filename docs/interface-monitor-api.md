@@ -218,13 +218,13 @@ summary 和 points 的每项均返回下表字段，计数为非负 int64。buck
 | 请求字段 | 类型 | 要求与匹配口径 |
 | --- | --- | --- |
 | startTime、endTime | string | 必填，`yyyy-MM-dd HH:mm:ss.SSS`，北京时间，左闭右开，开始时间必须早于结束时间 |
-| traceId、batchId、ruleId、errorCode | string | 可选，精确匹配 |
+| traceId、batchId、errorCode | string | 可选，精确匹配 |
 | errorMessage | string | 可选，按脱敏错误摘要字面子串匹配，忽略英文大小写 |
 | expert、interface | string | 可选，精确匹配 ID 或包含当前配置名称。配置缺失时可直接查询历史 ID |
 | pageSize | integer | 可选，默认 20，范围 1–100 |
 | cursor | object | 可选，填上次返回的 `nextCursor`。非空时 `startedAt`、`batchId` 均必填 |
 
-筛选字符串首尾去空白，空值表示未指定该条件，单项最多 256 字符。组合查询时，规则、接口和错误必须命中同一条规则执行关联路径。专家属于批次维度。
+筛选字符串首尾去空白，空值表示未指定该条件，单项最多 256 字符。组合查询时，同时指定接口和错误时，两个条件必须命中同一个接口执行或上游事件。专家属于批次维度。
 
 成功响应的 data 含数组 `items` 和可空的 `nextCursor`。每项为批次对象，含 `start`、可空的 `finish`、可空的 `expert`、去重的 `interfaces` 数组，以及可空的字符串 `matchedEventId` 和 `errorMessage`。名称对象的 `id`、`name` 均为字符串，缺少配置名称时 `name` 使用 ID。无终态时 finish 为 null，历史采集口径的 finish.elapsedMillis 为 null。
 
@@ -242,11 +242,10 @@ data 中的 `batch` 结构同列表项。`events` 为必填的阶段数组，按
 | --- | --- | --- |
 | eventId、batchId、occurredAt | string | 非空，分别为事件 ID、批次 ID 和阶段时间 |
 | traceId、entrypoint、agentId、agentVersion | string 或 null | 跟踪标识、入口路径、专家归属及版本。专家空字符串表示未归属 |
-| kind、phase | string 或 null | kind 为 HTTP、EXECUTION、UPSTREAM、RULE_FINISHED 或 RULE_EXECUTION_LINKED。phase 为 START 或 FINISH。列表 start 只填入口元数据 |
+| kind、phase | string 或 null | kind 为 HTTP、EXECUTION 或 UPSTREAM。phase 为 START 或 FINISH。列表 start 只填入口元数据 |
 | outcome、businessOutcome、writeOutcome | string 或 null | 阶段结果、批次业务结果、HTTP 写出结果。writeOutcome 为 WRITTEN、WRITE_ERROR、TIMEOUT、FAILED、CANCELLED 或 UNKNOWN |
 | elapsedMillis、httpStatus | integer 或 null | 耗时和容器观察到的状态码。HTTP 阶段仅返回新口径耗时 |
-| ruleId、interfaceId、executionId、attemptId | string 或 null | 规则、配置接口、批内共享执行和单次上游尝试标识 |
-| queryIndex | integer 或 null | 规则项零起始下标，同一规则 ID 可对应多个下标 |
+| interfaceId、executionId、attemptId | string 或 null | 配置接口、批内共享执行和单次上游尝试标识 |
 | cacheResult、errorCode、errorMessage | string 或 null | 缓存结果、错误码、脱敏错误摘要 |
 
 链路列表和详情接口沿用 HTTP 200 业务信封。校验失败返回业务错误 10000，明细表或配置库读取失败返回 10006。允许明细迟到。业务成功与 HTTP 写出异常可以同时出现。
@@ -280,7 +279,7 @@ data 中的 `batch` 结构同列表项。`events` 为必填的阶段数组，按
 
 ### 请求链路采集与发布
 
-批量 Filter 分配批次 ID，Controller 补充专家和业务结果，Servlet 异步终态记录 HTTP 状态、写出结果和总耗时。新版批次事件以 `latencyScope=HTTP` 指明计时口径。
+批量 Filter 分配批次 ID，Controller 补充专家和业务结果，Servlet 异步终态记录 HTTP 状态、写出结果和总耗时。新版批次事件以 `latencyScope=HTTP` 指明计时口径。链路查询和采集只使用 HTTP、接口执行及上游尝试事件。
 
 部署时先应用 api-config 的 `sql/clickhouse/interface_monitor_request_trace.sql`，同步本地表及 `_all` 查询表，再应用对应 Flink 映射并核对 Kafka 源表、各 sink 字段。依次发布引擎和查询端，刷新受影响的分钟。旧分钟记录保留计数，其耗时分布通过 `http_latency_only` 排除。
 

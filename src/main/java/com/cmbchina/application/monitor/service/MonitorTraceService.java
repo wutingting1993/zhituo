@@ -25,7 +25,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -40,7 +39,6 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
     private static final int MAX_SIZE = 100;
     private static final int FINISH_DAYS = 2;
     private static final int TERM_LIMIT = 256;
-    private static final String RULE_LINK = "RULE_EXECUTION_LINKED";
 
     @Autowired(required = false)
     private MonitorTraceSupport support;
@@ -151,7 +149,6 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
         query.setEventsUntil(TIME.format(end.plusDays(FINISH_DAYS)));
         query.setTraceId(term(query.getTraceId()));
         query.setBatchId(term(query.getBatchId()));
-        query.setRuleId(term(query.getRuleId()));
         query.setErrorCode(term(query.getErrorCode()));
         query.setErrorMessage(term(query.getErrorMessage()));
         query.setExpert(term(query.getExpert()));
@@ -213,28 +210,12 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
     }
 
     private Event findMatch(List<Event> events, Query query) {
-        if (query == null
-                || query.getRuleId() == null && query.getInterfaceIds() == null && query.getErrorCode() == null && query.getErrorMessage() == null) {
+        if (query == null || query.getInterfaceIds() == null && query.getErrorCode() == null && query.getErrorMessage() == null) {
             return null;
         }
-        List<Event> links = events.stream().filter(event -> RULE_LINK.equals(event.getKind()))
-                .filter(event -> query.getRuleId() == null || query.getRuleId().equals(event.getRuleId()))
-                .filter(event -> matchesInterface(event, query)).collect(Collectors.toList());
-        boolean preferExecution = query.getInterfaceIds() != null && query.getRuleId() == null;
-        return events.stream().filter(event -> matchesError(event, query)).filter(event -> matchesPath(event, links, query))
+        boolean preferExecution = query.getInterfaceIds() != null;
+        return events.stream().filter(event -> matchesError(event, query)).filter(event -> matchesInterface(event, query))
                 .min(Comparator.comparing(event -> !preferExecution || !"EXECUTION".equals(event.getKind()))).orElse(null);
-    }
-
-    private boolean matchesPath(Event event, List<Event> links, Query query) {
-        if (event.getQueryIndex() != null) {
-            return (query.getRuleId() == null || query.getRuleId().equals(event.getRuleId())) && (query.getInterfaceIds() == null
-                    || links.stream().anyMatch(link -> Objects.equals(link.getQueryIndex(), event.getQueryIndex())));
-        }
-        if (!matchesInterface(event, query)) {
-            return false;
-        }
-        return query.getRuleId() == null
-                || event.getExecutionId() != null && links.stream().anyMatch(link -> event.getExecutionId().equals(link.getExecutionId()));
     }
 
     private boolean matchesInterface(Event event, Query query) {
