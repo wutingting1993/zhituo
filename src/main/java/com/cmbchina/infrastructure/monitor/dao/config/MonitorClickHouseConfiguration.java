@@ -1,6 +1,7 @@
 package com.cmbchina.infrastructure.monitor.dao.config;
 
 import com.cmbchina.infrastructure.monitor.dao.mapper.MonitorStatisticsMapper;
+import com.cmbchina.infrastructure.monitor.dao.mapper.MonitorTraceMapper;
 import java.io.IOException;
 import java.io.InputStream;
 import org.apache.ibatis.builder.xml.XMLMapperBuilder;
@@ -20,7 +21,7 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource;
 @ConditionalOnProperty(name = "app.monitor.mock-enabled", havingValue = "false", matchIfMissing = true)
 public class MonitorClickHouseConfiguration {
     @Bean
-    public MonitorStatisticsMapper monitorStatisticsMapper(@Value("${app.monitor.clickhouse-jdbc-url:}") String url,
+    public MonitorClickHouseSession monitorClickHouseSession(@Value("${app.monitor.clickhouse-jdbc-url:}") String url,
             @Value("${app.monitor.clickhouse-user:default}") String user, @Value("${app.monitor.clickhouse-password:}") String password)
             throws IOException {
         DriverManagerDataSource dataSource = new DriverManagerDataSource(url, user, password);
@@ -29,11 +30,33 @@ public class MonitorClickHouseConfiguration {
         Environment environment = new Environment("monitorClickHouse", new SpringManagedTransactionFactory(), dataSource);
         org.apache.ibatis.session.Configuration configuration = new org.apache.ibatis.session.Configuration(environment);
         configuration.setMapUnderscoreToCamelCase(true);
-        ClassPathResource mapper = new ClassPathResource("clickhouse/MonitorStatisticsMapper.xml");
+        parseMapper(configuration, "clickhouse/MonitorStatisticsMapper.xml");
+        parseMapper(configuration, "clickhouse/MonitorTraceMapper.xml");
+        return new MonitorClickHouseSession(new SqlSessionTemplate(new SqlSessionFactoryBuilder().build(configuration)));
+    }
+
+    private void parseMapper(org.apache.ibatis.session.Configuration configuration, String path) throws IOException {
+        ClassPathResource mapper = new ClassPathResource(path);
         try (InputStream input = mapper.getInputStream()) {
             new XMLMapperBuilder(input, configuration, mapper.getPath(), configuration.getSqlFragments()).parse();
         }
-        SqlSessionTemplate session = new SqlSessionTemplate(new SqlSessionFactoryBuilder().build(configuration));
-        return session.getMapper(MonitorStatisticsMapper.class);
+    }
+
+    @Bean
+    public MonitorStatisticsMapper monitorStatisticsMapper(MonitorClickHouseSession session) {
+        return session.template.getMapper(MonitorStatisticsMapper.class);
+    }
+
+    @Bean
+    public MonitorTraceMapper monitorTraceMapper(MonitorClickHouseSession session) {
+        return session.template.getMapper(MonitorTraceMapper.class);
+    }
+
+    static final class MonitorClickHouseSession {
+        private final SqlSessionTemplate template;
+
+        private MonitorClickHouseSession(SqlSessionTemplate template) {
+            this.template = template;
+        }
     }
 }

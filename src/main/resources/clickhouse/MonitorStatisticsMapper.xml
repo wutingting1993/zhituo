@@ -281,7 +281,10 @@
                 stat_date, bucket_start, row_kind, entrypoint, agent_id,
                 toUnixTimestamp64Milli(ifNull(statistics_completed_at, toDateTime64(0, 3, 'Asia/Shanghai'))) AS statistics_time_ms,
                 tuple(started_count, success_count, partial_failure_count, failure_count, cancelled_count,
-                    latency_sum_millis, latency_sample_count, latency_state) AS metric_row
+                    if(http_latency_only = 1, latency_sum_millis, toUInt64(0)),
+                    if(http_latency_only = 1, latency_sample_count, toUInt64(0)),
+                    if(http_latency_only = 1, latency_state,
+                        (SELECT quantilesTDigestIfState(0.95, 0.99)(toUInt64(0), toUInt8(0))))) AS metric_row
             FROM LQ13_DataGovernance.interface_monitor_batch_minute_all FINAL
             WHERE
         ]]>
@@ -378,7 +381,7 @@
         (
             stat_date, bucket_start, row_kind, statistics_completed_at, entrypoint, agent_id,
             started_count, success_count, partial_failure_count, failure_count, cancelled_count,
-            latency_sum_millis, latency_sample_count, latency_state
+            latency_sum_millis, latency_sample_count, latency_state, http_latency_only
         )
         SELECT
             toDate(#{statDate}),
@@ -393,11 +396,13 @@
             countIf(event_phase = 'FINISH' AND outcome = 'FAILURE'),
             countIf(event_phase = 'FINISH' AND outcome = 'CANCELLED'),
             sumIf(ifNull(elapsed_millis, toUInt64(0)),
-                event_phase = 'FINISH' AND outcome IN ('SUCCESS', 'PARTIAL_FAILURE', 'FAILURE')),
+                event_phase = 'FINISH' AND latency_scope = 'HTTP' AND outcome IN ('SUCCESS', 'PARTIAL_FAILURE', 'FAILURE')),
             countIf(event_phase = 'FINISH' AND outcome IN ('SUCCESS', 'PARTIAL_FAILURE', 'FAILURE')
-                AND isNotNull(elapsed_millis)),
+                AND latency_scope = 'HTTP' AND isNotNull(elapsed_millis)),
             quantilesTDigestIfState(0.95, 0.99)(ifNull(elapsed_millis, toUInt64(0)),
-                event_phase = 'FINISH' AND outcome IN ('SUCCESS', 'PARTIAL_FAILURE', 'FAILURE') AND isNotNull(elapsed_millis))
+                event_phase = 'FINISH' AND latency_scope = 'HTTP'
+                    AND outcome IN ('SUCCESS', 'PARTIAL_FAILURE', 'FAILURE') AND isNotNull(elapsed_millis)),
+            toUInt8(1)
         FROM LQ13_DataGovernance.interface_monitor_batch_event_all FINAL
         WHERE occurred_date = toDate(#{statDate})
             AND minute_start + INTERVAL 1 MINUTE <= parseDateTime64BestEffort(#{coveredUntil}, 3, 'Asia/Shanghai')

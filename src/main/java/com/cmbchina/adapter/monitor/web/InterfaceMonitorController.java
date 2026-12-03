@@ -6,6 +6,14 @@ import com.cmbchina.application.monitor.api.dto.MonitorQuery;
 import com.cmbchina.application.monitor.api.dto.MonitorBatchResponse;
 import com.cmbchina.application.monitor.api.dto.MonitorRefresh;
 import com.cmbchina.application.monitor.api.dto.MonitorQueryResponse;
+import com.cmbchina.application.monitor.api.MonitorTraceApplicationService;
+import com.cmbchina.domain.monitor.model.MonitorTrace.Cursor;
+import com.cmbchina.domain.monitor.model.MonitorTrace.Detail;
+import com.cmbchina.domain.monitor.model.MonitorTrace.Page;
+import com.cmbchina.domain.monitor.model.MonitorTrace.Payload;
+import com.cmbchina.domain.monitor.model.MonitorTrace.PayloadQuery;
+import com.cmbchina.domain.monitor.model.MonitorTrace.Query;
+import java.util.List;
 import javax.validation.Valid;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -19,6 +27,9 @@ import org.springframework.web.bind.annotation.RestController;
 public class InterfaceMonitorController {
     @Autowired
     private MonitorApplicationService service;
+
+    @Autowired
+    private MonitorTraceApplicationService traceService;
 
     /** 查询全局总览。 */
     @PostMapping("/overview")
@@ -60,6 +71,24 @@ public class InterfaceMonitorController {
     @PostMapping("/batch-metrics")
     public Result<MonitorBatchResponse> batchMetrics(@Valid @RequestBody MonitorQuery request) {
         return Result.success(service.batchMetrics(request));
+    }
+
+    /** 按筛选条件分页查询请求链路。 */
+    @PostMapping("/traces/query")
+    public Result<Page> traces(@RequestBody Query request) {
+        return Result.success(traceService.query(request));
+    }
+
+    /** 查询一个批次的完整链路。 */
+    @PostMapping("/traces/detail")
+    public Result<Detail> traceDetail(@RequestBody Cursor locator) {
+        return Result.success(traceService.detail(locator));
+    }
+
+    /** 按批次日期和节点查询两个方向的正文。 */
+    @PostMapping("/traces/payload")
+    public Result<List<Payload>> tracePayload(@RequestBody PayloadQuery query) {
+        return Result.success(traceService.payloads(query));
     }
 
     /** 将手动更新请求交给现有离线任务接口。 */
