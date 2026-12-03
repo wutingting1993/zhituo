@@ -18,7 +18,7 @@ CREATE TABLE IF NOT EXISTS LQ13_DataGovernance.interface_monitor_batch_event
     http_status Nullable(UInt16) COMMENT '容器观察到的 HTTP 状态码',
     write_outcome Nullable(String) COMMENT 'HTTP 写出结果',
     error_code Nullable(String) COMMENT '已知错误码',
-    error_message Nullable(String) COMMENT '脱敏错误摘要'
+    error_message Nullable(String) COMMENT '采集的错误信息原文'
 )
 ENGINE = ReplacingMergeTree
 PARTITION BY occurred_date

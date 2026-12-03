@@ -21,7 +21,7 @@ CREATE TABLE IF NOT EXISTS LQ13_DataGovernance.interface_monitor_event
     agent_version Nullable(String) COMMENT '专家版本',
     http_status Nullable(UInt16) COMMENT 'HTTP 状态码',
     error_code Nullable(String) COMMENT '已知错误码',
-    error_message Nullable(String) COMMENT '脱敏错误摘要'
+    error_message Nullable(String) COMMENT '采集的错误信息原文'
 )
 ENGINE = ReplacingMergeTree
 PARTITION BY occurred_date

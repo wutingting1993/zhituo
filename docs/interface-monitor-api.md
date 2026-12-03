@@ -219,7 +219,7 @@ summary 和 points 的每项均返回下表字段，计数为非负 int64。buck
 | --- | --- | --- |
 | startTime、endTime | string | 必填，`yyyy-MM-dd HH:mm:ss.SSS`，北京时间，左闭右开，开始时间必须早于结束时间 |
 | traceId、batchId、errorCode | string | 可选，精确匹配 |
-| errorMessage | string | 可选，按脱敏错误摘要字面子串匹配，忽略英文大小写 |
+| errorMessage | string | 可选，按已采集的错误信息字面子串匹配，忽略英文大小写 |
 | expert、interface | string | 可选，精确匹配 ID 或包含当前配置名称。配置缺失时可直接查询历史 ID |
 | pageSize | integer | 可选，默认 20，范围 1–100 |
 | cursor | object | 可选，填上次返回的 `nextCursor`。非空时 `startedAt`、`batchId` 均必填 |
@@ -246,7 +246,9 @@ data 中的 `batch` 结构同列表项。`events` 为必填的阶段数组，按
 | outcome、businessOutcome、writeOutcome | string 或 null | 阶段结果、批次业务结果、HTTP 写出结果。writeOutcome 为 WRITTEN、WRITE_ERROR、TIMEOUT、FAILED、CANCELLED 或 UNKNOWN |
 | elapsedMillis、httpStatus | integer 或 null | 耗时和容器观察到的状态码。HTTP 阶段仅返回新口径耗时 |
 | interfaceId、executionId、attemptId | string 或 null | 配置接口、批内共享执行和单次上游尝试标识 |
-| cacheResult、errorCode、errorMessage | string 或 null | 缓存结果、错误码、脱敏错误摘要 |
+| cacheResult、errorCode、errorMessage | string 或 null | 缓存结果、错误码、采集到的错误信息。上游响应中配置的错误信息字段原样保存和返回，字段缺失时使用引擎生成的提示 |
+
+`httpStatus` 表示监控端观察到的 HTTP 状态码。`writeOutcome` 表示批量响应在服务端的写出终态。比如业务错误以 HTTP 200 信封发送完成时为 `200 / WRITTEN`，服务端发送完 HTTP 400 校验失败响应时为 `400 / WRITTEN`，提交 HTTP 200 状态后写正文报错时为 `200 / WRITE_ERROR`。业务结果单独由 `businessOutcome` 表示。
 
 链路列表和详情接口沿用 HTTP 200 业务信封。校验失败返回业务错误 10000，明细表或配置库读取失败返回 10006。允许明细迟到。业务成功与 HTTP 写出异常可以同时出现。
 
@@ -283,4 +285,4 @@ data 中的 `batch` 结构同列表项。`events` 为必填的阶段数组，按
 
 部署时先应用 api-config 的 `sql/clickhouse/interface_monitor_request_trace.sql`，同步本地表及 `_all` 查询表，再应用对应 Flink 映射并核对 Kafka 源表、各 sink 字段。依次发布引擎和查询端，刷新受影响的分钟。旧分钟记录保留计数，其耗时分布通过 `http_latency_only` 排除。
 
-生产请求和响应正文表的关联键仍待核实。当前查询提供阶段元数据和脱敏错误摘要。
+生产请求和响应正文表的关联键仍待核实。当前查询提供阶段元数据和已采集的错误信息。
