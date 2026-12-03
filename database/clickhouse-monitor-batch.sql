@@ -10,7 +10,15 @@ CREATE TABLE IF NOT EXISTS LQ13_DataGovernance.interface_monitor_batch_event
     agent_id String COMMENT '专家标识，空字符串表示未归属',
     event_phase String COMMENT 'START 或 FINISH',
     outcome String COMMENT 'SUCCESS、PARTIAL_FAILURE、FAILURE 或 CANCELLED',
-    elapsed_millis Nullable(UInt64) COMMENT '服务端响应写出完成时的整批耗时毫秒'
+    elapsed_millis Nullable(UInt64) COMMENT '由 latency_scope 标识计时边界的批次耗时',
+    trace_id Nullable(String) COMMENT 'OpenTracing 跟踪标识',
+    agent_version Nullable(String) COMMENT '批量请求接收时使用的专家版本',
+    latency_scope LowCardinality(String) DEFAULT '' COMMENT 'HTTP 为服务端 HTTP 总耗时，空为旧采集口径',
+    business_outcome Nullable(String) COMMENT '批量业务结果',
+    http_status Nullable(UInt16) COMMENT '容器观察到的 HTTP 状态码',
+    write_outcome Nullable(String) COMMENT 'HTTP 写出结果',
+    error_code Nullable(String) COMMENT '已知错误码',
+    error_message Nullable(String) COMMENT '采集的错误信息原文'
 )
 ENGINE = ReplacingMergeTree
 PARTITION BY occurred_date
@@ -37,7 +45,8 @@ CREATE TABLE IF NOT EXISTS LQ13_DataGovernance.interface_monitor_batch_minute
     cancelled_count UInt64 COMMENT '取消请求数，不计入完成 TPS',
     latency_sum_millis UInt64 COMMENT '成功、部分失败和失败请求的总耗时',
     latency_sample_count UInt64 COMMENT '耗时样本数，不包含取消',
-    latency_state AggregateFunction(quantilesTDigestIf(0.95, 0.99), UInt64, UInt8) COMMENT '可合并的整批耗时分布'
+    latency_state AggregateFunction(quantilesTDigestIf(0.95, 0.99), UInt64, UInt8) COMMENT '可合并的整批耗时分布',
+    http_latency_only UInt8 DEFAULT 0 COMMENT '耗时分布是否仅包含 HTTP 样本'
 )
 ENGINE = ReplacingMergeTree
 PARTITION BY stat_date

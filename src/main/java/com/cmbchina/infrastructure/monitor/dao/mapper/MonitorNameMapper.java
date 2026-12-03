@@ -15,6 +15,10 @@ public interface MonitorNameMapper {
     /** 批量查询专家标识和名称。 */
     List<MonitorNameRecord> findExperts(@Param("ids") Set<String> ids);
 
+    List<String> findExpertIds(@Param("term") String term);
+
+    List<String> findInterfaceIds(@Param("term") String term);
+
     /** 查询接口当前已发布版本的缓存开关。 */
     Boolean findCacheEnabled(@Param("interfaceId") String interfaceId);
 }

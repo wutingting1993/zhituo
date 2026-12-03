@@ -7,6 +7,16 @@
         WHERE id IN
         <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
     </select>
+    <select id="findExpertIds" resultType="string">
+        SELECT DISTINCT agent_id
+        FROM operation_task
+        WHERE agent_id = #{term} OR LOCATE(#{term}, task_name) > 0
+    </select>
+    <select id="findInterfaceIds" resultType="string">
+        SELECT id
+        FROM api_interface
+        WHERE id = #{term} OR LOCATE(#{term}, name) > 0
+    </select>
 
     <select id="findExperts" resultType="com.cmbchina.infrastructure.monitor.dao.mapper.MonitorNameRecord">
         SELECT agent_id AS id, task_name AS name
