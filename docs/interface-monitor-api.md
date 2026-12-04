@@ -263,19 +263,19 @@ data 中的 `batch` 结构同列表项。`events` 为必填的阶段数组，按
 | `nodeKind` | string | 必填，`HTTP` 或 `UPSTREAM` |
 | `attemptId` | string | 必填，最多 256 字符。`HTTP` 必须等于 `batchId`，`UPSTREAM` 填实际上游尝试 ID |
 
-`data` 为正文行数组，按 `direction` 排序，暂无落库记录返回空数组。请求行和响应行独立发布，可先后到达。
+`data` 为纯文本正文记录数组，按 `direction` 排序，暂无纯文本记录时返回空数组。请求行和响应行独立发布，可先后到达。
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
 | `direction` | string | `REQUEST` 或 `RESPONSE` |
 | `bodyStatus` | string | `CAPTURED`、`EMPTY`、`NOT_RECEIVED`、`NOT_CAPTURED` 或 `INCOMPLETE` |
 | `contentType` | string 或 null | 已采集的正文媒体类型及字符编码 |
-| `byteCount` | integer 或 null | 完整正文的字节数，已观察到空正文时为 0 |
-| `bodyBase64` | string 或 null | 完整原始字节以 Base64 返回，仅在有完整可读正文时非空 |
+| `byteCount` | integer 或 null | 有正文时为 UTF-8 文本的字节数，空正文为 0。正文不可用时为已知的原始字节数或 null |
+| `body` | string 或 null | 完整纯文本，空正文为 `""`，正文不可用时为 null |
 
 请求示例 `{"batchDate":"2026-12-02","batchId":"B001","nodeKind":"HTTP","attemptId":"B001"}`。
 
-响应示例 `{"code":200,"message":"成功","success":true,"data":[{"direction":"REQUEST","bodyStatus":"CAPTURED","contentType":"application/json","byteCount":2,"bodyBase64":"e30="},{"direction":"RESPONSE","bodyStatus":"NOT_RECEIVED","contentType":null,"byteCount":null,"bodyBase64":null}]}`。
+响应示例 `{"code":200,"message":"成功","success":true,"data":[{"direction":"REQUEST","bodyStatus":"CAPTURED","contentType":"application/json","byteCount":2,"body":"{}"},{"direction":"RESPONSE","bodyStatus":"NOT_RECEIVED","contentType":null,"byteCount":null,"body":null}]}`。
 
 格式和参数校验失败返回业务错误 10000。正文表读取失败返回 10006。正文过期以相同日期和键查询时表现为无记录。
 
@@ -285,4 +285,6 @@ data 中的 `batch` 结构同列表项。`events` 为必填的阶段数组，按
 
 部署时先应用 api-config 的 `sql/clickhouse/interface_monitor_request_trace.sql`，同步本地表及 `_all` 查询表，再应用对应 Flink 映射并核对 Kafka 源表、各 sink 字段。依次发布引擎和查询端，刷新受影响的分钟。旧分钟记录保留计数，其耗时分布通过 `http_latency_only` 排除。
 
-生产请求和响应正文表的关联键仍待核实。当前查询提供阶段元数据和已采集的错误信息。
+已有正文表的环境须先停止旧 Flink 正文作业，再在相关 ClickHouse 节点执行 [正文表重建清理脚本](../database/clickhouse-monitor-payload-rebuild-drop.sql)。该步骤删除已有正文数据。所有节点清理完成后，执行 [正文建表脚本](../database/clickhouse-monitor-payload.sql)，以原表名创建 `interface_monitor_payload` 和 `interface_monitor_payload_all`，正文格式统一为纯文本。首次初始化直接执行建表脚本。
+
+更新 Flink 1.12 正文作业时，Kafka 源表声明可空字符串 `body` 和字符串 `bodyFormat`，目标映射写入重建后的 `interface_monitor_payload`。引擎发布后，每个节点的请求与响应各发送一条 `bodyFormat=TEXT` 的消息。详情查询端和前端应同步发布，统一使用 `body` 字段。

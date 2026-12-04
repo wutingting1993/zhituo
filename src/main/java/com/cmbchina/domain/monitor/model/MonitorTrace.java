@@ -82,7 +82,7 @@ public final class MonitorTrace {
         private String bodyStatus;
         private String contentType;
         private Long byteCount;
-        private String bodyBase64;
+        private String body;
     }
 
     @Value
