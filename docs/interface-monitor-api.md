@@ -285,6 +285,8 @@ data 中的 `batch` 结构同列表项。`events` 为必填的阶段数组，按
 
 部署时先应用 api-config 的 `sql/clickhouse/interface_monitor_request_trace.sql`，同步本地表及 `_all` 查询表，再应用对应 Flink 映射并核对 Kafka 源表、各 sink 字段。依次发布引擎和查询端，刷新受影响的分钟。旧分钟记录保留计数，其耗时分布通过 `http_latency_only` 排除。
 
-已有正文表的环境须先停止旧 Flink 正文作业，再在相关 ClickHouse 节点执行 [正文表重建清理脚本](../database/clickhouse-monitor-payload-rebuild-drop.sql)。该步骤删除已有正文数据。所有节点清理完成后，执行 [正文建表脚本](../database/clickhouse-monitor-payload.sql)，以原表名创建 `interface_monitor_payload` 和 `interface_monitor_payload_all`，正文格式统一为纯文本。首次初始化直接执行建表脚本。
+首次初始化执行 [正文建表脚本](../database/clickhouse-monitor-payload.sql)。已使用纯文本正文表的环境，先暂停 Flink 正文作业并记录恢复位点，确认分布式表无待发送数据，再替换集群名并在相关 ClickHouse 节点执行 [移除正文摘要的迁移脚本](../database/clickhouse-monitor-payload-remove-sha256.sql)。迁移保留本地表的正文，重建分布式查询表时正文查询会短暂中断。`CAPTURED` 行仍须满足 UTF-8 正文的字节数等于 `byte_count`。
 
-更新 Flink 1.12 正文作业时，Kafka 源表声明可空字符串 `body` 和字符串 `bodyFormat`，目标映射写入重建后的 `interface_monitor_payload`。引擎发布后，每个节点的请求与响应各发送一条 `bodyFormat=TEXT` 的消息。详情查询端和前端应同步发布，统一使用 `body` 字段。
+仍使用旧版分片正文表的环境，若已确认可以清除历史正文，可暂停 Flink 正文作业后执行 [正文表重建清理脚本](../database/clickhouse-monitor-payload-rebuild-drop.sql)，再执行正文建表脚本。
+
+更新 Flink 1.12 正文作业时，Kafka 源表声明可空字符串 `body` 和字符串 `bodyFormat`。从源表定义、目标表定义和写入映射中移除 `sha256`，保留 `byteCount` 到 `byte_count` 的映射，再从记录的位点恢复作业。新版引擎每个节点的请求与响应各发送一条 `bodyFormat=TEXT` 的消息，消息省略 `sha256`。详情接口继续通过 `body` 返回正文。
