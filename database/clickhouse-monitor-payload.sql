@@ -10,13 +10,13 @@ CREATE TABLE IF NOT EXISTS LQ13_DataGovernance.interface_monitor_payload
     execution_id Nullable(String) COMMENT '上游尝试所属的接口执行 ID',
     direction LowCardinality(String) COMMENT 'REQUEST 请求或 RESPONSE 响应',
     occurred_at DateTime64(3, 'Asia/Shanghai') COMMENT '正文采集时间',
-    body Nullable(String) COMMENT '完整正文原始字节的 Base64 文本，无正文时为空',
+    body Nullable(String) COMMENT '完整 UTF-8 正文文本，空正文为空字符串，正文不可用时为 NULL',
     body_status LowCardinality(String) COMMENT '正文采集和完整性状态',
     content_type Nullable(String) COMMENT '正文媒体类型及字符编码',
-    byte_count Nullable(UInt64) COMMENT '完整正文长度，单位为字节',
-    sha256 Nullable(String) COMMENT '完整正文的 SHA-256 十六进制校验值',
+    byte_count Nullable(UInt64) COMMENT '有正文时为 UTF-8 文本的字节数，正文不可用时保留已知的原始字节数',
+    sha256 Nullable(String) COMMENT '有正文时为 UTF-8 文本的 SHA-256 校验值，正文不可用时保留已知的原始校验值',
     CONSTRAINT payload_integrity CHECK body_status != 'CAPTURED' OR ifNull(
-        length(base64Decode(body)) = byte_count AND lower(hex(SHA256(base64Decode(body)))) = sha256, 0)
+        length(body) = byte_count AND lower(hex(SHA256(body))) = sha256, 0)
 )
 ENGINE = ReplicatedReplacingMergeTree()
 PARTITION BY batch_date

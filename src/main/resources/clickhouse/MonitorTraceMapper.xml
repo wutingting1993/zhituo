@@ -87,7 +87,7 @@
         ORDER BY events.occurred_at, event_id
     </select>
     <select id="findPayloads" resultType="com.cmbchina.domain.monitor.model.MonitorTrace$Payload">
-        SELECT direction, body_status, content_type, byte_count, body AS body_base64
+        SELECT direction, body_status, content_type, byte_count, body
         FROM LQ13_DataGovernance.interface_monitor_payload_all FINAL
         WHERE batch_date = toDate(#{batchDate})
             AND batch_id = #{batchId}
