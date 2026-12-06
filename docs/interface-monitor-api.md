@@ -16,6 +16,8 @@
 
 日期按服务本地日期校验，最早为当天向前推六个自然月。服务通过 MyBatis 和 ClickHouse JDBC 查询 `LQ13_DataGovernance.interface_monitor_offline_daily_all`，按 `stat_date` 过滤分区。接口执行和上游调用的指标及覆盖行均按 `(stat_date, bucket_start, row_kind, interface_id, agent_id, metric_scope)` 全局去重后再汇总。同键指标取已有 `statistics_completed_at` 最新的完整记录，覆盖行只计一次。历史同键指标无时间且内容冲突时返回 `10006`，应使用完整明细重算所选日期。此规则同样适用于总览、列表、排行、趋势、详情和专家执行对比。自定义日期的截止边界为结束日期次日零点。接口、专家名称按聚合键批量查询同一个 MySQL 库的 `api_interface`、`operation_task`。
 
+计数、比率、耗时及吞吐都只汇总已发布覆盖的原始 10 分钟指标桶。按自然日或整个区间聚合时，分子和覆盖秒数使用同一组桶。已发布的空闲桶计入覆盖秒数。
+
 重算时从 `interface_monitor_event_all` 读取各分片。统计日内，接口执行按 `execution_id`、上游调用按 `attempt_id` 分别去重，每种标识的 `START` 和 `FINISH` 各保留最早的一条。同一时刻的事件按 `event_id`、接口、专家顺序确定归属。上游重试产生新 `attempt_id`，每次实际尝试单独计数。缺少相应执行或尝试标识的历史记录按 `event_id` 去重。开始、终态计数及活跃秒按保留事件的发生时间归桶。缓存与耗时使用同一条保留的终态。重发须保留原事件日期。
 
 `data` 包含以下字段。
@@ -128,7 +130,7 @@ summary 和 points 的每项均返回下表字段，计数为非负 int64。buck
 | failureRate | number | 必填、可空 | failureCount / completedCount，无完成请求为 null |
 | bucketStart、bucketEnd | string | 必填、非空 | 指标对应范围的起止时间 |
 
-批量请求在统计日内按 `batch_id` 跨分片去重，`START` 和 `FINISH` 各取最早的一条。同一时刻的记录按入口、专家、`event_id` 顺序确定归属。重发须保留原事件日期。开始次数按保留的入口事件归属，完成数、终态分类和耗时共同使用保留的 HTTP 终态。跨窗口完成时，开始与完成可归属不同分钟或日期。耗时包括服务端读取请求、业务执行、结果转换及响应写出，客户端接收时间需要客户端侧采集。成功、部分失败及失败参与耗时，取消单列。切换前的 Controller 耗时保留原始记录，其分钟分布不参与 HTTP 平均值或 P95。区间内没有 HTTP 耗时时两个字段均为 null。
+批量请求在统计日内按 `batch_id` 跨分片去重，`START` 和 `FINISH` 各取最早的一条。同一时刻的记录按入口、专家、`event_id` 顺序确定归属。重发须保留原事件日期。开始次数按保留的入口时间归桶，完成数、终态分类和耗时按保留的 HTTP 终态时间归桶。专家按整个批次统一归属，优先取带专家的最早 `FINISH`，其次取带专家的最早 `START`，均缺失时为未归属。重算在统计日前后各两日查找归属；跨日完成或终态迟到后，应重算受影响的开始日和结束日。耗时包括服务端读取请求、业务执行、结果转换及响应写出，客户端接收时间需要客户端侧采集。成功、部分失败及失败参与耗时，取消单列。切换前的 Controller 耗时保留原始记录，其分钟分布不参与 HTTP 平均值或 P95。区间内没有 HTTP 耗时时两个字段均为 null。
 
 无数据响应示例为 `{"code":200,"message":"成功","success":true,"data":{"summary":null,"points":[],"coverage":[],"statisticsCompletedAt":null,"bucketSeconds":60}}`。一个空闲分钟的指标示例为 `{"startedCount":0,"successCount":0,"partialFailureCount":0,"failureCount":0,"cancelledCount":0,"completedCount":0,"latencySampleCount":0,"averageMillis":null,"p95Millis":null,"qps":0,"completedTps":0,"successTps":0,"partialFailureRate":null,"failureRate":null,"bucketStart":"2026-11-27 00:00:00.000","bucketEnd":"2026-11-27 00:01:00.000"}`。
 
@@ -207,7 +209,7 @@ summary 和 points 的每项均返回下表字段，计数为非负 int64。buck
 
 成功响应沿用 `code:200`、`success:true` 信封。`data.items` 为专家分组数组，每项 key/name、bucketStart/bucketEnd、effectiveSeconds、execution/upstream 的字段、类型与空值口径沿用本文通用监控指标定义；不返回 batch。key 可为空字符串表示未归属，execution/upstream 始终为对象。data.coverage 和 data.statisticsCompletedAt 使用内部执行统计覆盖。无匹配事件时 items 为 []，无覆盖时 statisticsCompletedAt 可为 null。无配置专家名称时沿用名称回退规则。
 
-占比由前端分别按该接口内 execution.started_count、upstream.started_count 总数计算，不能混用分母；分母为 0 显示「—」。专家上下两行共用六指标列，按所选口径的原始指标值排序，缺失值置底，分组两行不拆开。
+页面按日期和接口查询所有专家，再应用外层专家筛选决定显示哪些行。占比的分母分别为此接口全部专家和未归属的 execution.started_count、upstream.started_count 总数。分母为 0 显示「—」。专家上下两行共用六指标列，按所选口径的原始指标值排序，缺失值置底，分组两行不拆开。
 
 接口、日期或专家条件无效返回业务错误码 10000（缺少接口提示「请选择需要对比的接口」）；统计数据源错误沿用 10006，HTTP 200 业务信封约定保持一致。
 
@@ -215,7 +217,7 @@ summary 和 points 的每项均返回下表字段，计数为非负 int64。buck
 
 ## POST /api/v1/interface-monitor/traces/query
 
-按批量入口时间倒序查询，每个批次一行。同一跟踪 ID 下的多个批次分别返回。
+按批量入口时间倒序查询。查询范围内先按 `batch_id` 选取最早的 `START`，再执行筛选和分页，每个批次一行。同一时刻按入口、专家、`event_id` 顺序选择。同一跟踪 ID 下的多个批次分别返回。
 
 | 请求字段 | 类型 | 要求与匹配口径 |
 | --- | --- | --- |
@@ -226,7 +228,7 @@ summary 和 points 的每项均返回下表字段，计数为非负 int64。buck
 | pageSize | integer | 可选，默认 20，范围 1–100 |
 | cursor | object | 可选，填上次返回的 `nextCursor`。非空时 `startedAt`、`batchId` 均必填 |
 
-筛选字符串首尾去空白，空值表示未指定该条件，单项最多 256 字符。组合查询时，同时指定接口和错误时，两个条件必须命中同一个接口执行或上游事件。专家属于批次维度。
+筛选字符串首尾去空白，空值表示未指定该条件，单项最多 256 字符。组合查询时，同时指定接口和错误时，两个条件必须命中同一个接口执行或上游事件。专家匹配和展示优先使用带专家的最早 `FINISH`，其次使用带专家的最早 `START`。查询可读取结束时间后两日内的事件以覆盖跨日终态。批次摘要展示最早的 `FINISH`。
 
 成功响应的 data 含数组 `items` 和可空的 `nextCursor`。每项为批次对象，含 `start`、可空的 `finish`、可空的 `expert`、去重的 `interfaces` 数组，以及可空的字符串 `matchedEventId` 和 `errorMessage`。名称对象的 `id`、`name` 均为字符串，缺少配置名称时 `name` 使用 ID。无终态时 finish 为 null，历史采集口径的 finish.elapsedMillis 为 null。
 
@@ -238,7 +240,7 @@ summary 和 points 的每项均返回下表字段，计数为非负 int64。buck
 
 必填 `batchId` 和 `startedAt`，均为字符串。使用列表返回的 `start.batchId`、`start.occurredAt`。开始时间格式同列表，向后读取最多两天以覆盖跨日终态。请求示例 `{"batchId":"B-7F31A9","startedAt":"2026-12-02 10:42:16.208"}`。
 
-data 中的 `batch` 结构同列表项。`events` 为必填的阶段数组，按事件时间和事件 ID 升序。批次未找到时返回 `{"code":200,"message":"成功","success":true,"data":{"batch":null,"events":[]}}`。
+data 中的 `batch` 结构同列表项，专家及终态遵循相同选择规则。`events` 为必填的阶段数组，按事件时间和事件 ID 升序。批次未找到时返回 `{"code":200,"message":"成功","success":true,"data":{"batch":null,"events":[]}}`。
 
 | 阶段字段 | 类型 | 口径 |
 | --- | --- | --- |

@@ -26,6 +26,15 @@
         ]]>
         <include refid="statisticsRange"/>
         <![CDATA[
+                AND bucket_start GLOBAL IN
+                (
+                    SELECT bucket_start
+                    FROM LQ13_DataGovernance.interface_monitor_offline_daily_all FINAL
+                    WHERE row_kind = 'COVERAGE' AND
+        ]]>
+        <include refid="statisticsRange"/>
+        <![CDATA[
+                )
                 AND (#{interfaceId} = '' OR interface_id = #{interfaceId})
                 AND (#{agentId} = '' OR agent_id = #{agentId})
                 AND (toUInt8(#{unattributedOnly}) = 0 OR agent_id = '')
@@ -308,6 +317,8 @@
                         AND (toUInt8(#{unattributedOnly}) = 0 OR agent_id = '')))
         )
         GROUP BY stat_date, bucket_start, row_kind, entrypoint, agent_id
+        HAVING row_kind = 'COVERAGE' OR metric.1 + metric.2 + metric.3 + metric.4 + metric.5 > 0
+            OR statistics_conflict
         ]]>
     </sql>
 
@@ -396,7 +407,7 @@
             started_count, success_count, partial_failure_count, failure_count, cancelled_count,
             latency_sum_millis, latency_sample_count, latency_state, http_latency_only
         )
-        WITH event_phase = 'FINISH' AND phase_row = 1 AS is_finish,
+        WITH event_phase = 'FINISH' AND phase_row = 1 AND agent_id = batch_agent_id AS is_finish,
             is_finish AND latency_scope = 'HTTP' AND outcome IN ('SUCCESS', 'PARTIAL_FAILURE', 'FAILURE')
                 AND isNotNull(elapsed_millis) AS has_latency_sample
         SELECT
@@ -406,7 +417,7 @@
             parseDateTime64BestEffort(#{statisticsCompletedAt}, 3, 'Asia/Shanghai'),
             entrypoint,
             agent_id,
-            countIf(event_phase = 'START' AND phase_row = 1),
+            countIf(event_phase = 'START' AND phase_row = 1 AND agent_id = batch_agent_id),
             countIf(is_finish AND outcome = 'SUCCESS'),
             countIf(is_finish AND outcome = 'PARTIAL_FAILURE'),
             countIf(is_finish AND outcome = 'FAILURE'),
@@ -417,15 +428,24 @@
             toUInt8(1)
         FROM
         (
-            SELECT occurred_at, entrypoint, agent_id, event_phase, outcome, elapsed_millis, latency_scope,
+            WITH tuple(occurred_at, entrypoint, agent_id, event_id) AS event_order
+            SELECT occurred_date, occurred_at, entrypoint, agent_id AS event_agent_id, event_phase, outcome, elapsed_millis, latency_scope,
                 row_number() OVER (
-                    PARTITION BY event_phase, batch_id
-                    ORDER BY occurred_at, entrypoint, agent_id, event_id
-                ) AS phase_row
+                    PARTITION BY occurred_date, event_phase, batch_id
+                    ORDER BY event_order
+                ) AS phase_row,
+                argMinIf(agent_id, tuple(event_phase != 'FINISH', event_order), agent_id != '')
+                    OVER (PARTITION BY batch_id) AS batch_agent_id,
+                groupUniqArrayIf(agent_id, agent_id != '') OVER (PARTITION BY batch_id) AS candidate_agent_ids
             FROM LQ13_DataGovernance.interface_monitor_batch_event_all FINAL
-            WHERE occurred_date = toDate(#{statDate})
-                AND toStartOfMinute(occurred_at) + INTERVAL 1 MINUTE <= parseDateTime64BestEffort(#{coveredUntil}, 3, 'Asia/Shanghai')
+            WHERE occurred_date BETWEEN subtractDays(toDate(#{statDate}), 2) AND addDays(toDate(#{statDate}), 2)
+                AND event_phase IN ('START', 'FINISH')
+                AND (occurred_date = toDate(#{statDate}) OR agent_id != '')
         )
+        -- 迟到事件改变归属时，用零指标覆盖原专家分组。
+        ARRAY JOIN arrayDistinct(arrayConcat([event_agent_id, batch_agent_id], candidate_agent_ids)) AS agent_id
+        WHERE occurred_date = toDate(#{statDate})
+            AND minute_start + INTERVAL 1 MINUTE <= parseDateTime64BestEffort(#{coveredUntil}, 3, 'Asia/Shanghai')
         GROUP BY minute_start, entrypoint, agent_id
         ]]>
     </insert>

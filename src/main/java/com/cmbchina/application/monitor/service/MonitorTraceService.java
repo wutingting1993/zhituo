@@ -39,6 +39,9 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
     private static final int MAX_SIZE = 100;
     private static final int FINISH_DAYS = 2;
     private static final int TERM_LIMIT = 256;
+    private static final Comparator<Event> HTTP_EVENT_ORDER = Comparator.comparing(Event::getOccurredAt)
+            .thenComparing(Event::getEntrypoint, Comparator.nullsLast(Comparator.naturalOrder()))
+            .thenComparing(Event::getAgentId, Comparator.nullsLast(Comparator.naturalOrder())).thenComparing(Event::getEventId);
 
     @Autowired(required = false)
     private MonitorTraceSupport support;
@@ -61,11 +64,11 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
             Set<String> ids = page.stream().map(Event::getBatchId).collect(Collectors.toSet());
             List<Event> events = support.findEvents(ids, page.get(page.size() - 1).getOccurredAt(), query.getEventsUntil());
             Map<String, List<Event>> byBatch = events.stream().collect(Collectors.groupingBy(Event::getBatchId));
-            Map<String, NamedId> experts = experts(page);
+            Set<String> expertIds = page.stream().map(Event::getAttributedAgentId).filter(this::hasValue).collect(Collectors.toSet());
+            Map<String, NamedId> experts = support.findExperts(expertIds);
             Map<String, NamedId> interfaces = interfaces(events);
-            List<Batch> result = page.stream()
-                    .map(start -> summarize(start, byBatch.getOrDefault(start.getBatchId(), Collections.emptyList()), experts, interfaces, query))
-                    .collect(Collectors.toList());
+            List<Batch> result = page.stream().map(start -> summarize(start, byBatch.getOrDefault(start.getBatchId(), Collections.emptyList()),
+                    start.getAttributedAgentId(), experts, interfaces, query)).collect(Collectors.toList());
             Cursor cursor = hasNext ? cursor(page.get(page.size() - 1)) : null;
             return new Page(result, cursor);
         } catch (DataAccessException error) {
@@ -86,13 +89,17 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
         }
         try {
             List<Event> events = support.findEvents(Collections.singleton(batchId), TIME.format(start), TIME.format(start.plusDays(FINISH_DAYS)));
-            Event entry = events.stream().filter(event -> isHttpPhase(event, "START") && start.equals(parse(event.getOccurredAt()))).findFirst()
-                    .orElse(null);
+            Event entry = events.stream().filter(event -> isHttpPhase(event, "START") && start.equals(parse(event.getOccurredAt())))
+                    .min(HTTP_EVENT_ORDER).orElse(null);
             if (entry == null) {
                 return new Detail(null, Collections.emptyList());
             }
-            Map<String, NamedId> experts = experts(Collections.singletonList(entry));
-            return new Detail(summarize(entry, events, experts, interfaces(events), null), events);
+            String expertId = events.stream()
+                    .filter(event -> (isHttpPhase(event, "FINISH") || isHttpPhase(event, "START")) && hasValue(event.getAgentId()))
+                    .min(Comparator.comparing((Event event) -> !"FINISH".equals(event.getPhase())).thenComparing(HTTP_EVENT_ORDER))
+                    .map(Event::getAgentId).orElse(null);
+            Map<String, NamedId> experts = expertId == null ? Collections.emptyMap() : support.findExperts(Collections.singleton(expertId));
+            return new Detail(summarize(entry, events, expertId, experts, interfaces(events), null), events);
         } catch (DataAccessException error) {
             throw new BusinessException(ResponseEnum.MONITOR_UPSTREAM_ERROR, error);
         }
@@ -180,18 +187,14 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
         return new ArrayList<>(ids);
     }
 
-    private Map<String, NamedId> experts(List<Event> starts) {
-        Set<String> ids = starts.stream().map(Event::getAgentId).filter(this::hasValue).collect(Collectors.toSet());
-        return support.findExperts(ids);
-    }
-
     private Map<String, NamedId> interfaces(List<Event> events) {
         Set<String> ids = events.stream().map(Event::getInterfaceId).filter(this::hasValue).collect(Collectors.toSet());
         return support.findInterfaces(ids);
     }
 
-    private Batch summarize(Event start, List<Event> events, Map<String, NamedId> experts, Map<String, NamedId> interfaces, Query query) {
-        Event finish = events.stream().filter(event -> isHttpPhase(event, "FINISH")).reduce((first, second) -> second).orElse(null);
+    private Batch summarize(Event start, List<Event> events, String expertId, Map<String, NamedId> experts, Map<String, NamedId> interfaces,
+            Query query) {
+        Event finish = events.stream().filter(event -> isHttpPhase(event, "FINISH")).min(HTTP_EVENT_ORDER).orElse(null);
         if (!hasValue(start.getTraceId())) {
             events.stream().map(Event::getTraceId).filter(this::hasValue).findFirst().ifPresent(start::setTraceId);
         }
@@ -202,9 +205,7 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
         }
         events.stream().map(Event::getInterfaceId).filter(this::hasValue).forEach(interfaceIds::add);
         List<NamedId> names = interfaceIds.stream().map(id -> interfaces.getOrDefault(id, new NamedId(id, id))).collect(Collectors.toList());
-        NamedId expert = hasValue(start.getAgentId())
-                ? experts.getOrDefault(start.getAgentId(), new NamedId(start.getAgentId(), start.getAgentId()))
-                : null;
+        NamedId expert = hasValue(expertId) ? experts.getOrDefault(expertId, new NamedId(expertId, expertId)) : null;
         String error = match == null ? firstError(events) : match.getErrorMessage();
         return new Batch(start, finish, expert, names, match == null ? null : match.getEventId(), error);
     }

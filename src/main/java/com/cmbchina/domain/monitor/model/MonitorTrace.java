@@ -51,6 +51,8 @@ public final class MonitorTrace {
         private String entrypoint;
         private String agentId;
         private String agentVersion;
+        @JsonIgnore
+        private String attributedAgentId;
         private String kind;
         private String phase;
         private String outcome;
