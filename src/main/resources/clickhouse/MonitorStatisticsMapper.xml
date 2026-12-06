@@ -208,8 +208,8 @@
             started_count, success_count, failure_count, timeout_count, cancelled_count,
             cache_read_count, cache_hit_count, latency_sample_count, latency_state, second_counts
         )
-        WITH event_phase = 'START' AND phase_row = 1 AS is_start,
-            event_phase = 'FINISH' AND phase_row = 1 AS is_finish,
+        WITH event_phase = 'START' AS is_start,
+            event_phase = 'FINISH' AS is_finish,
             is_finish AND outcome IN ('SUCCESS', 'FAILURE') AND isNotNull(elapsed_millis) AS has_latency_sample
         SELECT
             toDate(#{statDate}),
@@ -242,17 +242,29 @@
             ) AS second_counts
         FROM
         (
-            WITH if(metric_scope = 'UPSTREAM', ifNull(attempt_id, ''), execution_id) AS operation_id
-            SELECT occurred_at, interface_id, agent_id, metric_scope, event_phase, outcome, failure_kind, cache_result, elapsed_millis,
-                row_number() OVER (
-                    PARTITION BY metric_scope, event_phase, empty(operation_id), if(empty(operation_id), event_id, operation_id)
-                    ORDER BY occurred_at, event_id, interface_id, agent_id
-                ) AS phase_row
-            FROM LQ13_DataGovernance.interface_monitor_event_all FINAL
-            WHERE occurred_date = toDate(#{statDate})
-                AND occurred_at >= toDateTime64(toDate(#{statDate}), 3, 'Asia/Shanghai')
-                AND occurred_at < toDateTime64(addDays(toDate(#{statDate}), 1), 3, 'Asia/Shanghai')
-                AND occurred_at < parseDateTime64BestEffort(#{coveredUntil}, 3, 'Asia/Shanghai')
+            SELECT occurred_at, interface_id, agent_id, metric_scope, event_phase, outcome, failure_kind, cache_result, elapsed_millis
+            FROM
+            (
+                WITH if(metric_scope = 'UPSTREAM', ifNull(attempt_id, ''), execution_id) AS operation_id
+                SELECT occurred_at, interface_id, agent_id, metric_scope, event_phase, outcome, failure_kind, cache_result, elapsed_millis,
+                    row_number() OVER (
+                        PARTITION BY metric_scope, event_phase, empty(operation_id), if(empty(operation_id), event_id, operation_id)
+                        ORDER BY occurred_at, event_id, interface_id, agent_id
+                    ) AS phase_row
+                FROM LQ13_DataGovernance.interface_monitor_event_all FINAL
+                WHERE occurred_date = toDate(#{statDate})
+                    AND occurred_at >= toDateTime64(toDate(#{statDate}), 3, 'Asia/Shanghai')
+                    AND occurred_at < toDateTime64(addDays(toDate(#{statDate}), 1), 3, 'Asia/Shanghai')
+                    AND occurred_at < parseDateTime64BestEffort(#{coveredUntil}, 3, 'Asia/Shanghai')
+            )
+            WHERE phase_row = 1
+            UNION ALL
+            -- 重算范围内已经失去全部事件的旧分组也需要写入零指标。
+            SELECT bucket_start, interface_id, agent_id, metric_scope, '', '', '', '', NULL
+            FROM LQ13_DataGovernance.interface_monitor_offline_daily_all
+            WHERE stat_date = toDate(#{statDate}) AND row_kind = 'METRIC'
+                AND bucket_start + INTERVAL 10 MINUTE <= parseDateTime64BestEffort(#{coveredUntil}, 3, 'Asia/Shanghai')
+            GROUP BY bucket_start, interface_id, agent_id, metric_scope
         )
         WHERE metric_bucket_start + INTERVAL 10 MINUTE <= parseDateTime64BestEffort(#{coveredUntil}, 3, 'Asia/Shanghai')
         GROUP BY metric_bucket_start, interface_id, agent_id, metric_scope
@@ -407,7 +419,7 @@
             started_count, success_count, partial_failure_count, failure_count, cancelled_count,
             latency_sum_millis, latency_sample_count, latency_state, http_latency_only
         )
-        WITH event_phase = 'FINISH' AND phase_row = 1 AND agent_id = batch_agent_id AS is_finish,
+        WITH event_phase = 'FINISH' AS is_finish,
             is_finish AND latency_scope = 'HTTP' AND outcome IN ('SUCCESS', 'PARTIAL_FAILURE', 'FAILURE')
                 AND isNotNull(elapsed_millis) AS has_latency_sample
         SELECT
@@ -417,7 +429,7 @@
             parseDateTime64BestEffort(#{statisticsCompletedAt}, 3, 'Asia/Shanghai'),
             entrypoint,
             agent_id,
-            countIf(event_phase = 'START' AND phase_row = 1 AND agent_id = batch_agent_id),
+            countIf(event_phase = 'START'),
             countIf(is_finish AND outcome = 'SUCCESS'),
             countIf(is_finish AND outcome = 'PARTIAL_FAILURE'),
             countIf(is_finish AND outcome = 'FAILURE'),
@@ -428,24 +440,31 @@
             toUInt8(1)
         FROM
         (
-            WITH tuple(occurred_at, entrypoint, agent_id, event_id) AS event_order
-            SELECT occurred_date, occurred_at, entrypoint, agent_id AS event_agent_id, event_phase, outcome, elapsed_millis, latency_scope,
-                row_number() OVER (
-                    PARTITION BY occurred_date, event_phase, batch_id
-                    ORDER BY event_order
-                ) AS phase_row,
-                argMinIf(agent_id, tuple(event_phase != 'FINISH', event_order), agent_id != '')
-                    OVER (PARTITION BY batch_id) AS batch_agent_id,
-                groupUniqArrayIf(agent_id, agent_id != '') OVER (PARTITION BY batch_id) AS candidate_agent_ids
-            FROM LQ13_DataGovernance.interface_monitor_batch_event_all FINAL
-            WHERE occurred_date BETWEEN subtractDays(toDate(#{statDate}), 2) AND addDays(toDate(#{statDate}), 2)
-                AND event_phase IN ('START', 'FINISH')
-                AND (occurred_date = toDate(#{statDate}) OR agent_id != '')
+            SELECT occurred_at, entrypoint, batch_agent_id AS agent_id, event_phase, outcome, elapsed_millis, latency_scope
+            FROM
+            (
+                WITH tuple(occurred_at, entrypoint, agent_id, event_id) AS event_order
+                SELECT occurred_date, occurred_at, entrypoint, event_phase, outcome, elapsed_millis, latency_scope,
+                    row_number() OVER (
+                        PARTITION BY occurred_date, event_phase, batch_id
+                        ORDER BY event_order
+                    ) AS phase_row,
+                    argMinIf(agent_id, tuple(event_phase != 'FINISH', event_order), agent_id != '')
+                        OVER (PARTITION BY batch_id) AS batch_agent_id
+                FROM LQ13_DataGovernance.interface_monitor_batch_event_all FINAL
+                WHERE occurred_date BETWEEN subtractDays(toDate(#{statDate}), 2) AND addDays(toDate(#{statDate}), 2)
+                    AND event_phase IN ('START', 'FINISH')
+                    AND (occurred_date = toDate(#{statDate}) OR agent_id != '')
+            )
+            WHERE occurred_date = toDate(#{statDate}) AND phase_row = 1
+            UNION ALL
+            SELECT bucket_start, entrypoint, agent_id, '', '', NULL, ''
+            FROM LQ13_DataGovernance.interface_monitor_batch_minute_all
+            WHERE stat_date = toDate(#{statDate}) AND row_kind = 'METRIC'
+                AND bucket_start + INTERVAL 1 MINUTE <= parseDateTime64BestEffort(#{coveredUntil}, 3, 'Asia/Shanghai')
+            GROUP BY bucket_start, entrypoint, agent_id
         )
-        -- 迟到事件改变归属时，用零指标覆盖原专家分组。
-        ARRAY JOIN arrayDistinct(arrayConcat([event_agent_id, batch_agent_id], candidate_agent_ids)) AS agent_id
-        WHERE occurred_date = toDate(#{statDate})
-            AND minute_start + INTERVAL 1 MINUTE <= parseDateTime64BestEffort(#{coveredUntil}, 3, 'Asia/Shanghai')
+        WHERE minute_start + INTERVAL 1 MINUTE <= parseDateTime64BestEffort(#{coveredUntil}, 3, 'Asia/Shanghai')
         GROUP BY minute_start, entrypoint, agent_id
         ]]>
     </insert>

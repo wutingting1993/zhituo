@@ -77,7 +77,7 @@ Strong success criteria let you loop independently. Weak criteria ("make it work
 
 修改前按任务范围读取，范围扩大时补读：
 
-- 后端、SQL、数据库：[后端规范](docs/standards/backend.md)。
+- 后端、SQL、数据库：[后端规范](docs/standards/backend.md)。本项目 ClickHouse 服务端版本为 `22.3.2.1`，SQL 与设置须兼容该版本。
 - 前端：[前端规范](docs/standards/frontend.md)。
 - 跨端任务读取两份；通用文档任务无需读取，修改专项规范时读取对应文件。
 - 技术栈、目录及命令以项目实际配置为准。

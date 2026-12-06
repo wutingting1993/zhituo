@@ -2,17 +2,17 @@
 
 浏览器请求使用同源 `/zhituo/api/v1/interface-monitor`，报表代理移除 `/zhituo` 后转发到后端。请求和响应均为 JSON。成功响应使用智拓信封 `{"code":200,"message":"成功","data":...,"success":true}`，参数错误码为 `10000`，监控数据源错误码为 `10006`。
 
-## POST /api/v1/interface-monitor/query
+## 接口执行和上游调用统计
+
+`POST /api/v1/interface-monitor/overview`、`/interfaces`、`/summary` 和 `/trend` 共用以下查询参数。总览和详情汇总按整个区间计算，接口列表按接口分组，趋势单日按 10 分钟分桶、跨日按自然日分桶。参数校验失败返回 `10000`，ClickHouse 查询失败返回 `10006`。
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
 | startDate | string | 必填，开始日期，`YYYY-MM-DD` |
 | endDate | string | 必填，结束日期，包含该日 |
-| groupBy | string | 必填，`interface`、`expert` 或 `total` |
 | interfaceId | string | 指定平台配置接口 |
 | agentId | string | 指定领域专家 |
 | unattributedOnly | boolean | 默认 false，查询未归属调用。与 `agentId` 互斥 |
-| bucketSeconds | integer | 默认 0，返回整个区间。正数须为 600 的倍数 |
 
 日期按服务本地日期校验，最早为当天向前推六个自然月。服务通过 MyBatis 和 ClickHouse JDBC 查询 `LQ13_DataGovernance.interface_monitor_offline_daily_all`，按 `stat_date` 过滤分区。接口执行和上游调用的指标及覆盖行均按 `(stat_date, bucket_start, row_kind, interface_id, agent_id, metric_scope)` 全局去重后再汇总。同键指标取已有 `statistics_completed_at` 最新的完整记录，覆盖行只计一次。历史同键指标无时间且内容冲突时返回 `10006`，应使用完整明细重算所选日期。此规则同样适用于总览、列表、排行、趋势、详情和专家执行对比。自定义日期的截止边界为结束日期次日零点。接口、专家名称按聚合键批量查询同一个 MySQL 库的 `api_interface`、`operation_task`。
 
@@ -51,21 +51,21 @@
 
 应用通过 MyBatis 和 ClickHouse JDBC 从 `interface_monitor_event_all` 生成指标，逐日通过 `INSERT INTO` 直接写入 `interface_monitor_offline_daily`。正式表使用 `ReplicatedReplacingMergeTree()`，以 `(stat_date, bucket_start, row_kind, interface_id, agent_id, metric_scope)` 为覆盖键，重算时整行替换计数、耗时聚合状态和桶内活跃秒计数。各分片及查询分布式表须包含 [秒级计数列](../database/clickhouse-monitor-second-counts.sql)，且事件分布式表须覆盖要重算范围内的完整事件。每个日期先写指标并把计算开始时间填入已有 `statistics_completed_at`，再写覆盖和实际完成时间。上线去重版本后需使用完整原始事件重算受影响日期。数据库操作失败返回 `10006`，已写入的数据保留，可重试同一周期。请求示例为 `{"periodType":"week","offset":1}`，成功响应为 `{"code":200,"message":"成功","data":null,"success":true}`。
 
-生产环境使用 `CLICKHOUSE_JDBC_URL`、`CLICKHOUSE_USER`、`CLICKHOUSE_PASSWORD` 配置读写账号。JDBC 需指向可写的 ClickHouse 节点，正式表须是查询表 `interface_monitor_offline_daily_all` 的数据来源。同一覆盖键的写入必须路由到相同分片。刷新在单个实例内串行执行，部署时须保证只有一个刷新执行方。当前表未配置版本列，按写入顺序替换。刷新过程中可能读到新旧混合数据，失败后须重试。本方案按原始事件持续追加的口径运行，历史事件删除或改变接口、专家归属需要额外处理旧分组。Mock 联调时设置 `APP_MONITOR_MOCK_ENABLED=true`。
+生产环境使用 `CLICKHOUSE_JDBC_URL`、`CLICKHOUSE_USER`、`CLICKHOUSE_PASSWORD` 配置读写账号。JDBC 需指向可写的 ClickHouse 节点，正式表须是查询表 `interface_monitor_offline_daily_all` 的数据来源。同一覆盖键的写入必须路由到相同分片。刷新在单个实例内串行执行，部署时须保证只有一个刷新执行方。当前表未配置版本列，按写入顺序替换。刷新同时读取各分片在重算范围内的旧指标键。新结果和旧键按原统计粒度合并，失去全部事件的旧键写入同批次的零指标，查询时先选最新整行，再排除零指标。时间或归属更正涉及多个统计日时，须覆盖所有受影响的日期并使用完整原始明细。刷新过程中可能读到新旧混合数据，失败后须重试。Mock 联调时设置 `APP_MONITOR_MOCK_ENABLED=true`。
 
 ### 全局汇总与排行榜
 
-现有 POST `/interface-monitor/query` 在 `groupBy: "total"`、`bucketSeconds: 0` 且无接口或专家条件时，在成功响应的 `data` 中追加 `overview`。日期校验和错误码沿用上文。
+`POST /api/v1/interface-monitor/overview` 在成功响应的 `data` 中返回 `overview`。总览和榜单应用相同的日期、接口及专家筛选。日期校验和错误码沿用上文。
 
 `executionCount`、`failureCount`、`affectedInterfaceCount`、`affectedExpertCount` 为非负整数。受影响数仅计有失败的分组，专家数排除未归属。 `errorRate` 为失败数除以成功加失败数，`p95Millis` 为整体执行耗时百分位。无分母或样本时对应值为 null。
 
 `interfaceFailureTop`、`interfaceLatencyTop`、`expertFailureTop` 为数组，每榜最多 10 项，按指标降序，再按名称和标识排序。每项包含字符串 `key`、`name` 及执行指标 `execution`。失败榜展示 `failure_count` 和可空的 `error_rate`，耗时榜展示 `p95_millis` 和非负整数 `latency_sample_count`。
 
-请求示例：`{"startDate":"2026-11-19","endDate":"2026-11-19","groupBy":"total","bucketSeconds":0}`。
+请求示例为 `{"startDate":"2026-11-19","endDate":"2026-11-19"}`。
 
 空数据的 `overview` 示例：
 ```json
-{"executionCount":0,"failureCount":0,"affectedInterfaceCount":0,"affectedExpertCount":0,"errorRate":null,"p95Millis":null,"interfaceFailureTop":[],"interfaceLatencyTop":[],"expertFailureTop":[]}
+{"executionCount":0,"completedCount":0,"failureCount":0,"affectedInterfaceCount":0,"affectedExpertCount":0,"errorRate":null,"p95Millis":null,"interfaceFailureTop":[],"interfaceLatencyTop":[],"expertFailureTop":[],"resultDistribution":[{"name":"成功","count":0,"percentage":null},{"name":"其他失败","count":0,"percentage":null},{"name":"超时","count":0,"percentage":null},{"name":"取消","count":0,"percentage":null}]}
 ```
 
 ### 总览请求结果分布
@@ -138,7 +138,7 @@ summary 和 points 的每项均返回下表字段，计数为非负 int64。buck
 
 本机表结构见 [批量监控建表脚本](../database/clickhouse-monitor-batch.sql)，其集群名为 local_monitor。批量刷新从分布式原始事件表计算全量结果，写入 `CLICKHOUSE_JDBC_URL` 所连节点的本地 `interface_monitor_batch_minute`。`batch-metrics` 和 `experts` 从 `interface_monitor_batch_minute_all` 读取，按 `(stat_date, bucket_start, row_kind, entrypoint, agent_id)` 全局去重，再汇总计数与耗时。覆盖行只计一次，指标行按已有 `statistics_completed_at` 选时间最新的完整记录。刷新时将指标开始计算的时间写入该字段，页面统计完成时间仍来自覆盖行。
 
-批量分钟统计随 refresh 请求生成，并为指定周期内每个已闭合的自然分钟发布覆盖。已刷新的分钟没有批量事件时，计数和吞吐返回 0，耗时及无分母比率返回 null。重算按已有 ReplacingMergeTree 整行替换模式，刷新中可能读到新旧指标，统计失败需重试同一周期。上线按批次去重的版本后，需要用完整原始事件重算受影响日期。历史同键指标无时间且内容有冲突时，查询返回 `10006`，也需使用新版重算。
+批量分钟统计随 refresh 请求生成，并为指定周期内每个已闭合的自然分钟发布覆盖。已刷新的分钟没有批量事件时，计数和吞吐返回 0，耗时及无分母比率返回 null。重算同样读取各分片的旧指标键，对失效的分钟、入口或专家组合写入零指标。刷新中可能读到新旧指标，统计失败需重试同一周期。上线后使用完整原始事件重算受影响日期。历史同键指标无时间且内容有冲突时，查询返回 `10006`，也需使用新版重算。
 
 迁移文件不会启动 Kafka 或发布 Flink 作业。引擎事件映射需同步采用 api-config 项目 sql/flink/interface_monitor_kafka_to_clickhouse.sql 的 BATCH_STARTED/BATCH_FINISHED 映射。若事件被迟到写入已发布分钟，应重算受影响的日期。
 
@@ -214,6 +214,33 @@ summary 和 points 的每项均返回下表字段，计数为非负 int64。buck
 接口、日期或专家条件无效返回业务错误码 10000（缺少接口提示「请选择需要对比的接口」）；统计数据源错误沿用 10006，HTTP 200 业务信封约定保持一致。
 
 请求示例：`{"startDate":"2026-11-27","endDate":"2026-11-27","interfaceId":"local-iface-4"}`。实际样例响应 data.items[0] 的指标片段：`{"key":"local-expert-1","name":"财富顾问","execution":{"started_count":20,"cache_read_count":20,"cache_hit_count":10,"cache_hit_rate":0.5},"upstream":{"started_count":0}}`。完整响应同时保留上述通用指标对象的所有字段、覆盖和统计完成时间；本例省略未变化字段。
+
+## 页面指标和图表
+
+时间按北京时间归桶，查询包含所选结束日。开始次数按开始事件归桶，成功、失败、取消及耗时按终态事件归桶，因此同一时间窗的开始数与已结束数可以不同。两个事件口径独立计算。接口执行按执行标识计数，上游按实际尝试标识计数，重试会增加上游次数。每个口径内先完成全局去重，再计算计数、比率和分位数。
+
+| 接口指标 | 技术口径 |
+| --- | --- |
+| 执行次数、成功次数、失败次数、超时次数、取消次数 | 分别统计开始、成功终态、失败终态、超时失败终态和取消终态。超时属于失败。 |
+| QPS、成功 TPS | 开始次数、成功次数分别除以已发布的 10 分钟桶秒数之和，包含已覆盖的空闲秒。 |
+| 活跃 P95 QPS、活跃 P95 成功 TPS、峰值 QPS | 同一自然秒先合并计数。只使用有开始或终态的秒，对开始次数和成功次数分别取第 `ceil(0.95 × 活跃秒数)` 项，峰值取开始次数最大值。无活跃秒或缺少历史秒级数据时为空。 |
+| 错误率、超时率 | 失败次数、超时次数分别除以成功加失败次数。分母为零时为空。 |
+| P95 / P99 耗时、耗时样本数 | 仅使用有耗时的成功、失败终态。合并 t-digest 状态取近似分位数，单位毫秒。无样本时分位数为空。 |
+| 缓存读取数、命中数、命中率 | 仅接口执行终态的 HIT、MISS、READ_ERROR 计入读取，HIT 计入命中。命中率为命中数除以读取数。页面另用接口当前发布配置展示是否开启缓存。 |
+| 接口数、专家数 | 按有接口执行开始事件的标识精确去重，专家数排除未归属。总览的受影响接口数和专家数按有接口执行失败的分组数计算，受影响专家数排除未归属。 |
+
+| 页面组件 | 技术口径 |
+| --- | --- |
+| 接口视图「请求结果分布」 | 接口执行成功、其他失败、超时、取消四类互斥。其他失败为失败减超时，占比以成功加失败加取消为分母。 |
+| 接口视图「调用趋势」 | 调用量展示开始、失败、超时三条线，失败与超时存在包含关系。其余选项展示错误率或 P95、P99 耗时。单日每 10 分钟一点，跨日每自然日一点。 |
+| 接口三个 Top 10 | 分别按接口执行开始数、失败数和 P95 耗时降序。计数榜要求指标大于零，耗时榜要求至少一个样本。 |
+| 接口列表和展开详情 | 列表按接口展示执行次数、活跃 P95 QPS、活跃 P95 成功 TPS、峰值 QPS、错误率、P95 耗时和缓存命中率。详情按接口执行与上游尝试展示执行次数、吞吐、P95/P99、错误率与超时率及接口缓存命中率。详情吞吐卡片的汇总值是整个查询窗的活跃 P95，折线点是桶内平均吞吐。 |
+| 接口详情「专家对比」 | 按专家分别展示接口执行和上游尝试的开始次数、占比、活跃 P95 QPS、活跃 P95 成功 TPS、峰值 QPS 和错误率。占比分母使用同接口、同口径下全部专家及未归属的开始次数，页面选中专家只筛展示行。 |
+| 专家列表和批量请求概览 | 批量请求数为 HTTP 接收次数，完成数为全部成功、部分失败和失败之和，成功率为全部成功除以完成数。QPS、完成 TPS、成功 TPS 分别为接收数、完成数、全部成功数除以已覆盖分钟的总秒数。平均耗时为 HTTP 样本总耗时除以样本数，P95 合并样本分布后计算。 |
+| 专家视图及详情「请求结果分布」 | 全部成功、部分失败、失败、取消四类互斥。分母为完成数加取消。 |
+| 专家视图及详情「批量请求趋势」 | 每自然分钟一点。吞吐展示 QPS、完成 TPS、成功 TPS。耗时展示平均耗时和 P95。结果展示部分失败数除以完成数、失败数除以完成数及取消数。 |
+| 专家三个 Top 10 | 排除未归属，分别按接收数、部分失败加失败数、HTTP P95 耗时降序。失败批次率提示以完成数为分母。计数榜要求指标大于零，耗时榜要求有效样本。 |
+| 请求链路 | 按批次展示原始阶段和关联事件。链路列表及详情使用下列明细接口。 |
 
 ## POST /api/v1/interface-monitor/traces/query
 
