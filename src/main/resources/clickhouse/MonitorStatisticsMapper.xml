@@ -31,6 +31,9 @@
                 AND (toUInt8(#{unattributedOnly}) = 0 OR agent_id = '')
         )
         GROUP BY stat_date, bucket_start, row_kind, interface_id, agent_id, metric_scope
+        HAVING metric.1 + metric.2 + metric.3 + metric.5 > 0
+            OR notEmpty(tupleElement(metric.10, 1))
+            OR statistics_conflict
         ]]>
     </sql>
 
@@ -196,6 +199,9 @@
             started_count, success_count, failure_count, timeout_count, cancelled_count,
             cache_read_count, cache_hit_count, latency_sample_count, latency_state, second_counts
         )
+        WITH event_phase = 'START' AND phase_row = 1 AS is_start,
+            event_phase = 'FINISH' AND phase_row = 1 AS is_finish,
+            is_finish AND outcome IN ('SUCCESS', 'FAILURE') AND isNotNull(elapsed_millis) AS has_latency_sample
         SELECT
             toDate(#{statDate}),
             fromUnixTimestamp64Milli(
@@ -206,33 +212,40 @@
             interface_id,
             agent_id,
             metric_scope,
-            countIf(event_phase = 'START') AS started_count,
-            countIf(event_phase = 'FINISH' AND outcome = 'SUCCESS') AS success_count,
-            countIf(event_phase = 'FINISH' AND outcome = 'FAILURE') AS failure_count,
-            countIf(event_phase = 'FINISH' AND outcome = 'FAILURE' AND failure_kind = 'TIMEOUT') AS timeout_count,
-            countIf(event_phase = 'FINISH' AND outcome = 'CANCELLED') AS cancelled_count,
-            countIf(metric_scope = 'EXECUTION' AND event_phase = 'FINISH'
+            countIf(is_start) AS started_count,
+            countIf(is_finish AND outcome = 'SUCCESS') AS success_count,
+            countIf(is_finish AND outcome = 'FAILURE') AS failure_count,
+            countIf(is_finish AND outcome = 'FAILURE' AND failure_kind = 'TIMEOUT') AS timeout_count,
+            countIf(is_finish AND outcome = 'CANCELLED') AS cancelled_count,
+            countIf(metric_scope = 'EXECUTION' AND is_finish
                 AND cache_result IN ('HIT', 'MISS', 'READ_ERROR')) AS cache_read_count,
-            countIf(metric_scope = 'EXECUTION' AND event_phase = 'FINISH' AND cache_result = 'HIT') AS cache_hit_count,
-            countIf(event_phase = 'FINISH' AND outcome IN ('SUCCESS', 'FAILURE')
-                AND isNotNull(elapsed_millis)) AS latency_sample_count,
+            countIf(metric_scope = 'EXECUTION' AND is_finish AND cache_result = 'HIT') AS cache_hit_count,
+            countIf(has_latency_sample) AS latency_sample_count,
             quantilesTDigestIfState(0.95, 0.99)(
-                ifNull(elapsed_millis, toUInt64(0)),
-                event_phase = 'FINISH' AND outcome IN ('SUCCESS', 'FAILURE') AND isNotNull(elapsed_millis)
+                ifNull(elapsed_millis, toUInt64(0)), has_latency_sample
             ) AS latency_state,
             sumMapIf(
                 [toUInt16(intDiv(toUnixTimestamp64Milli(occurred_at) - toUnixTimestamp64Milli(metric_bucket_start), 1000))],
-                [toUInt64(event_phase = 'START')],
-                [toUInt64(event_phase = 'FINISH' AND outcome = 'SUCCESS')],
+                [toUInt64(is_start)],
+                [toUInt64(is_finish AND outcome = 'SUCCESS')],
                 [toUInt64(1)],
-                event_phase IN ('START', 'FINISH')
+                is_start OR is_finish
             ) AS second_counts
-        FROM LQ13_DataGovernance.interface_monitor_event FINAL
-        WHERE occurred_date = toDate(#{statDate})
-            AND occurred_at >= toDateTime64(toDate(#{statDate}), 3, 'Asia/Shanghai')
-            AND occurred_at < toDateTime64(addDays(toDate(#{statDate}), 1), 3, 'Asia/Shanghai')
-            AND occurred_at < parseDateTime64BestEffort(#{coveredUntil}, 3, 'Asia/Shanghai')
-            AND metric_bucket_start + INTERVAL 10 MINUTE <= parseDateTime64BestEffort(#{coveredUntil}, 3, 'Asia/Shanghai')
+        FROM
+        (
+            WITH if(metric_scope = 'UPSTREAM', ifNull(attempt_id, ''), execution_id) AS operation_id
+            SELECT occurred_at, interface_id, agent_id, metric_scope, event_phase, outcome, failure_kind, cache_result, elapsed_millis,
+                row_number() OVER (
+                    PARTITION BY metric_scope, event_phase, empty(operation_id), if(empty(operation_id), event_id, operation_id)
+                    ORDER BY occurred_at, event_id, interface_id, agent_id
+                ) AS phase_row
+            FROM LQ13_DataGovernance.interface_monitor_event_all FINAL
+            WHERE occurred_date = toDate(#{statDate})
+                AND occurred_at >= toDateTime64(toDate(#{statDate}), 3, 'Asia/Shanghai')
+                AND occurred_at < toDateTime64(addDays(toDate(#{statDate}), 1), 3, 'Asia/Shanghai')
+                AND occurred_at < parseDateTime64BestEffort(#{coveredUntil}, 3, 'Asia/Shanghai')
+        )
+        WHERE metric_bucket_start + INTERVAL 10 MINUTE <= parseDateTime64BestEffort(#{coveredUntil}, 3, 'Asia/Shanghai')
         GROUP BY metric_bucket_start, interface_id, agent_id, metric_scope
         ]]>
     </insert>
@@ -383,6 +396,9 @@
             started_count, success_count, partial_failure_count, failure_count, cancelled_count,
             latency_sum_millis, latency_sample_count, latency_state, http_latency_only
         )
+        WITH event_phase = 'FINISH' AND phase_row = 1 AS is_finish,
+            is_finish AND latency_scope = 'HTTP' AND outcome IN ('SUCCESS', 'PARTIAL_FAILURE', 'FAILURE')
+                AND isNotNull(elapsed_millis) AS has_latency_sample
         SELECT
             toDate(#{statDate}),
             toDateTime64(toStartOfMinute(occurred_at), 3, 'Asia/Shanghai') AS minute_start,
@@ -390,22 +406,26 @@
             parseDateTime64BestEffort(#{statisticsCompletedAt}, 3, 'Asia/Shanghai'),
             entrypoint,
             agent_id,
-            countIf(event_phase = 'START'),
-            countIf(event_phase = 'FINISH' AND outcome = 'SUCCESS'),
-            countIf(event_phase = 'FINISH' AND outcome = 'PARTIAL_FAILURE'),
-            countIf(event_phase = 'FINISH' AND outcome = 'FAILURE'),
-            countIf(event_phase = 'FINISH' AND outcome = 'CANCELLED'),
-            sumIf(ifNull(elapsed_millis, toUInt64(0)),
-                event_phase = 'FINISH' AND latency_scope = 'HTTP' AND outcome IN ('SUCCESS', 'PARTIAL_FAILURE', 'FAILURE')),
-            countIf(event_phase = 'FINISH' AND outcome IN ('SUCCESS', 'PARTIAL_FAILURE', 'FAILURE')
-                AND latency_scope = 'HTTP' AND isNotNull(elapsed_millis)),
-            quantilesTDigestIfState(0.95, 0.99)(ifNull(elapsed_millis, toUInt64(0)),
-                event_phase = 'FINISH' AND latency_scope = 'HTTP'
-                    AND outcome IN ('SUCCESS', 'PARTIAL_FAILURE', 'FAILURE') AND isNotNull(elapsed_millis)),
+            countIf(event_phase = 'START' AND phase_row = 1),
+            countIf(is_finish AND outcome = 'SUCCESS'),
+            countIf(is_finish AND outcome = 'PARTIAL_FAILURE'),
+            countIf(is_finish AND outcome = 'FAILURE'),
+            countIf(is_finish AND outcome = 'CANCELLED'),
+            sumIf(ifNull(elapsed_millis, toUInt64(0)), has_latency_sample),
+            countIf(has_latency_sample),
+            quantilesTDigestIfState(0.95, 0.99)(ifNull(elapsed_millis, toUInt64(0)), has_latency_sample),
             toUInt8(1)
-        FROM LQ13_DataGovernance.interface_monitor_batch_event_all FINAL
-        WHERE occurred_date = toDate(#{statDate})
-            AND minute_start + INTERVAL 1 MINUTE <= parseDateTime64BestEffort(#{coveredUntil}, 3, 'Asia/Shanghai')
+        FROM
+        (
+            SELECT occurred_at, entrypoint, agent_id, event_phase, outcome, elapsed_millis, latency_scope,
+                row_number() OVER (
+                    PARTITION BY event_phase, batch_id
+                    ORDER BY occurred_at, entrypoint, agent_id, event_id
+                ) AS phase_row
+            FROM LQ13_DataGovernance.interface_monitor_batch_event_all FINAL
+            WHERE occurred_date = toDate(#{statDate})
+                AND toStartOfMinute(occurred_at) + INTERVAL 1 MINUTE <= parseDateTime64BestEffort(#{coveredUntil}, 3, 'Asia/Shanghai')
+        )
         GROUP BY minute_start, entrypoint, agent_id
         ]]>
     </insert>
