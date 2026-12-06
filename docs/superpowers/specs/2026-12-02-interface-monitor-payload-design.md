@@ -19,11 +19,10 @@
 | `execution_id` | `Nullable(String)` | 上游尝试的父接口执行 ID |
 | `direction` | `LowCardinality(String)` | `REQUEST` 或 `RESPONSE` |
 | `occurred_at` | `DateTime64(3, 'Asia/Shanghai')` | 对应正文的采集时间 |
-| `body` | `Nullable(String)` | 完整应用层字节的 Base64 文本。正文不可用时为空 |
+| `body` | `Nullable(String)` | 完整 UTF-8 正文。正文不可用时为空 |
 | `body_status` | `LowCardinality(String)` | 正文可用性，见下表 |
 | `content_type` | `Nullable(String)` | 正文媒体类型，已知时保留字符编码 |
-| `byte_count` | `Nullable(UInt64)` | 已完整收到的正文长度，单位为字节 |
-| `sha256` | `Nullable(String)` | 完整正文的字节校验值 |
+| `byte_count` | `Nullable(UInt64)` | UTF-8 正文的字节数，正文不可用时保留已知的原始字节数 |
 
 逻辑唯一键及排序键均为 `(batch_id, node_kind, attempt_id, direction)`。`PARTITION BY batch_date` 按日分区。采用与现有监控表一致的 `ReplicatedReplacingMergeTree` 和按 `batch_id` 分片的分布式查询表，兼容 ClickHouse 22.3.2.1。读取时需要显式去重，并以同一个逻辑键和固定批次分区重投，保证后台合并前仍只返回一个方向一条记录。
 
@@ -31,11 +30,11 @@
 
 | `body_status` | 展示语义 |
 | --- | --- |
-| `CAPTURED` | 已完整采集。正文全部到达并成功落库，长度和校验值一致 |
+| `CAPTURED` | 已完整采集。正文全部到达并成功落库，字节数与 `byte_count` 一致 |
 | `EMPTY` | 已观察到零字节正文 |
 | `NOT_RECEIVED` | 调用已经结束，此方向的正文未收到，例如上游超时前未接收到响应 |
 | `NOT_CAPTURED` | 本次事件有记录，正文采集未开启或现有数据源未提供正文 |
-| `INCOMPLETE` | 只收到部分正文，或传输分片缺失、校验失败。按不完整状态返回，不能作为完整正文展示 |
+| `INCOMPLETE` | 只收到部分正文。按不完整状态返回，不能作为完整正文展示 |
 
 尚未收到正文事件时，详情展示「正文尚未入库」。查不到历史记录时展示「暂无正文」。两种情况均不推断为空正文。
 
@@ -43,7 +42,7 @@
 
 - 批量 HTTP 复用 Servlet Filter 捕获的应用层字节。请求采集保留原始字节及格式，最终响应取实际写入服务端响应流的正文。响应写出中断时保留写出结果，并将不完整的正文标为 `INCOMPLETE`。
 - 上游由 HTTP 客户端按实际发送尝试采集。每次重试使用独立的 `attempt_id`，请求和响应使用同一个尝试 ID。缓存命中且没有回源时无上游正文记录。
-- 正文走独立于阶段事件的 Topic，经 Kafka 和 Flink 写 ClickHouse。生产者按 Base64 字符串分片，Flink 核对分片数量并按顺序重组。ClickHouse 以解码后的字节校验长度和 SHA-256，每个方向只保留一条逻辑正文记录。正文发布失败仍可通过已有阶段事件查看请求状态。
+- 正文经 Kafka 和 Flink 写 ClickHouse。每条 `bodyFormat=TEXT` 消息携带一个方向的完整文本。ClickHouse 按 UTF-8 字节数校验 `CAPTURED` 正文，每个方向只保留一条逻辑正文记录。正文发布失败仍可通过已有阶段事件查看请求状态。
 - 现有 `BATCH_RECEIVED.requestBody` 是通过入口校验后重新序列化的 JSON。目标环境若已部署 `interface_monitor_batch`，可按 `batch_id` 提供标注来源的历史快照。该历史快照无法证明与原始 HTTP 字节一致。历史响应和上游正文仅在有可靠来源且能按原标识关联时回填。
 
 ## 查询和展示
@@ -65,4 +64,4 @@
 | `UPSTREAM` | `I001` | `T001` | `A002` | `REQUEST` | `CAPTURED` |
 | `UPSTREAM` | `I001` | `T001` | `A002` | `RESPONSE` | `CAPTURED` |
 
-另外验证长正文逐字节读取、跨午夜响应、分片乱序或缺失、Kafka 重投、空正文、以及缓存命中未回源。关联约束以[现有请求链路实施计划](../plans/2026-12-02-request-trace.md)为基础，正文范围以本文为准。
+另外验证长正文读取、跨午夜响应、Kafka 重投、空正文、以及缓存命中未回源。关联约束以[现有请求链路实施计划](../plans/2026-12-02-request-trace.md)为基础，正文范围以本文为准。

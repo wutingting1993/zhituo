@@ -14,9 +14,7 @@ CREATE TABLE IF NOT EXISTS LQ13_DataGovernance.interface_monitor_payload
     body_status LowCardinality(String) COMMENT '正文采集和完整性状态',
     content_type Nullable(String) COMMENT '正文媒体类型及字符编码',
     byte_count Nullable(UInt64) COMMENT '有正文时为 UTF-8 文本的字节数，正文不可用时保留已知的原始字节数',
-    sha256 Nullable(String) COMMENT '有正文时为 UTF-8 文本的 SHA-256 校验值，正文不可用时保留已知的原始校验值',
-    CONSTRAINT payload_integrity CHECK body_status != 'CAPTURED' OR ifNull(
-        length(body) = byte_count AND lower(hex(SHA256(body))) = sha256, 0)
+    CONSTRAINT payload_byte_count CHECK body_status != 'CAPTURED' OR ifNull(length(body) = byte_count, 0)
 )
 ENGINE = ReplicatedReplacingMergeTree()
 PARTITION BY batch_date
