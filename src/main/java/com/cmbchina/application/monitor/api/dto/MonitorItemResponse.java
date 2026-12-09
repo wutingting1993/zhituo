@@ -12,6 +12,8 @@ import lombok.Setter;
 public class MonitorItemResponse {
     private final String key;
     private String name;
+    private String ownerId;
+    private String ownerName;
     private final String bucketStart;
     private final String bucketEnd;
     private final double effectiveSeconds;

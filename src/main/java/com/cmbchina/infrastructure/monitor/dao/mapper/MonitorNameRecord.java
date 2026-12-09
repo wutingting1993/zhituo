@@ -9,4 +9,7 @@ import lombok.Setter;
 public class MonitorNameRecord {
     private String id;
     private String name;
+    private String url;
+    private String ownerId;
+    private String ownerName;
 }

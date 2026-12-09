@@ -7,16 +7,15 @@ import com.cmbchina.domain.monitor.model.MonitorBatchMetric;
 import com.cmbchina.domain.monitor.model.MonitorMetricRow;
 import com.cmbchina.domain.monitor.model.MonitorRange;
 import com.cmbchina.domain.monitor.model.MonitorRefreshCommand;
+import com.cmbchina.domain.monitor.model.MonitorTrace.NamedId;
 import com.cmbchina.domain.monitor.support.MonitorDataSupport;
 import com.cmbchina.infrastructure.common.ResponseEnum;
 import com.cmbchina.infrastructure.common.exception.BusinessException;
 import com.cmbchina.infrastructure.monitor.dao.mapper.MonitorNameMapper;
-import com.cmbchina.infrastructure.monitor.dao.mapper.MonitorNameRecord;
 import com.cmbchina.infrastructure.monitor.dao.mapper.MonitorStatisticsMapper;
 import com.cmbchina.infrastructure.monitor.dao.po.MonitorCoverageRow;
 import com.cmbchina.infrastructure.monitor.dao.po.MonitorStatisticsRow;
 import org.springframework.dao.DataAccessException;
-import com.google.common.collect.Maps;
 import java.util.stream.Collectors;
 import java.time.DayOfWeek;
 import java.time.LocalDate;
@@ -154,12 +153,7 @@ public class MonitorDataSupportImpl implements MonitorDataSupport {
 
     /** 从当前数据源批量读取名称。 */
     @Override
-    public Map<String, String> names(String group, Set<String> ids) {
-        List<MonitorNameRecord> records = "interface".equals(group) ? nameMapper.findInterfaces(ids) : nameMapper.findExperts(ids);
-        Map<String, String> names = Maps.newHashMap();
-        for (MonitorNameRecord record : records) {
-            names.put(record.getId(), record.getName());
-        }
-        return names;
+    public Map<String, NamedId> names(String group, Set<String> ids) {
+        return nameMapper.findNames("interface".equals(group), ids);
     }
 }

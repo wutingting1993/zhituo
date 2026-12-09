@@ -9,11 +9,13 @@ import com.cmbchina.domain.monitor.support.MonitorTraceSupport;
 import com.cmbchina.infrastructure.monitor.dao.mapper.MonitorNameMapper;
 import com.cmbchina.infrastructure.monitor.dao.mapper.MonitorNameRecord;
 import com.cmbchina.infrastructure.monitor.dao.mapper.MonitorTraceMapper;
+import com.google.common.collect.Maps;
+import java.net.MalformedURLException;
+import java.net.URL;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.stream.Collectors;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
@@ -27,6 +29,11 @@ public class MonitorTraceSupportImpl implements MonitorTraceSupport {
 
     @Autowired
     private MonitorNameMapper nameMapper;
+
+    @Override
+    public long countStarts(Query query) {
+        return traceMapper.countStarts(query);
+    }
 
     @Override
     public List<Event> findStarts(Query query) {
@@ -55,17 +62,41 @@ public class MonitorTraceSupportImpl implements MonitorTraceSupport {
 
     @Override
     public Map<String, NamedId> findExperts(Set<String> ids) {
-        return ids.isEmpty() ? Collections.emptyMap() : names(nameMapper.findExperts(ids));
+        return nameMapper.findNames(false, ids);
     }
 
     @Override
     public Map<String, NamedId> findInterfaces(Set<String> ids) {
-        return ids.isEmpty() ? Collections.emptyMap() : names(nameMapper.findInterfaces(ids));
+        return nameMapper.findNames(true, ids);
     }
 
-    private Map<String, NamedId> names(List<MonitorNameRecord> records) {
-        return records.stream().filter(record -> record.getName() != null && !record.getName().isEmpty())
-                .collect(Collectors.toMap(MonitorNameRecord::getId, record -> new NamedId(record.getId(), record.getName()),
-                        (first, second) -> first.getName().compareTo(second.getName()) <= 0 ? first : second));
+    @Override
+    public Map<String, String> findPublishedAddresses(Set<String> ids) {
+        if (ids.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        Map<String, String> addresses = Maps.newHashMap();
+        for (MonitorNameRecord record : nameMapper.findPublishedAddresses(ids)) {
+            String address = displayAddress(record.getUrl());
+            if (address != null) {
+                addresses.put(record.getId(), address);
+            }
+        }
+        return addresses;
     }
+
+    /** 仅展示 HTTP 地址的主机、端口和路径。 */
+    private String displayAddress(String value) {
+        try {
+            URL url = new URL(value);
+            if (url.getHost().isEmpty() || !("https".equals(url.getProtocol()) || "http".equals(url.getProtocol()))) {
+                return null;
+            }
+            String port = url.getPort() < 0 ? "" : ":" + url.getPort();
+            return url.getProtocol() + "://" + url.getHost() + port + url.getPath();
+        } catch (MalformedURLException invalidAddress) {
+            return null;
+        }
+    }
+
 }

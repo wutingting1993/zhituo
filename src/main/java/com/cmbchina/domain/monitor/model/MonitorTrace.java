@@ -1,8 +1,11 @@
 package com.cmbchina.domain.monitor.model;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import java.util.List;
+import lombok.AllArgsConstructor;
+import lombok.Builder;
 import lombok.Getter;
 import lombok.Setter;
 import lombok.Value;
@@ -20,11 +23,12 @@ public final class MonitorTrace {
         private String traceId;
         private String batchId;
         private String errorMessage;
-        private String errorCode;
+        private List<String> statuses;
+        private List<String> cacheStatuses;
         private String expert;
         @JsonProperty("interface")
         private String interfaceText;
-        private Cursor cursor;
+        private Integer pageNumber;
         private Integer pageSize;
         @JsonIgnore
         private List<String> expertIds;
@@ -32,6 +36,8 @@ public final class MonitorTrace {
         private List<String> interfaceIds;
         @JsonIgnore
         private String eventsUntil;
+        @JsonIgnore
+        private long offset;
     }
 
     @Getter
@@ -61,6 +67,8 @@ public final class MonitorTrace {
         private Long elapsedMillis;
         private Integer httpStatus;
         private String interfaceId;
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        private String interfaceAddress;
         private String executionId;
         private String attemptId;
         private String cacheResult;
@@ -88,17 +96,26 @@ public final class MonitorTrace {
     }
 
     @Value
+    @AllArgsConstructor
     public static class NamedId {
         String id;
         String name;
+        String ownerId;
+        String ownerName;
+
+        public NamedId(String id, String name) {
+            this(id, name, null, null);
+        }
     }
 
     @Value
+    @Builder
     public static class Batch {
         Event start;
         Event finish;
         NamedId expert;
         List<NamedId> interfaces;
+        List<String> cacheStatuses;
         String matchedEventId;
         String errorMessage;
     }
@@ -106,7 +123,8 @@ public final class MonitorTrace {
     @Value
     public static class Page {
         List<Batch> items;
-        Cursor nextCursor;
+        long total;
+        int pageNumber;
     }
 
     @Value

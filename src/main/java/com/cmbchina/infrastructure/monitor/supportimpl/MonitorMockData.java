@@ -7,6 +7,7 @@ import com.cmbchina.domain.monitor.model.MonitorBatchMetric;
 import com.cmbchina.domain.monitor.model.MonitorMetricRow;
 import com.cmbchina.domain.monitor.model.MonitorRange;
 import com.cmbchina.domain.monitor.model.MonitorRefreshCommand;
+import com.cmbchina.domain.monitor.model.MonitorTrace.NamedId;
 import com.cmbchina.domain.monitor.support.MonitorDataSupport;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.Maps;
@@ -102,13 +103,13 @@ public class MonitorMockData implements MonitorDataSupport {
 
     /** 模拟标识只映射本地样例名称，无需在业务库写入虚拟专家。 */
     @Override
-    public Map<String, String> names(String group, Set<String> ids) {
-        Map<String, String> names = Maps.newHashMap();
+    public Map<String, NamedId> names(String group, Set<String> ids) {
+        Map<String, NamedId> names = Maps.newHashMap();
         for (Traffic traffic : TRAFFIC) {
             if (INTERFACE.equals(group)) {
-                names.put(traffic.interfaceId, traffic.interfaceName);
+                names.put(traffic.interfaceId, new NamedId(traffic.interfaceId, traffic.interfaceName));
             } else if (EXPERT.equals(group) && !traffic.agentId.isEmpty()) {
-                names.put(traffic.agentId, traffic.agentName);
+                names.put(traffic.agentId, new NamedId(traffic.agentId, traffic.agentName));
             }
         }
         return names;

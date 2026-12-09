@@ -20,6 +20,7 @@ import com.cmbchina.domain.monitor.model.MonitorMetric;
 import com.cmbchina.domain.monitor.model.MonitorMetricRow;
 import com.cmbchina.domain.monitor.model.MonitorRange;
 import com.cmbchina.domain.monitor.model.MonitorRefreshCommand;
+import com.cmbchina.domain.monitor.model.MonitorTrace.NamedId;
 import com.cmbchina.domain.monitor.support.MonitorDataSupport;
 import com.cmbchina.infrastructure.common.ResponseEnum;
 import com.cmbchina.infrastructure.common.exception.BusinessException;
@@ -93,9 +94,9 @@ public class InterfaceMonitorService implements MonitorApplicationService {
                 item.setBatch(batchMetric(metric));
             }
         }
-        Map<String, String> names = loadNames("expert", items);
+        Map<String, NamedId> names = loadNames("expert", items);
         for (MonitorItemResponse item : items.values()) {
-            item.setName(displayName("expert", item.getKey(), names));
+            applyIdentity("expert", item, names.get(item.getKey()));
             if (item.getExecution() == null) {
                 item.setExecution(MonitorMetricsResponse.builder().build());
                 item.setUpstream(MonitorMetricsResponse.builder().build());
@@ -191,8 +192,8 @@ public class InterfaceMonitorService implements MonitorApplicationService {
                 addMetric(items, row);
             }
         }
-        Map<String, String> names = loadNames(group, items);
-        items.values().forEach(item -> item.setName(displayName(group, item.getKey(), names)));
+        Map<String, NamedId> names = loadNames(group, items);
+        items.values().forEach(item -> applyIdentity(group, item, names.get(item.getKey())));
         return Lists.newArrayList(items.values());
     }
 
@@ -282,9 +283,9 @@ public class InterfaceMonitorService implements MonitorApplicationService {
                 addCoveredBucket(items, bucket);
             }
         }
-        Map<String, String> names = loadNames(group, items);
+        Map<String, NamedId> names = loadNames(group, items);
         for (MonitorItemResponse item : items.values()) {
-            item.setName(displayName(group, item.getKey(), names));
+            applyIdentity(group, item, names.get(item.getKey()));
             if (item.getExecution() == null) {
                 item.setExecution(MonitorMetricsResponse.builder().build());
             }
@@ -352,7 +353,7 @@ public class InterfaceMonitorService implements MonitorApplicationService {
     }
 
     /** 通过现有业务库一次补齐当前分组的名称。 */
-    private Map<String, String> loadNames(String group, Map<String, MonitorItemResponse> items) {
+    private Map<String, NamedId> loadNames(String group, Map<String, MonitorItemResponse> items) {
         Set<String> ids = Sets.newHashSet();
         for (MonitorItemResponse item : items.values()) {
             if (!item.getKey().isEmpty()) {
@@ -365,15 +366,26 @@ public class InterfaceMonitorService implements MonitorApplicationService {
         return data.names(group, ids);
     }
 
-    /** 仅对页面返回名称，无法关联时保留可读状态。 */
-    private String displayName(String group, String key, Map<String, String> names) {
+    private void applyIdentity(String group, MonitorItemResponse item, NamedId identity) {
+        if (identity != null) {
+            item.setOwnerId(identity.getOwnerId());
+            item.setOwnerName(identity.getOwnerName());
+        }
+        item.setName(displayName(group, item.getKey(), identity == null ? null : identity.getName()));
+    }
+
+    /** 无法关联时保留可读状态。 */
+    private String displayName(String group, String key, String name) {
         if ("total".equals(group)) {
             return "汇总";
         }
-        if ("interface".equals(group)) {
-            return names.getOrDefault(key, "接口名称不可用");
+        if (name != null) {
+            return name;
         }
-        return key.isEmpty() ? "未归属" : names.getOrDefault(key, "专家名称不可用");
+        if ("interface".equals(group)) {
+            return "接口名称不可用";
+        }
+        return key.isEmpty() ? "未归属" : "专家名称不可用";
     }
 
     /** 将日期边界转换为 监控查询使用的本地时间。 */

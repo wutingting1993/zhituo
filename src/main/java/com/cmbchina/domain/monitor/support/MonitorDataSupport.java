@@ -6,6 +6,7 @@ import com.cmbchina.domain.monitor.model.MonitorFilter;
 import com.cmbchina.domain.monitor.model.MonitorMetricRow;
 import com.cmbchina.domain.monitor.model.MonitorRange;
 import com.cmbchina.domain.monitor.model.MonitorRefreshCommand;
+import com.cmbchina.domain.monitor.model.MonitorTrace.NamedId;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -26,7 +27,7 @@ public interface MonitorDataSupport {
     void refresh(MonitorRefreshCommand request);
 
     /** 查询当前维度的名称。 */
-    Map<String, String> names(String group, Set<String> ids);
+    Map<String, NamedId> names(String group, Set<String> ids);
 
     /** 查询接口当前已发布版本的缓存开关，未关联配置时返回空。 */
     Boolean cacheEnabled(String interfaceId);
