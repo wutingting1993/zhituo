@@ -206,6 +206,13 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
         return support.findInterfaces(ids);
     }
 
+    private NamedId traceName(String id, NamedId identity) {
+        if (identity == null) {
+            return new NamedId(id, id);
+        }
+        return identity.getName() == null ? new NamedId(id, id, identity.getOwnerId(), identity.getOwnerName()) : identity;
+    }
+
     private Batch summarize(Event start, List<Event> events, String expertId, Map<String, NamedId> experts, Map<String, NamedId> interfaces,
             Query query) {
         Event finish = events.stream().filter(event -> isHttpPhase(event, "FINISH")).min(HTTP_EVENT_ORDER).orElse(null);
@@ -218,8 +225,8 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
             interfaceIds.add(match.getInterfaceId());
         }
         events.stream().map(Event::getInterfaceId).filter(this::hasValue).forEach(interfaceIds::add);
-        List<NamedId> names = interfaceIds.stream().map(id -> interfaces.getOrDefault(id, new NamedId(id, id))).collect(Collectors.toList());
-        NamedId expert = hasValue(expertId) ? experts.getOrDefault(expertId, new NamedId(expertId, expertId)) : null;
+        List<NamedId> names = interfaceIds.stream().map(id -> traceName(id, interfaces.get(id))).collect(Collectors.toList());
+        NamedId expert = hasValue(expertId) ? traceName(expertId, experts.get(expertId)) : null;
         String error = match == null ? firstError(events) : match.getErrorMessage();
         return Batch.builder().start(start).finish(finish).expert(expert).interfaces(names).cacheStatuses(cacheStatuses(events))
                 .matchedEventId(match == null ? null : match.getEventId()).errorMessage(error).build();

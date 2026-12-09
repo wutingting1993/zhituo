@@ -4,6 +4,7 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import java.util.List;
+import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
 import lombok.Setter;
@@ -95,9 +96,16 @@ public final class MonitorTrace {
     }
 
     @Value
+    @AllArgsConstructor
     public static class NamedId {
         String id;
         String name;
+        String ownerId;
+        String ownerName;
+
+        public NamedId(String id, String name) {
+            this(id, name, null, null);
+        }
     }
 
     @Value

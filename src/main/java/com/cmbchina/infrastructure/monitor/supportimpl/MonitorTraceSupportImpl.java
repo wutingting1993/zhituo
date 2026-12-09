@@ -16,7 +16,6 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.stream.Collectors;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
@@ -63,12 +62,12 @@ public class MonitorTraceSupportImpl implements MonitorTraceSupport {
 
     @Override
     public Map<String, NamedId> findExperts(Set<String> ids) {
-        return ids.isEmpty() ? Collections.emptyMap() : names(nameMapper.findExperts(ids));
+        return nameMapper.findNames(false, ids);
     }
 
     @Override
     public Map<String, NamedId> findInterfaces(Set<String> ids) {
-        return ids.isEmpty() ? Collections.emptyMap() : names(nameMapper.findInterfaces(ids));
+        return nameMapper.findNames(true, ids);
     }
 
     @Override
@@ -100,9 +99,4 @@ public class MonitorTraceSupportImpl implements MonitorTraceSupport {
         }
     }
 
-    private Map<String, NamedId> names(List<MonitorNameRecord> records) {
-        return records.stream().filter(record -> record.getName() != null && !record.getName().isEmpty())
-                .collect(Collectors.toMap(MonitorNameRecord::getId, record -> new NamedId(record.getId(), record.getName()),
-                        (first, second) -> first.getName().compareTo(second.getName()) <= 0 ? first : second));
-    }
 }
