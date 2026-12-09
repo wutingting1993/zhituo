@@ -20,6 +20,13 @@
             AND interface_id IN <foreach collection="interfaceIds" item="id" open="(" separator="," close=")">#{id}</foreach>
         </if>
     </sql>
+    <sql id="cacheSearchEvents">
+        FROM LQ13_DataGovernance.interface_monitor_event_all FINAL
+        WHERE <include refid="searchPeriod"/>
+            AND metric_scope = 'EXECUTION' AND event_phase = 'FINISH'
+            AND cache_result IN ('HIT', 'MISS', 'READ_ERROR')
+        <if test="batchId != null">AND batch_id = #{batchId}</if>
+    </sql>
     <sql id="filteredStarts">
         FROM
         (
@@ -51,6 +58,30 @@
                         <include refid="errorMatch"/>
                     </if>
                 )
+            </if>
+            <if test="cacheStatuses != null and !cacheStatuses.isEmpty()">
+                <trim prefix="AND (" suffix=")" prefixOverrides="OR">
+                    <if test="cacheStatuses.size() &gt; 1 or !cacheStatuses.contains('NOT_QUERIED')">
+                        OR batch_id GLOBAL IN
+                        (
+                            SELECT batch_id
+                            <include refid="cacheSearchEvents"/>
+                            GROUP BY batch_id
+                            HAVING arrayExists(status -&gt; status IN
+                                <foreach collection="cacheStatuses" item="status" open="(" separator="," close=")">#{status}</foreach>,
+                                [multiIf(countIf(cache_result = 'HIT') &gt; 0 AND countIf(cache_result = 'MISS') &gt; 0, 'PARTIAL_HIT',
+                                    countIf(cache_result = 'HIT') &gt; 0, 'ALL_HIT', countIf(cache_result = 'MISS') &gt; 0, 'ALL_MISS', ''),
+                                    if(countIf(cache_result = 'READ_ERROR') &gt; 0, 'READ_ERROR', '')])
+                        )
+                    </if>
+                    <if test="cacheStatuses.contains('NOT_QUERIED')">
+                        OR batch_id GLOBAL NOT IN
+                        (
+                            SELECT batch_id
+                            <include refid="cacheSearchEvents"/>
+                        )
+                    </if>
+                </trim>
             </if>
             GROUP BY batch_id
             HAVING countIf(event_phase = 'START') &gt; 0

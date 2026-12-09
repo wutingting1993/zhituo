@@ -4,6 +4,7 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import java.util.List;
+import lombok.Builder;
 import lombok.Getter;
 import lombok.Setter;
 import lombok.Value;
@@ -22,6 +23,7 @@ public final class MonitorTrace {
         private String batchId;
         private String errorMessage;
         private List<String> statuses;
+        private List<String> cacheStatuses;
         private String expert;
         @JsonProperty("interface")
         private String interfaceText;
@@ -99,11 +101,13 @@ public final class MonitorTrace {
     }
 
     @Value
+    @Builder
     public static class Batch {
         Event start;
         Event finish;
         NamedId expert;
         List<NamedId> interfaces;
+        List<String> cacheStatuses;
         String matchedEventId;
         String errorMessage;
     }

@@ -13,6 +13,7 @@ import com.cmbchina.domain.monitor.model.MonitorTrace.Query;
 import com.cmbchina.domain.monitor.support.MonitorTraceSupport;
 import com.cmbchina.infrastructure.common.ResponseEnum;
 import com.cmbchina.infrastructure.common.exception.BusinessException;
+import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -40,6 +41,7 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
     private static final int MAX_SIZE = 100;
     private static final int FINISH_DAYS = 2;
     private static final int TERM_LIMIT = 256;
+    private static final Set<String> CACHE_STATUSES = ImmutableSet.of("ALL_HIT", "PARTIAL_HIT", "ALL_MISS", "READ_ERROR", "NOT_QUERIED");
     private static final Set<String> STATUSES = ImmutableSet.of("SUCCESS", "PARTIAL_FAILURE", "FAILURE", "CANCELLED", "PENDING");
     private static final Comparator<Event> HTTP_EVENT_ORDER = Comparator.comparing(Event::getOccurredAt)
             .thenComparing(Event::getEntrypoint, Comparator.nullsLast(Comparator.naturalOrder()))
@@ -166,10 +168,8 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
         if (pageNumber < 1) {
             throw invalid("页码必须大于等于 1");
         }
-        List<String> statuses = query.getStatuses();
-        if (statuses != null && (statuses.size() > STATUSES.size() || !statuses.stream().allMatch(STATUSES::contains))) {
-            throw invalid("请求状态无效");
-        }
+        validateSelections(query.getStatuses(), STATUSES, "请求状态无效");
+        validateSelections(query.getCacheStatuses(), CACHE_STATUSES, "缓存结果无效");
         query.setPageNumber(pageNumber);
         query.setPageSize(limit);
         query.setEventsUntil(TIME.format(end.plusDays(FINISH_DAYS)));
@@ -178,6 +178,12 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
         query.setErrorMessage(term(query.getErrorMessage()));
         query.setExpert(term(query.getExpert()));
         query.setInterfaceText(term(query.getInterfaceText()));
+    }
+
+    private void validateSelections(List<String> selections, Set<String> allowed, String message) {
+        if (selections != null && (selections.size() > allowed.size() || !selections.stream().allMatch(allowed::contains))) {
+            throw invalid(message);
+        }
     }
 
     private void resolveNames(Query query) {
@@ -215,7 +221,25 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
         List<NamedId> names = interfaceIds.stream().map(id -> interfaces.getOrDefault(id, new NamedId(id, id))).collect(Collectors.toList());
         NamedId expert = hasValue(expertId) ? experts.getOrDefault(expertId, new NamedId(expertId, expertId)) : null;
         String error = match == null ? firstError(events) : match.getErrorMessage();
-        return new Batch(start, finish, expert, names, match == null ? null : match.getEventId(), error);
+        return Batch.builder().start(start).finish(finish).expert(expert).interfaces(names).cacheStatuses(cacheStatuses(events))
+                .matchedEventId(match == null ? null : match.getEventId()).errorMessage(error).build();
+    }
+
+    private List<String> cacheStatuses(List<Event> events) {
+        Set<String> results = events.stream().filter(event -> "EXECUTION".equals(event.getKind()) && "FINISH".equals(event.getPhase()))
+                .map(Event::getCacheResult).collect(Collectors.toSet());
+        ImmutableList.Builder<String> statuses = ImmutableList.builder();
+        boolean hit = results.contains("HIT");
+        boolean miss = results.contains("MISS");
+        if (hit) {
+            statuses.add(miss ? "PARTIAL_HIT" : "ALL_HIT");
+        } else if (miss) {
+            statuses.add("ALL_MISS");
+        }
+        if (results.contains("READ_ERROR")) {
+            statuses.add("READ_ERROR");
+        }
+        return statuses.build();
     }
 
     private Event findMatch(List<Event> events, Query query) {
