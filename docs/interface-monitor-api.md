@@ -319,7 +319,7 @@ data 中的 `batch` 结构同列表项，专家及终态遵循相同选择规则
 
 批量 Filter 分配批次 ID，Controller 补充专家和业务结果，Servlet 异步终态记录 HTTP 状态、写出结果和总耗时。新版批次事件以 `latencyScope=HTTP` 指明计时口径。链路查询和采集只使用 HTTP、接口执行及上游尝试事件。
 
-部署时先应用 api-config 的 `sql/clickhouse/interface_monitor_request_trace.sql`，同步本地表及 `_all` 查询表，再应用对应 Flink 映射并核对 Kafka 源表、各 sink 字段。依次发布引擎和查询端，刷新受影响的分钟。旧分钟记录保留计数，其耗时分布通过 `http_latency_only` 排除。
+部署时先应用 api-config 的 `sql/clickhouse/interface_monitor_request_trace.sql`，同步本地表及 `_all` 查询表，再应用对应 Flink 映射并核对 Kafka 源表、各 sink 字段。阶段事件表须包含 `schema_version`、`bbk_id`、`source` 和 `started_at`。旧记录缺少开始时间时，开始事件取自身时间，终态按事件时间减去已知耗时估算。依次发布引擎和查询端，刷新受影响的分钟。旧分钟记录保留计数，其耗时分布通过 `http_latency_only` 排除。
 
 首次初始化执行 [正文建表脚本](../database/clickhouse-monitor-payload.sql)。已使用纯文本正文表的环境，先暂停 Flink 正文作业并记录恢复位点，确认分布式表无待发送数据，再替换集群名并在相关 ClickHouse 节点执行 [移除正文摘要的迁移脚本](../database/clickhouse-monitor-payload-remove-sha256.sql)。迁移保留本地表的正文，重建分布式查询表时正文查询会短暂中断。`CAPTURED` 行仍须满足 UTF-8 正文的字节数等于 `byte_count`。
 
