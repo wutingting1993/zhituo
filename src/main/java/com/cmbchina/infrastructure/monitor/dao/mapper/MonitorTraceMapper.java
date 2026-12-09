@@ -10,6 +10,8 @@ import org.apache.ibatis.annotations.Param;
 
 /** 查询 ClickHouse 批次入口与阶段明细。 */
 public interface MonitorTraceMapper {
+    long countStarts(Query query);
+
     List<Event> findStarts(Query query);
 
     List<Event> findEvents(@Param("ids") Set<String> batchIds, @Param("from") String from, @Param("to") String to);

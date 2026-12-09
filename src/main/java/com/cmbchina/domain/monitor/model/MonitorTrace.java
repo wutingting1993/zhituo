@@ -20,11 +20,11 @@ public final class MonitorTrace {
         private String traceId;
         private String batchId;
         private String errorMessage;
-        private String errorCode;
+        private List<String> statuses;
         private String expert;
         @JsonProperty("interface")
         private String interfaceText;
-        private Cursor cursor;
+        private Integer pageNumber;
         private Integer pageSize;
         @JsonIgnore
         private List<String> expertIds;
@@ -32,6 +32,8 @@ public final class MonitorTrace {
         private List<String> interfaceIds;
         @JsonIgnore
         private String eventsUntil;
+        @JsonIgnore
+        private long offset;
     }
 
     @Getter
@@ -106,7 +108,8 @@ public final class MonitorTrace {
     @Value
     public static class Page {
         List<Batch> items;
-        Cursor nextCursor;
+        long total;
+        int pageNumber;
     }
 
     @Value

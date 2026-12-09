@@ -29,6 +29,11 @@ public class MonitorTraceSupportImpl implements MonitorTraceSupport {
     private MonitorNameMapper nameMapper;
 
     @Override
+    public long countStarts(Query query) {
+        return traceMapper.countStarts(query);
+    }
+
+    @Override
     public List<Event> findStarts(Query query) {
         return traceMapper.findStarts(query);
     }

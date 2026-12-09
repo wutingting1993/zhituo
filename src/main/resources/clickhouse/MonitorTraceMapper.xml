@@ -13,7 +13,6 @@
         AND batch_id IN <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
     </sql>
     <sql id="errorMatch">
-        <if test="errorCode != null">AND error_code = #{errorCode}</if>
         <if test="errorMessage != null">AND positionCaseInsensitiveUTF8(ifNull(error_message, ''), #{errorMessage}) &gt; 0</if>
     </sql>
     <sql id="interfaceMatch">
@@ -21,10 +20,7 @@
             AND interface_id IN <foreach collection="interfaceIds" item="id" open="(" separator="," close=")">#{id}</foreach>
         </if>
     </sql>
-    <select id="findStarts" resultType="com.cmbchina.domain.monitor.model.MonitorTrace$Event">
-        SELECT start_event.1 AS event_id, batch_id, CAST(start_event.2 AS String) AS occurred_at,
-            start_event.3 AS trace_id, start_event.4 AS entrypoint, start_event.5 AS agent_id,
-            start_event.6 AS agent_version, attributed_agent_id
+    <sql id="filteredStarts">
         FROM
         (
             WITH tuple(occurred_at, entrypoint, agent_id, event_id) AS event_order
@@ -32,12 +28,16 @@
                 argMinIf(tuple(event_id, occurred_at, trace_id, entrypoint, agent_id, agent_version),
                     event_order, event_phase = 'START') AS start_event,
                 argMinIf(agent_id, tuple(event_phase != 'FINISH', event_order), agent_id != '') AS attributed_agent_id
+                <if test="statuses != null and !statuses.isEmpty()">
+                    , if(countIf(event_phase = 'FINISH') = 0, 'PENDING',
+                        argMinIf(outcome, event_order, event_phase = 'FINISH')) AS batch_status
+                </if>
             FROM LQ13_DataGovernance.interface_monitor_batch_event_all FINAL
             WHERE <include refid="searchPeriod"/>
                 AND (event_phase = 'FINISH'
                     OR (event_phase = 'START' AND occurred_at &lt; toDateTime64(#{endTime}, 3, 'Asia/Shanghai')))
             <if test="batchId != null">AND batch_id = #{batchId}</if>
-            <if test="interfaceIds != null or errorCode != null or errorMessage != null">
+            <if test="interfaceIds != null or errorMessage != null">
                 AND batch_id GLOBAL IN
                 (
                     SELECT batch_id FROM LQ13_DataGovernance.interface_monitor_event_all FINAL
@@ -66,12 +66,22 @@
             <if test="expertIds != null">
                 AND attributed_agent_id IN <foreach collection="expertIds" item="id" open="(" separator="," close=")">#{id}</foreach>
             </if>
-            <if test="cursor != null">
-                AND (start_event.2, batch_id) &lt; (toDateTime64(#{cursor.startedAt}, 3, 'Asia/Shanghai'), #{cursor.batchId})
+            <if test="statuses != null and !statuses.isEmpty()">
+                AND batch_status IN <foreach collection="statuses" item="status" open="(" separator="," close=")">#{status}</foreach>
             </if>
         </where>
+    </sql>
+    <select id="countStarts" resultType="long">
+        SELECT count()
+        <include refid="filteredStarts"/>
+    </select>
+    <select id="findStarts" resultType="com.cmbchina.domain.monitor.model.MonitorTrace$Event">
+        SELECT start_event.1 AS event_id, batch_id, CAST(start_event.2 AS String) AS occurred_at,
+            start_event.3 AS trace_id, start_event.4 AS entrypoint, start_event.5 AS agent_id,
+            start_event.6 AS agent_version, attributed_agent_id
+        <include refid="filteredStarts"/>
         ORDER BY start_event.2 DESC, batch_id DESC
-        LIMIT #{pageSize}
+        LIMIT #{pageSize} OFFSET #{offset}
     </select>
     <select id="findEvents" resultType="com.cmbchina.domain.monitor.model.MonitorTrace$Event">
         SELECT DISTINCT event_id, batch_id, CAST(events.occurred_at AS String) AS occurred_at, trace_id, entrypoint,
@@ -96,8 +106,14 @@
         ) AS events
         ORDER BY events.occurred_at, event_id
     </select>
-    <select id="findPayloads" resultType="com.cmbchina.domain.monitor.model.MonitorTrace$Payload">
-        SELECT direction, body_status, content_type, byte_count, body
+    <resultMap id="payloadResult" type="com.cmbchina.domain.monitor.model.MonitorTrace$Payload" autoMapping="true">
+        <result property="body" column="decoded_body"/>
+    </resultMap>
+    <select id="findPayloads" resultMap="payloadResult">
+        WITH tryBase64Decode(body) AS legacy_text
+        SELECT direction, body_status, content_type, byte_count,
+            if(body_status = 'CAPTURED' AND length(body) != byte_count
+                AND length(legacy_text) = byte_count AND isValidUTF8(legacy_text), legacy_text, body) AS decoded_body
         FROM LQ13_DataGovernance.interface_monitor_payload_all FINAL
         WHERE batch_date = toDate(#{batchDate})
             AND batch_id = #{batchId}

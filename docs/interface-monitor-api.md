@@ -249,19 +249,20 @@ summary 和 points 的每项均返回下表字段，计数为非负 int64。buck
 | 请求字段 | 类型 | 要求与匹配口径 |
 | --- | --- | --- |
 | startTime、endTime | string | 必填，`yyyy-MM-dd HH:mm:ss.SSS`，北京时间，左闭右开，开始时间必须早于结束时间 |
-| traceId、batchId、errorCode | string | 可选，精确匹配 |
+| traceId、batchId | string | 可选，精确匹配 |
 | errorMessage | string | 可选，按已采集的错误信息字面子串匹配，忽略英文大小写 |
 | expert、interface | string | 可选，精确匹配 ID 或包含当前配置名称。配置缺失时可直接查询历史 ID |
-| pageSize | integer | 可选，默认 20，范围 1–100 |
-| cursor | object | 可选，填上次返回的 `nextCursor`。非空时 `startedAt`、`batchId` 均必填 |
+| statuses | string[] | 可选，空数组或 null 查询全部状态。多值之间为或关系，可选 `SUCCESS`、`PARTIAL_FAILURE`、`FAILURE`、`CANCELLED`、`PENDING`，最多 5 项 |
+| pageNumber | integer | 可选，默认 1，最小 1。超出末页时返回最后一页 |
+| pageSize | integer | 可选，默认 10，范围 1–100 |
 
-筛选字符串首尾去空白，空值表示未指定该条件，单项最多 256 字符。组合查询时，同时指定接口和错误时，两个条件必须命中同一个接口执行或上游事件。专家匹配和展示优先使用带专家的最早 `FINISH`，其次使用带专家的最早 `START`。查询可读取结束时间后两日内的事件以覆盖跨日终态。批次摘要展示最早的 `FINISH`。
+筛选字符串首尾去空白，空值表示未指定该条件，单项最多 256 字符。组合查询时，同时指定接口和错误时，两个条件必须命中同一个接口执行或上游事件。专家匹配和展示优先使用带专家的最早 `FINISH`，其次使用带专家的最早 `START`。查询可读取结束时间后两日内的事件以覆盖跨日终态。批次摘要及状态筛选均使用最早 `FINISH` 的 `outcome`，没有终态时按 `PENDING` 匹配。同一开始时间按批次 ID 倒序分页。
 
-成功响应的 data 含数组 `items` 和可空的 `nextCursor`。每项为批次对象，含 `start`、可空的 `finish`、可空的 `expert`、去重的 `interfaces` 数组，以及可空的字符串 `matchedEventId` 和 `errorMessage`。名称对象的 `id`、`name` 均为字符串，缺少配置名称时 `name` 使用 ID。无终态时 finish 为 null，历史采集口径的 finish.elapsedMillis 为 null。
+成功响应的 data 含数组 `items`、筛选后的整数总条数 `total` 及实际返回的整数页码 `pageNumber`，三者均非空。每项为批次对象，含 `start`、可空的 `finish`、可空的 `expert`、去重的 `interfaces` 数组，以及可空的字符串 `matchedEventId` 和 `errorMessage`。名称对象的 `id`、`name` 均为字符串，缺少配置名称时 `name` 使用 ID。无终态时 finish 为 null，历史采集口径的 finish.elapsedMillis 为 null。
 
-请求示例 `{"startTime":"2026-12-02 00:00:00.000","endTime":"2026-12-03 00:00:00.000","expert":"财富","interface":"客户资产查询","errorMessage":"超时"}`。
+请求示例 `{"startTime":"2026-12-02 00:00:00.000","endTime":"2026-12-03 00:00:00.000","expert":"财富","interface":"客户资产查询","errorMessage":"超时","statuses":["FAILURE","PARTIAL_FAILURE"],"pageNumber":1,"pageSize":10}`。
 
-无命中响应 `{"code":200,"message":"成功","success":true,"data":{"items":[],"nextCursor":null}}`。
+无命中响应 `{"code":200,"message":"成功","success":true,"data":{"items":[],"total":0,"pageNumber":1}}`。
 
 ## POST /api/v1/interface-monitor/traces/detail
 
@@ -294,7 +295,7 @@ data 中的 `batch` 结构同列表项，专家及终态遵循相同选择规则
 | `nodeKind` | string | 必填，`HTTP` 或 `UPSTREAM` |
 | `attemptId` | string | 必填，最多 256 字符。`HTTP` 必须等于 `batchId`，`UPSTREAM` 填实际上游尝试 ID |
 
-`data` 为纯文本正文记录数组，按 `direction` 排序，暂无纯文本记录时返回空数组。请求行和响应行独立发布，可先后到达。
+`data` 为纯文本正文记录数组，按 `direction` 排序，暂无纯文本记录时返回空数组。请求行和响应行独立发布，可先后到达。执行时间线的 HTTP 入口和响应分别默认打开请求体和响应体，接口执行节点按所选上游尝试读取对应正文。缓存命中等无上游尝试的节点没有上游正文。
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
@@ -302,7 +303,7 @@ data 中的 `batch` 结构同列表项，专家及终态遵循相同选择规则
 | `bodyStatus` | string | `CAPTURED`、`EMPTY`、`NOT_RECEIVED`、`NOT_CAPTURED` 或 `INCOMPLETE` |
 | `contentType` | string 或 null | 已采集的正文媒体类型及字符编码 |
 | `byteCount` | integer 或 null | 有正文时为 UTF-8 文本的字节数，空正文为 0。正文不可用时为已知的原始字节数或 null |
-| `body` | string 或 null | 完整纯文本，空正文为 `""`，正文不可用时为 null |
+| `body` | string 或 null | 完整纯文本，空正文为 `""`，正文不可用时为 null。历史 Base64 行在解码后为有效 UTF-8 且符合记录字节数时返回解码文本 |
 
 请求示例 `{"batchDate":"2026-12-02","batchId":"B001","nodeKind":"HTTP","attemptId":"B001"}`。
 

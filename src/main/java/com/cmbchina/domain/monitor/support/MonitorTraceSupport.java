@@ -11,6 +11,8 @@ import java.util.Set;
 
 /** 读取阶段事件，以及配置库中的专家和接口名称。 */
 public interface MonitorTraceSupport {
+    long countStarts(Query query);
+
     List<Event> findStarts(Query query);
 
     List<Event> findEvents(Set<String> batchIds, String from, String to);

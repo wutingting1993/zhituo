@@ -13,6 +13,7 @@ import com.cmbchina.domain.monitor.model.MonitorTrace.Query;
 import com.cmbchina.domain.monitor.support.MonitorTraceSupport;
 import com.cmbchina.infrastructure.common.ResponseEnum;
 import com.cmbchina.infrastructure.common.exception.BusinessException;
+import com.google.common.collect.ImmutableSet;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
@@ -35,10 +36,11 @@ import org.springframework.stereotype.Service;
 @Service
 public class MonitorTraceService implements MonitorTraceApplicationService {
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm:ss.SSS").withResolverStyle(ResolverStyle.STRICT);
-    private static final int DEFAULT_SIZE = 20;
+    private static final int DEFAULT_SIZE = 10;
     private static final int MAX_SIZE = 100;
     private static final int FINISH_DAYS = 2;
     private static final int TERM_LIMIT = 256;
+    private static final Set<String> STATUSES = ImmutableSet.of("SUCCESS", "PARTIAL_FAILURE", "FAILURE", "CANCELLED", "PENDING");
     private static final Comparator<Event> HTTP_EVENT_ORDER = Comparator.comparing(Event::getOccurredAt)
             .thenComparing(Event::getEntrypoint, Comparator.nullsLast(Comparator.naturalOrder()))
             .thenComparing(Event::getAgentId, Comparator.nullsLast(Comparator.naturalOrder())).thenComparing(Event::getEventId);
@@ -49,18 +51,23 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
     /** 检索批次并为当前页批量补齐专家和接口名称。 */
     @Override
     public Page query(Query query) {
-        int pageSize = validate(query);
+        validate(query);
         if (support == null) {
-            return new Page(Collections.emptyList(), null);
+            return new Page(Collections.emptyList(), 0, 1);
         }
         try {
             resolveNames(query);
-            List<Event> starts = support.findStarts(query);
-            if (starts.isEmpty()) {
-                return new Page(Collections.emptyList(), null);
+            long total = support.countStarts(query);
+            if (total == 0) {
+                return new Page(Collections.emptyList(), 0, 1);
             }
-            boolean hasNext = starts.size() > pageSize;
-            List<Event> page = starts.subList(0, Math.min(pageSize, starts.size()));
+            int size = query.getPageSize();
+            int pageNumber = Math.toIntExact(Math.min(query.getPageNumber(), (total - 1) / size + 1));
+            query.setOffset((pageNumber - 1L) * size);
+            List<Event> page = support.findStarts(query);
+            if (page.isEmpty()) {
+                return new Page(Collections.emptyList(), total, pageNumber);
+            }
             Set<String> ids = page.stream().map(Event::getBatchId).collect(Collectors.toSet());
             List<Event> events = support.findEvents(ids, page.get(page.size() - 1).getOccurredAt(), query.getEventsUntil());
             Map<String, List<Event>> byBatch = events.stream().collect(Collectors.groupingBy(Event::getBatchId));
@@ -69,8 +76,7 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
             Map<String, NamedId> interfaces = interfaces(events);
             List<Batch> result = page.stream().map(start -> summarize(start, byBatch.getOrDefault(start.getBatchId(), Collections.emptyList()),
                     start.getAttributedAgentId(), experts, interfaces, query)).collect(Collectors.toList());
-            Cursor cursor = hasNext ? cursor(page.get(page.size() - 1)) : null;
-            return new Page(result, cursor);
+            return new Page(result, total, pageNumber);
         } catch (DataAccessException error) {
             throw new BusinessException(ResponseEnum.MONITOR_UPSTREAM_ERROR, error);
         }
@@ -141,7 +147,7 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
         }
     }
 
-    private int validate(Query query) {
+    private void validate(Query query) {
         LocalDateTime start = parse(query.getStartTime());
         LocalDateTime end = parse(query.getEndTime());
         int limit = query.getPageSize() == null ? DEFAULT_SIZE : query.getPageSize();
@@ -151,25 +157,22 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
         if (limit < 1 || limit > MAX_SIZE) {
             throw invalid("每页应为 1 至 100 条");
         }
-        validateCursor(query.getCursor(), start, end);
-        query.setPageSize(limit + 1);
+        int pageNumber = query.getPageNumber() == null ? 1 : query.getPageNumber();
+        if (pageNumber < 1) {
+            throw invalid("页码必须大于等于 1");
+        }
+        List<String> statuses = query.getStatuses();
+        if (statuses != null && (statuses.size() > STATUSES.size() || !statuses.stream().allMatch(STATUSES::contains))) {
+            throw invalid("请求状态无效");
+        }
+        query.setPageNumber(pageNumber);
+        query.setPageSize(limit);
         query.setEventsUntil(TIME.format(end.plusDays(FINISH_DAYS)));
         query.setTraceId(term(query.getTraceId()));
         query.setBatchId(term(query.getBatchId()));
-        query.setErrorCode(term(query.getErrorCode()));
         query.setErrorMessage(term(query.getErrorMessage()));
         query.setExpert(term(query.getExpert()));
         query.setInterfaceText(term(query.getInterfaceText()));
-        return limit;
-    }
-
-    private void validateCursor(Cursor cursor, LocalDateTime start, LocalDateTime end) {
-        if (cursor != null) {
-            LocalDateTime instant = parse(cursor.getStartedAt());
-            if (term(cursor.getBatchId()) == null || instant.isBefore(start) || !instant.isBefore(end)) {
-                throw invalid("分页游标不在查询范围内");
-            }
-        }
     }
 
     private void resolveNames(Query query) {
@@ -211,7 +214,7 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
     }
 
     private Event findMatch(List<Event> events, Query query) {
-        if (query == null || query.getInterfaceIds() == null && query.getErrorCode() == null && query.getErrorMessage() == null) {
+        if (query == null || query.getInterfaceIds() == null && query.getErrorMessage() == null) {
             return null;
         }
         boolean preferExecution = query.getInterfaceIds() != null;
@@ -224,9 +227,8 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
     }
 
     private boolean matchesError(Event event, Query query) {
-        return (query.getErrorCode() == null || query.getErrorCode().equals(event.getErrorCode()))
-                && (query.getErrorMessage() == null || event.getErrorMessage() != null
-                        && event.getErrorMessage().toLowerCase(Locale.ROOT).contains(query.getErrorMessage().toLowerCase(Locale.ROOT)));
+        return query.getErrorMessage() == null || event.getErrorMessage() != null
+                && event.getErrorMessage().toLowerCase(Locale.ROOT).contains(query.getErrorMessage().toLowerCase(Locale.ROOT));
     }
 
     private String firstError(List<Event> events) {
@@ -235,13 +237,6 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
 
     private boolean isHttpPhase(Event event, String phase) {
         return "HTTP".equals(event.getKind()) && phase.equals(event.getPhase());
-    }
-
-    private Cursor cursor(Event start) {
-        Cursor cursor = new Cursor();
-        cursor.setBatchId(start.getBatchId());
-        cursor.setStartedAt(start.getOccurredAt());
-        return cursor;
     }
 
     private String term(String value) {
