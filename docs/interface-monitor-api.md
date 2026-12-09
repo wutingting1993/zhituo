@@ -278,7 +278,10 @@ data 中的 `batch` 结构同列表项，专家及终态遵循相同选择规则
 | outcome、businessOutcome、writeOutcome | string 或 null | 阶段结果、批次业务结果、HTTP 写出结果。writeOutcome 为 WRITTEN、WRITE_ERROR、TIMEOUT、FAILED、CANCELLED 或 UNKNOWN |
 | elapsedMillis、httpStatus | integer 或 null | 耗时和容器观察到的状态码。HTTP 阶段仅返回新口径耗时 |
 | interfaceId、executionId、attemptId | string 或 null | 配置接口、批内共享执行和单次上游尝试标识 |
+| interfaceAddress | string，可省略 | 仅上游事件在存在有效发布配置时返回。值为当前发布地址的协议、主机、端口和路径，省略账号凭据、查询参数与片段 |
 | cacheResult、errorCode、errorMessage | string 或 null | 缓存结果、错误码、采集到的错误信息。上游响应中配置的错误信息字段原样保存和返回，字段缺失时使用引擎生成的提示 |
+
+上游事件地址示例为 `{"kind":"UPSTREAM","phase":"FINISH","interfaceAddress":"https://upstream.example/api/query"}`，这里只展示相关字段。
 
 `httpStatus` 表示监控端观察到的 HTTP 状态码。`writeOutcome` 表示批量响应在服务端的写出终态。比如业务错误以 HTTP 200 信封发送完成时为 `200 / WRITTEN`，服务端发送完 HTTP 400 校验失败响应时为 `400 / WRITTEN`，提交 HTTP 200 状态后写正文报错时为 `200 / WRITE_ERROR`。业务结果单独由 `businessOutcome` 表示。
 
@@ -295,7 +298,7 @@ data 中的 `batch` 结构同列表项，专家及终态遵循相同选择规则
 | `nodeKind` | string | 必填，`HTTP` 或 `UPSTREAM` |
 | `attemptId` | string | 必填，最多 256 字符。`HTTP` 必须等于 `batchId`，`UPSTREAM` 填实际上游尝试 ID |
 
-`data` 为纯文本正文记录数组，按 `direction` 排序，暂无纯文本记录时返回空数组。请求行和响应行独立发布，可先后到达。执行时间线的 HTTP 入口和响应分别默认打开请求体和响应体，接口执行节点按所选上游尝试读取对应正文。缓存命中等无上游尝试的节点没有上游正文。
+`data` 为纯文本正文记录数组，按 `direction` 排序，暂无纯文本记录时返回空数组。请求行和响应行独立发布，可先后到达。执行时间线在 HTTP 请求节点展示批次输入和输出，上游调用节点展示该次尝试的输入和输出。HTTP 入口、HTTP 响应和缓存节点不读取正文。
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |

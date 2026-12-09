@@ -7,6 +7,15 @@
         WHERE id IN
         <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
     </select>
+    <select id="findPublishedAddresses" resultType="com.cmbchina.infrastructure.monitor.dao.mapper.MonitorNameRecord">
+        SELECT current_interface.id, version.url
+        FROM api_interface current_interface
+        INNER JOIN api_interface_version version
+            ON version.interface_id = current_interface.id
+            AND version.version_no = current_interface.published_version
+        WHERE current_interface.id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+    </select>
     <select id="findExpertIds" resultType="string">
         SELECT DISTINCT agent_id
         FROM operation_task

@@ -105,6 +105,11 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
                     .min(Comparator.comparing((Event event) -> !"FINISH".equals(event.getPhase())).thenComparing(HTTP_EVENT_ORDER))
                     .map(Event::getAgentId).orElse(null);
             Map<String, NamedId> experts = expertId == null ? Collections.emptyMap() : support.findExperts(Collections.singleton(expertId));
+            List<Event> upstream = events.stream().filter(event -> "UPSTREAM".equals(event.getKind()) && hasValue(event.getInterfaceId()))
+                    .collect(Collectors.toList());
+            Set<String> interfaceIds = upstream.stream().map(Event::getInterfaceId).collect(Collectors.toSet());
+            Map<String, String> addresses = support.findPublishedAddresses(interfaceIds);
+            upstream.forEach(event -> event.setInterfaceAddress(addresses.get(event.getInterfaceId())));
             return new Detail(summarize(entry, events, expertId, experts, interfaces(events), null), events);
         } catch (DataAccessException error) {
             throw new BusinessException(ResponseEnum.MONITOR_UPSTREAM_ERROR, error);

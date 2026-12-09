@@ -26,4 +26,6 @@ public interface MonitorTraceSupport {
     Map<String, NamedId> findExperts(Set<String> ids);
 
     Map<String, NamedId> findInterfaces(Set<String> ids);
+
+    Map<String, String> findPublishedAddresses(Set<String> ids);
 }

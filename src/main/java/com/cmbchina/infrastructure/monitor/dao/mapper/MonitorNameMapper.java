@@ -12,6 +12,9 @@ public interface MonitorNameMapper {
     /** 批量查询接口标识和名称。 */
     List<MonitorNameRecord> findInterfaces(@Param("ids") Set<String> ids);
 
+    /** 批量查询接口当前发布地址。 */
+    List<MonitorNameRecord> findPublishedAddresses(@Param("ids") Set<String> ids);
+
     /** 批量查询专家标识和名称。 */
     List<MonitorNameRecord> findExperts(@Param("ids") Set<String> ids);
 
