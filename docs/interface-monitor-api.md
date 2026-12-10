@@ -28,6 +28,26 @@
 - `coverage` 的行包含 `available_from`、`available_through`、`effective_seconds`、`statistics_completed_at`。时间字段可为 null，非空值使用同一毫秒格式。
 - `statisticsCompletedAt` 是所查询的离线数据中最晚的统计完成时间，使用同一毫秒格式，无覆盖时返回 null。
 
+### 列表排序
+
+接口列表、专家列表和专家执行对比在服务端对全部匹配行排序，响应结构沿用 `data.items`。页面按返回顺序分页。以下排序参数可省略，默认按相应次数降序。
+
+| 字段 | 类型 | 规则 |
+| --- | --- | --- |
+| `sortBy` | string 或 null | 与 `sortDirection` 同时传入，字段取值见下表 |
+| `sortDirection` | string 或 null | `asc` 为升序，`desc` 为降序 |
+| `sortScope` | string 或 null | 仅 `/expert-executions` 支持，`execution` 为接口执行，`upstream` 为上游实际请求，默认 `execution` |
+
+| POST 端点 | 可排序字段 | 默认字段 |
+| --- | --- | --- |
+| `/interfaces` | `started_count`、`expert_count`、`active_second_p95_qps`、`active_second_p95_success_tps`、`peak_qps`、`error_rate`、`p95_millis`、`cache_hit_rate` | `started_count` |
+| `/experts` | `batch_started_count`、`batch_success_rate`、`batch_average_millis`、`batch_p95_millis`、`batch_qps`、`batch_success_tps` | `batch_started_count` |
+| `/expert-executions` | `started_count`、`share`、`active_second_p95_qps`、`active_second_p95_success_tps`、`peak_qps`、`error_rate` | `started_count` |
+
+所有指标使用原始数值，百分比按比例值比较，0 正常参与排序，缺失值在升序和降序时均置底。同值按名称和标识排定次序。专家对比占比在同一口径下使用共同分母，按对应次数得到相同顺序。排序字段、方向或口径非法时返回 `10000`。
+
+请求示例为 `POST /api/v1/interface-monitor/experts`，请求体为 `{"startDate":"2026-11-27","endDate":"2026-11-27","sortBy":"batch_success_rate","sortDirection":"desc"}`。当三位专家的成功率分别为 100%、9% 和缺失时，响应中的 `data.items` 依此排列，各行结构见[专家列表](#post-apiv1interface-monitorexperts)。
+
 ### 吞吐指标
 
 `overview`、`interfaces`、`experts`、`summary`、`trend` 中返回的完整 `execution`、`upstream` 指标对象均包含以下字段。各 POST 请求的参数、校验和错误码沿用现有约定。
@@ -153,7 +173,7 @@ summary 和 points 的每项均返回下表字段，计数为非负 int64。buck
 
 `batch` 为可选对象：查询范围没有批量统计覆盖时省略，前端显示「—」；已有覆盖但该专家无批量事件时返回零计数、零吞吐，耗时和无分母比率为 null。其 `bucketStart` / `bucketEnd` 在零事件对象中可为 null，列表不使用这两个字段。专家聚合先筛选已发布覆盖的分钟，再按专家合并两个入口的计数与耗时分布。每个专家的 QPS 和成功 TPS 分母均为查询范围内全部已覆盖分钟的秒数，包含空闲秒，跨天 P95 合并分布后计算。`coverage` 和 `statisticsCompletedAt` 对应批量请求覆盖，无批量覆盖时分别为 `[]` 和 null。
 
-页面展示批量请求数、成功率、平均耗时、P95 耗时、QPS 和成功 TPS；成功率为 `successCount / completedCount`，已完成包含全部成功、部分失败和失败，取消不参与分母，无已完成批次时为 null。列表按批量请求数降序，吞吐单位为次/秒。
+页面展示批量请求数、成功率、平均耗时、P95 耗时、QPS 和成功 TPS；成功率为 `successCount / completedCount`，已完成包含全部成功、部分失败和失败，取消不参与分母，无已完成批次时为 null。列表默认按批量请求数降序，吞吐单位为次/秒。
 
 请求示例：`{"startDate":"2026-11-27","endDate":"2026-11-27","agentId":"local-expert-1"}`。成功响应的批量指标片段（位于 `data.items[0]`，省略保留的内部指标字段）：
 

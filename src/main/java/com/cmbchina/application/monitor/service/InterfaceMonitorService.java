@@ -64,12 +64,16 @@ public class InterfaceMonitorService implements MonitorApplicationService {
     /** 查询接口指标列表。 */
     @Override
     public MonitorQueryResponse interfaces(MonitorQuery request) {
-        return query(request, "interface", 0, false, false);
+        Comparator<MonitorItemResponse> sort = MonitorListSort.interfaces(request);
+        MonitorQueryResponse result = query(request, "interface", 0, false, false);
+        result.getItems().sort(sort);
+        return result;
     }
 
     /** 查询专家指标列表。 */
     @Override
     public MonitorQueryResponse experts(MonitorQuery request) {
+        Comparator<MonitorItemResponse> sort = MonitorListSort.experts(request);
         MonitorQueryResponse internal = query(request, "expert", 0, false, true);
         MonitorRange range = MonitorRange.builder().startTime(midnight(request.getStartDate())).endTime(midnight(request.getEndDate().plusDays(1)))
                 .bucketSeconds(MINUTE_SECONDS).build();
@@ -105,7 +109,9 @@ public class InterfaceMonitorService implements MonitorApplicationService {
                 item.setBatch(batchMetric(new MonitorBatchMetric()));
             }
         }
-        return MonitorQueryResponse.builder().items(Lists.newArrayList(items.values()))
+        List<MonitorItemResponse> ordered = Lists.newArrayList(items.values());
+        ordered.sort(sort);
+        return MonitorQueryResponse.builder().items(ordered)
                 .coverage(coverage == null ? Lists.newArrayList() : Lists.newArrayList(batchCoverage(coverage)))
                 .statisticsCompletedAt(coverage == null ? null : coverage.getStatisticsCompletedAt()).build();
     }
@@ -116,7 +122,10 @@ public class InterfaceMonitorService implements MonitorApplicationService {
         if (request.getInterfaceId() == null || request.getInterfaceId().trim().isEmpty()) {
             throw new BusinessException(ResponseEnum.VALIDATION_ERROR.getCode(), "请选择需要对比的接口", null);
         }
-        return query(request, "expert", 0, false, false);
+        Comparator<MonitorItemResponse> sort = MonitorListSort.comparison(request);
+        MonitorQueryResponse result = query(request, "expert", 0, false, false);
+        result.getItems().sort(sort);
+        return result;
     }
 
     /** 查询详情汇总。 */
