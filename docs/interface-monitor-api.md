@@ -28,6 +28,26 @@
 - `coverage` 的行包含 `available_from`、`available_through`、`effective_seconds`、`statistics_completed_at`。时间字段可为 null，非空值使用同一毫秒格式。
 - `statisticsCompletedAt` 是所查询的离线数据中最晚的统计完成时间，使用同一毫秒格式，无覆盖时返回 null。
 
+### 列表排序
+
+接口列表、专家列表和专家执行对比在服务端对全部匹配行排序，响应结构沿用 `data.items`。页面按返回顺序分页。以下排序参数可省略，默认按相应次数降序。
+
+| 字段 | 类型 | 规则 |
+| --- | --- | --- |
+| `sortBy` | string 或 null | 与 `sortDirection` 同时传入，字段取值见下表 |
+| `sortDirection` | string 或 null | `asc` 为升序，`desc` 为降序 |
+| `sortScope` | string 或 null | 仅 `/expert-executions` 支持，`execution` 为接口执行，`upstream` 为上游实际请求，默认 `execution` |
+
+| POST 端点 | 可排序字段 | 默认字段 |
+| --- | --- | --- |
+| `/interfaces` | `started_count`、`expert_count`、`active_second_p95_qps`、`active_second_p95_success_tps`、`peak_qps`、`error_rate`、`p95_millis`、`cache_hit_rate` | `started_count` |
+| `/experts` | `batch_started_count`、`batch_success_rate`、`batch_average_millis`、`batch_p95_millis`、`batch_qps`、`batch_success_tps` | `batch_started_count` |
+| `/expert-executions` | `started_count`、`share`、`active_second_p95_qps`、`active_second_p95_success_tps`、`peak_qps`、`error_rate` | `started_count` |
+
+所有指标使用原始数值，百分比按比例值比较，0 正常参与排序，缺失值在升序和降序时均置底。同值按名称和标识排定次序。专家对比占比在同一口径下使用共同分母，按对应次数得到相同顺序。排序字段、方向或口径非法时返回 `10000`。
+
+请求示例为 `POST /api/v1/interface-monitor/experts`，请求体为 `{"startDate":"2026-11-27","endDate":"2026-11-27","sortBy":"batch_success_rate","sortDirection":"desc"}`。当三位专家的成功率分别为 100%、9% 和缺失时，响应中的 `data.items` 依此排列，各行结构见[专家列表](#post-apiv1interface-monitorexperts)。
+
 ### 吞吐指标
 
 `overview`、`interfaces`、`experts`、`summary`、`trend` 中返回的完整 `execution`、`upstream` 指标对象均包含以下字段。各 POST 请求的参数、校验和错误码沿用现有约定。
@@ -153,7 +173,7 @@ summary 和 points 的每项均返回下表字段，计数为非负 int64。buck
 
 `batch` 为可选对象：查询范围没有批量统计覆盖时省略，前端显示「—」；已有覆盖但该专家无批量事件时返回零计数、零吞吐，耗时和无分母比率为 null。其 `bucketStart` / `bucketEnd` 在零事件对象中可为 null，列表不使用这两个字段。专家聚合先筛选已发布覆盖的分钟，再按专家合并两个入口的计数与耗时分布。每个专家的 QPS 和成功 TPS 分母均为查询范围内全部已覆盖分钟的秒数，包含空闲秒，跨天 P95 合并分布后计算。`coverage` 和 `statisticsCompletedAt` 对应批量请求覆盖，无批量覆盖时分别为 `[]` 和 null。
 
-页面展示批量请求数、成功率、平均耗时、P95 耗时、QPS 和成功 TPS；成功率为 `successCount / completedCount`，已完成包含全部成功、部分失败和失败，取消不参与分母，无已完成批次时为 null。列表按批量请求数降序，吞吐单位为次/秒。
+页面展示批量请求数、成功率、平均耗时、P95 耗时、QPS 和成功 TPS；成功率为 `successCount / completedCount`，已完成包含全部成功、部分失败和失败，取消不参与分母，无已完成批次时为 null。列表默认按批量请求数降序，吞吐单位为次/秒。
 
 请求示例：`{"startDate":"2026-11-27","endDate":"2026-11-27","agentId":"local-expert-1"}`。成功响应的批量指标片段（位于 `data.items[0]`，省略保留的内部指标字段）：
 
@@ -282,7 +302,7 @@ data 中的 `batch` 结构同列表项，专家及终态遵循相同选择规则
 | outcome、businessOutcome、writeOutcome | string 或 null | 阶段结果、批次业务结果、HTTP 写出结果。writeOutcome 为 WRITTEN、WRITE_ERROR、TIMEOUT、FAILED、CANCELLED 或 UNKNOWN |
 | elapsedMillis、httpStatus | integer 或 null | 耗时和容器观察到的状态码。HTTP 阶段仅返回新口径耗时 |
 | interfaceId、executionId、attemptId | string 或 null | 配置接口、批内共享执行和单次上游尝试标识 |
-| interfaceAddress | string，可省略 | 仅上游事件在存在有效发布配置时返回。值为当前发布地址的协议、主机、端口和路径，省略账号凭据、查询参数与片段 |
+| interfaceAddress | string，可省略 | 兼容字段。仅上游事件在存在有效发布配置时返回，值为当前发布地址的协议、主机、端口和路径。报表展示的实际调用地址从快照接口读取 |
 | cacheResult、errorCode、errorMessage | string 或 null | 缓存结果、错误码、采集到的错误信息。上游响应中配置的错误信息字段原样保存和返回，字段缺失时使用引擎生成的提示 |
 
 上游事件地址示例为 `{"kind":"UPSTREAM","phase":"FINISH","interfaceAddress":"https://upstream.example/api/query"}`，这里只展示相关字段。
@@ -302,7 +322,7 @@ data 中的 `batch` 结构同列表项，专家及终态遵循相同选择规则
 | `nodeKind` | string | 必填，`HTTP` 或 `UPSTREAM` |
 | `attemptId` | string | 必填，最多 256 字符。`HTTP` 必须等于 `batchId`，`UPSTREAM` 填实际上游尝试 ID |
 
-`data` 为纯文本正文记录数组，按 `direction` 排序，暂无纯文本记录时返回空数组。请求行和响应行独立发布，可先后到达。执行时间线在 HTTP 请求节点展示批次输入和输出，上游调用节点展示该次尝试的输入和输出。HTTP 入口、HTTP 响应和缓存节点不读取正文。
+`data` 为 HTTP 快照数组，按 `direction` 排序，暂无快照记录时返回空数组。请求行和响应行独立发布，可先后到达。HTTP 请求节点展示批次请求头、响应头和正文，上游调用节点另展示该次尝试的实际请求地址。HTTP 入口、HTTP 响应、配置接口及缓存节点不读取快照。
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
@@ -311,10 +331,13 @@ data 中的 `batch` 结构同列表项，专家及终态遵循相同选择规则
 | `contentType` | string 或 null | 已采集的正文媒体类型及字符编码 |
 | `byteCount` | integer 或 null | 有正文时为 UTF-8 文本的字节数，空正文为 0。正文不可用时为已知的原始字节数或 null |
 | `body` | string 或 null | 完整纯文本，空正文为 `""`，正文不可用时为 null。历史 Base64 行在解码后为有效 UTF-8 且符合记录字节数时返回解码文本 |
+| `requestUrl` | string 或 null | 请求行的实际 URL，保留查询串。响应行或历史未采集时为 null |
+| `requestHeaders` | object 或 null | 请求行采集到的头部，键为头部名称，值为字符串数组。空对象表示采集到零个头部，null 表示无采集值 |
+| `responseHeaders` | object 或 null | 响应行采集到的头部，字段结构同请求头。收到头部后正文读取失败时仍有头部数据。未收到响应时为 null，可结合 `bodyStatus=NOT_RECEIVED` 区分 |
 
 请求示例 `{"batchDate":"2026-12-02","batchId":"B001","nodeKind":"HTTP","attemptId":"B001"}`。
 
-响应示例 `{"code":200,"message":"成功","success":true,"data":[{"direction":"REQUEST","bodyStatus":"CAPTURED","contentType":"application/json","byteCount":2,"body":"{}"},{"direction":"RESPONSE","bodyStatus":"NOT_RECEIVED","contentType":null,"byteCount":null,"body":null}]}`。
+响应示例 `{"code":200,"message":"成功","success":true,"data":[{"direction":"REQUEST","bodyStatus":"CAPTURED","contentType":"application/json","byteCount":2,"body":"{}","requestUrl":"https://engine.example/batch-query?source=report","requestHeaders":{"Content-Type":["application/json"]},"responseHeaders":null},{"direction":"RESPONSE","bodyStatus":"INCOMPLETE","contentType":"application/json","byteCount":null,"body":null,"requestUrl":null,"requestHeaders":null,"responseHeaders":{"Content-Type":["application/json"],"X-Example":["a","b"]}}]}`。
 
 格式和参数校验失败返回业务错误 10000。正文表读取失败返回 10006。正文过期以相同日期和键查询时表现为无记录。
 
@@ -329,3 +352,5 @@ data 中的 `batch` 结构同列表项，专家及终态遵循相同选择规则
 仍使用旧版分片正文表的环境，若已确认可以清除历史正文，可暂停 Flink 正文作业后执行 [正文表重建清理脚本](../database/clickhouse-monitor-payload-rebuild-drop.sql)，再执行正文建表脚本。
 
 更新 Flink 1.12 正文作业时，Kafka 源表声明可空字符串 `body` 和字符串 `bodyFormat`。从源表定义、目标表定义和写入映射中移除 `sha256`，保留 `byteCount` 到 `byte_count` 的映射，再从记录的位点恢复作业。新版引擎每个节点的请求与响应各发送一条 `bodyFormat=TEXT` 的消息，消息省略 `sha256`。详情接口继续通过 `body` 返回正文。
+
+为已有快照表增加 URL 和头部时，先在相关 ClickHouse 节点执行 [HTTP 元数据迁移](../database/clickhouse-monitor-payload-http-metadata.sql)，再更新 Flink Kafka 源表的三个可空 `STRING` 字段 `requestUrl`、`requestHeaders`、`responseHeaders`，以及下游同名下划线列和写入映射。两个头部字段是 JSON 对象文本，保留名称和多个原始值。旧消息对应字段为空。完成映射后发布引擎、报表后端和前端。

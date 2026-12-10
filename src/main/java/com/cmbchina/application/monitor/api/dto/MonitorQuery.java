@@ -16,4 +16,7 @@ public class MonitorQuery {
     private String interfaceId;
     private String agentId;
     private boolean unattributedOnly;
+    private String sortBy;
+    private String sortDirection;
+    private String sortScope;
 }

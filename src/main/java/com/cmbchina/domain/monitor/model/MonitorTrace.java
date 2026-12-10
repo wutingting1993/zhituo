@@ -4,6 +4,7 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import java.util.List;
+import java.util.Map;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
@@ -93,6 +94,9 @@ public final class MonitorTrace {
         private String contentType;
         private Long byteCount;
         private String body;
+        private String requestUrl;
+        private Map<String, List<String>> requestHeaders;
+        private Map<String, List<String>> responseHeaders;
     }
 
     @Value

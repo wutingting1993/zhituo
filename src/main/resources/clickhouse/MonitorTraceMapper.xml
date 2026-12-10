@@ -139,10 +139,14 @@
     </select>
     <resultMap id="payloadResult" type="com.cmbchina.domain.monitor.model.MonitorTrace$Payload" autoMapping="true">
         <result property="body" column="decoded_body"/>
+        <result property="requestHeaders" column="request_headers"
+                typeHandler="com.cmbchina.infrastructure.monitor.dao.mapper.MonitorHeadersTypeHandler"/>
+        <result property="responseHeaders" column="response_headers"
+                typeHandler="com.cmbchina.infrastructure.monitor.dao.mapper.MonitorHeadersTypeHandler"/>
     </resultMap>
     <select id="findPayloads" resultMap="payloadResult">
         WITH tryBase64Decode(body) AS legacy_text
-        SELECT direction, body_status, content_type, byte_count,
+        SELECT direction, body_status, content_type, byte_count, request_url, request_headers, response_headers,
             if(body_status = 'CAPTURED' AND length(body) != byte_count
                 AND length(legacy_text) = byte_count AND isValidUTF8(legacy_text), legacy_text, body) AS decoded_body
         FROM LQ13_DataGovernance.interface_monitor_payload_all FINAL
