@@ -282,7 +282,7 @@ data 中的 `batch` 结构同列表项，专家及终态遵循相同选择规则
 | outcome、businessOutcome、writeOutcome | string 或 null | 阶段结果、批次业务结果、HTTP 写出结果。writeOutcome 为 WRITTEN、WRITE_ERROR、TIMEOUT、FAILED、CANCELLED 或 UNKNOWN |
 | elapsedMillis、httpStatus | integer 或 null | 耗时和容器观察到的状态码。HTTP 阶段仅返回新口径耗时 |
 | interfaceId、executionId、attemptId | string 或 null | 配置接口、批内共享执行和单次上游尝试标识 |
-| interfaceAddress | string，可省略 | 仅上游事件在存在有效发布配置时返回。值为当前发布地址的协议、主机、端口和路径，省略账号凭据、查询参数与片段 |
+| interfaceAddress | string，可省略 | 兼容字段。仅上游事件在存在有效发布配置时返回，值为当前发布地址的协议、主机、端口和路径。报表展示的实际调用地址从快照接口读取 |
 | cacheResult、errorCode、errorMessage | string 或 null | 缓存结果、错误码、采集到的错误信息。上游响应中配置的错误信息字段原样保存和返回，字段缺失时使用引擎生成的提示 |
 
 上游事件地址示例为 `{"kind":"UPSTREAM","phase":"FINISH","interfaceAddress":"https://upstream.example/api/query"}`，这里只展示相关字段。
@@ -302,7 +302,7 @@ data 中的 `batch` 结构同列表项，专家及终态遵循相同选择规则
 | `nodeKind` | string | 必填，`HTTP` 或 `UPSTREAM` |
 | `attemptId` | string | 必填，最多 256 字符。`HTTP` 必须等于 `batchId`，`UPSTREAM` 填实际上游尝试 ID |
 
-`data` 为纯文本正文记录数组，按 `direction` 排序，暂无纯文本记录时返回空数组。请求行和响应行独立发布，可先后到达。执行时间线在 HTTP 请求节点展示批次输入和输出，上游调用节点展示该次尝试的输入和输出。HTTP 入口、HTTP 响应和缓存节点不读取正文。
+`data` 为 HTTP 快照数组，按 `direction` 排序，暂无快照记录时返回空数组。请求行和响应行独立发布，可先后到达。HTTP 请求节点展示批次请求头、响应头和正文，上游调用节点另展示该次尝试的实际请求地址。HTTP 入口、HTTP 响应、配置接口及缓存节点不读取快照。
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
@@ -311,10 +311,13 @@ data 中的 `batch` 结构同列表项，专家及终态遵循相同选择规则
 | `contentType` | string 或 null | 已采集的正文媒体类型及字符编码 |
 | `byteCount` | integer 或 null | 有正文时为 UTF-8 文本的字节数，空正文为 0。正文不可用时为已知的原始字节数或 null |
 | `body` | string 或 null | 完整纯文本，空正文为 `""`，正文不可用时为 null。历史 Base64 行在解码后为有效 UTF-8 且符合记录字节数时返回解码文本 |
+| `requestUrl` | string 或 null | 请求行的实际 URL，保留查询串。响应行或历史未采集时为 null |
+| `requestHeaders` | object 或 null | 请求行采集到的头部，键为头部名称，值为字符串数组。空对象表示采集到零个头部，null 表示无采集值 |
+| `responseHeaders` | object 或 null | 响应行采集到的头部，字段结构同请求头。收到头部后正文读取失败时仍有头部数据。未收到响应时为 null，可结合 `bodyStatus=NOT_RECEIVED` 区分 |
 
 请求示例 `{"batchDate":"2026-12-02","batchId":"B001","nodeKind":"HTTP","attemptId":"B001"}`。
 
-响应示例 `{"code":200,"message":"成功","success":true,"data":[{"direction":"REQUEST","bodyStatus":"CAPTURED","contentType":"application/json","byteCount":2,"body":"{}"},{"direction":"RESPONSE","bodyStatus":"NOT_RECEIVED","contentType":null,"byteCount":null,"body":null}]}`。
+响应示例 `{"code":200,"message":"成功","success":true,"data":[{"direction":"REQUEST","bodyStatus":"CAPTURED","contentType":"application/json","byteCount":2,"body":"{}","requestUrl":"https://engine.example/batch-query?source=report","requestHeaders":{"Content-Type":["application/json"]},"responseHeaders":null},{"direction":"RESPONSE","bodyStatus":"INCOMPLETE","contentType":"application/json","byteCount":null,"body":null,"requestUrl":null,"requestHeaders":null,"responseHeaders":{"Content-Type":["application/json"],"X-Example":["a","b"]}}]}`。
 
 格式和参数校验失败返回业务错误 10000。正文表读取失败返回 10006。正文过期以相同日期和键查询时表现为无记录。
 
@@ -329,3 +332,5 @@ data 中的 `batch` 结构同列表项，专家及终态遵循相同选择规则
 仍使用旧版分片正文表的环境，若已确认可以清除历史正文，可暂停 Flink 正文作业后执行 [正文表重建清理脚本](../database/clickhouse-monitor-payload-rebuild-drop.sql)，再执行正文建表脚本。
 
 更新 Flink 1.12 正文作业时，Kafka 源表声明可空字符串 `body` 和字符串 `bodyFormat`。从源表定义、目标表定义和写入映射中移除 `sha256`，保留 `byteCount` 到 `byte_count` 的映射，再从记录的位点恢复作业。新版引擎每个节点的请求与响应各发送一条 `bodyFormat=TEXT` 的消息，消息省略 `sha256`。详情接口继续通过 `body` 返回正文。
+
+为已有快照表增加 URL 和头部时，先在相关 ClickHouse 节点执行 [HTTP 元数据迁移](../database/clickhouse-monitor-payload-http-metadata.sql)，再更新 Flink Kafka 源表的三个可空 `STRING` 字段 `requestUrl`、`requestHeaders`、`responseHeaders`，以及下游同名下划线列和写入映射。两个头部字段是 JSON 对象文本，保留名称和多个原始值。旧消息对应字段为空。完成映射后发布引擎、报表后端和前端。

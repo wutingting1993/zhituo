@@ -14,6 +14,9 @@ CREATE TABLE IF NOT EXISTS LQ13_DataGovernance.interface_monitor_payload
     body_status LowCardinality(String) COMMENT '正文采集和完整性状态',
     content_type Nullable(String) COMMENT '正文媒体类型及字符编码',
     byte_count Nullable(UInt64) COMMENT '有正文时为 UTF-8 文本的字节数，正文不可用时保留已知的原始字节数',
+    request_url Nullable(String) COMMENT '请求方向的实际 URL，包含查询串',
+    request_headers Nullable(String) COMMENT '请求方向的多值 HTTP 头部，以 JSON 文本存储',
+    response_headers Nullable(String) COMMENT '响应方向的多值 HTTP 头部，以 JSON 文本存储',
     CONSTRAINT payload_byte_count CHECK body_status != 'CAPTURED' OR ifNull(length(body) = byte_count, 0)
 )
 ENGINE = ReplicatedReplacingMergeTree()
