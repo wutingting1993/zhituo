@@ -41,8 +41,8 @@ public class MonitorTraceSupportImpl implements MonitorTraceSupport {
     }
 
     @Override
-    public List<Event> findEvents(Set<String> ids, String from, String to) {
-        return traceMapper.findEvents(ids, from, to);
+    public List<Event> findEvents(Set<String> ids, String from, String to, boolean includeRuleFailures) {
+        return traceMapper.findEvents(ids, from, to, includeRuleFailures);
     }
 
     @Override

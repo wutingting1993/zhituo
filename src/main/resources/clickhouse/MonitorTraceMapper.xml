@@ -118,20 +118,23 @@
         SELECT DISTINCT event_id, batch_id, CAST(events.occurred_at AS String) AS occurred_at, trace_id, entrypoint,
             agent_id, agent_version, kind, phase, outcome, business_outcome, write_outcome,
             elapsed_millis, http_status, interface_id, execution_id, attempt_id, cache_result,
-            error_code, error_message
+            error_code, error_message, rule_id, query_index
         FROM
         (
             SELECT event_id, batch_id, occurred_at, trace_id, entrypoint, agent_id, agent_version,
-                'HTTP' AS kind, event_phase AS phase, outcome, business_outcome, write_outcome,
+                multiIf(event_phase = 'RULE_LOOKUP_FAILED', 'RULE_LOOKUP', event_phase = 'RULE_PARSE_FAILED', 'RULE_PARSE', 'HTTP') AS kind,
+                if(event_phase IN ('RULE_LOOKUP_FAILED', 'RULE_PARSE_FAILED'), 'FINISH', event_phase) AS phase,
+                outcome, business_outcome, write_outcome,
                 if(latency_scope = 'HTTP', elapsed_millis, NULL) AS elapsed_millis, http_status,
-                NULL AS interface_id, NULL AS execution_id,
-                NULL AS attempt_id, NULL AS cache_result, error_code, error_message
+                interface_id, NULL AS execution_id,
+                NULL AS attempt_id, NULL AS cache_result, error_code, error_message, rule_id, query_index
             FROM LQ13_DataGovernance.interface_monitor_batch_event_all FINAL
             WHERE <include refid="detailPeriod"/>
+            <if test="!includeRuleFailures">AND event_phase IN ('START', 'FINISH')</if>
             UNION ALL
             SELECT event_id, batch_id, occurred_at, trace_id, NULL, agent_id, agent_version,
                 toString(metric_scope), toString(event_phase), toString(outcome), NULL, NULL, elapsed_millis, http_status,
-                interface_id, execution_id, attempt_id, toString(cache_result), error_code, error_message
+                interface_id, execution_id, attempt_id, toString(cache_result), error_code, error_message, NULL, NULL
             FROM LQ13_DataGovernance.interface_monitor_event_all FINAL
             WHERE <include refid="detailPeriod"/>
         ) AS events
