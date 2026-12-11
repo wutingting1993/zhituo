@@ -8,7 +8,7 @@ CREATE TABLE IF NOT EXISTS LQ13_DataGovernance.interface_monitor_batch_event
     occurred_date Date MATERIALIZED toDate(occurred_at) COMMENT '事件日期，北京时间',
     entrypoint String COMMENT '批量查询入口路径',
     agent_id String COMMENT '专家标识，空字符串表示未归属',
-    event_phase String COMMENT 'START 或 FINISH',
+    event_phase String COMMENT 'START、FINISH、RULE_LOOKUP_FAILED 或 RULE_PARSE_FAILED',
     outcome String COMMENT 'SUCCESS、PARTIAL_FAILURE、FAILURE 或 CANCELLED',
     elapsed_millis Nullable(UInt64) COMMENT '由 latency_scope 标识计时边界的批次耗时',
     trace_id Nullable(String) COMMENT 'OpenTracing 跟踪标识',
@@ -18,7 +18,10 @@ CREATE TABLE IF NOT EXISTS LQ13_DataGovernance.interface_monitor_batch_event
     http_status Nullable(UInt16) COMMENT '容器观察到的 HTTP 状态码',
     write_outcome Nullable(String) COMMENT 'HTTP 写出结果',
     error_code Nullable(String) COMMENT '已知错误码',
-    error_message Nullable(String) COMMENT '采集的错误信息原文'
+    error_message Nullable(String) COMMENT '采集的错误信息原文',
+    interface_id Nullable(String) COMMENT '规则失败所属接口',
+    rule_id Nullable(String) COMMENT '失败规则标识',
+    query_index Nullable(UInt32) COMMENT '失败查询项在原请求中的序号，从 1 开始'
 )
 ENGINE = ReplacingMergeTree
 PARTITION BY occurred_date
@@ -29,6 +32,16 @@ CREATE TABLE IF NOT EXISTS LQ13_DataGovernance.interface_monitor_batch_event_all
 AS LQ13_DataGovernance.interface_monitor_batch_event
 ENGINE = Distributed('local_monitor', 'LQ13_DataGovernance', 'interface_monitor_batch_event', rand())
 COMMENT '批量入口完整请求周期的阶段事件分布式查询表';
+
+ALTER TABLE LQ13_DataGovernance.interface_monitor_batch_event
+    ADD COLUMN IF NOT EXISTS interface_id Nullable(String) COMMENT '规则失败所属接口',
+    ADD COLUMN IF NOT EXISTS rule_id Nullable(String) COMMENT '失败规则标识',
+    ADD COLUMN IF NOT EXISTS query_index Nullable(UInt32) COMMENT '失败查询项在原请求中的序号，从 1 开始';
+
+ALTER TABLE LQ13_DataGovernance.interface_monitor_batch_event_all
+    ADD COLUMN IF NOT EXISTS interface_id Nullable(String) COMMENT '规则失败所属接口',
+    ADD COLUMN IF NOT EXISTS rule_id Nullable(String) COMMENT '失败规则标识',
+    ADD COLUMN IF NOT EXISTS query_index Nullable(UInt32) COMMENT '失败查询项在原请求中的序号，从 1 开始';
 
 CREATE TABLE IF NOT EXISTS LQ13_DataGovernance.interface_monitor_batch_minute
 (

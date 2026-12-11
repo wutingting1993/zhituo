@@ -15,7 +15,7 @@ public interface MonitorTraceSupport {
 
     List<Event> findStarts(Query query);
 
-    List<Event> findEvents(Set<String> batchIds, String from, String to);
+    List<Event> findEvents(Set<String> batchIds, String from, String to, boolean includeRuleFailures);
 
     List<Payload> findPayloads(PayloadQuery query);
 

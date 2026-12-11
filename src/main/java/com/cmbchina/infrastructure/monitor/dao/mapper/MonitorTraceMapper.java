@@ -14,7 +14,8 @@ public interface MonitorTraceMapper {
 
     List<Event> findStarts(Query query);
 
-    List<Event> findEvents(@Param("ids") Set<String> batchIds, @Param("from") String from, @Param("to") String to);
+    List<Event> findEvents(@Param("ids") Set<String> batchIds, @Param("from") String from, @Param("to") String to,
+            @Param("includeRuleFailures") boolean includeRuleFailures);
 
     List<Payload> findPayloads(PayloadQuery query);
 }

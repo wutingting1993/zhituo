@@ -298,14 +298,18 @@ data 中的 `batch` 结构同列表项，专家及终态遵循相同选择规则
 | --- | --- | --- |
 | eventId、batchId、occurredAt | string | 非空，分别为事件 ID、批次 ID 和阶段时间 |
 | traceId、entrypoint、agentId、agentVersion | string 或 null | 跟踪标识、入口路径、专家归属及版本。专家空字符串表示未归属 |
-| kind、phase | string 或 null | kind 为 HTTP、EXECUTION 或 UPSTREAM。phase 为 START 或 FINISH。列表 start 只填入口元数据 |
+| kind、phase | string 或 null | kind 为 HTTP、EXECUTION、UPSTREAM、RULE_LOOKUP 或 RULE_PARSE。phase 为 START 或 FINISH。规则失败事件仅在详情返回，phase 为 FINISH，outcome 为 FAILURE。列表 start 只填入口元数据 |
 | outcome、businessOutcome、writeOutcome | string 或 null | 阶段结果、批次业务结果、HTTP 写出结果。writeOutcome 为 WRITTEN、WRITE_ERROR、TIMEOUT、FAILED、CANCELLED 或 UNKNOWN |
 | elapsedMillis、httpStatus | integer 或 null | 耗时和容器观察到的状态码。HTTP 阶段仅返回新口径耗时 |
 | interfaceId、executionId、attemptId | string 或 null | 配置接口、批内共享执行和单次上游尝试标识 |
+| ruleId、ruleInterfaceName | string，可省略 | 调用前失败的规则 ID 与接口显示名称。无法识别所属接口时 interfaceId 为 null。没有名称时可用接口 ID |
+| queryIndex | integer，可省略 | 失败查询项在原请求中的序号，从 1 开始。相同规则 ID 可以对应多个不同的查询项 |
 | interfaceAddress | string，可省略 | 兼容字段。仅上游事件在存在有效发布配置时返回，值为当前发布地址的协议、主机、端口和路径。报表展示的实际调用地址从快照接口读取 |
 | cacheResult、errorCode、errorMessage | string 或 null | 缓存结果、错误码、采集到的错误信息。上游响应中配置的错误信息字段原样保存和返回，字段缺失时使用引擎生成的提示 |
 
 上游事件地址示例为 `{"kind":"UPSTREAM","phase":"FINISH","interfaceAddress":"https://upstream.example/api/query"}`，这里只展示相关字段。
+
+规则失败示例为 `{"kind":"RULE_LOOKUP","phase":"FINISH","outcome":"FAILURE","interfaceId":"customer_assets","ruleId":"customer_assets_0001","queryIndex":1,"errorMessage":"规则不存在于已启用的发布版本"}`。RULE_LOOKUP 对应调用前的规则查找，RULE_PARSE 对应准备规则字段或请求参数时的失败。规则事件的 occurredAt 为实际记录的失败时间，上游调用和响应转换错误沿用现有事件口径。历史批次缺少规则失败事件时，仍可通过已有的 HTTP 响应快照查看可用的原始原因。
 
 `httpStatus` 表示监控端观察到的 HTTP 状态码。`writeOutcome` 表示批量响应在服务端的写出终态。比如业务错误以 HTTP 200 信封发送完成时为 `200 / WRITTEN`，服务端发送完 HTTP 400 校验失败响应时为 `400 / WRITTEN`，提交 HTTP 200 状态后写正文报错时为 `200 / WRITE_ERROR`。业务结果单独由 `businessOutcome` 表示。
 
@@ -348,6 +352,8 @@ data 中的 `batch` 结构同列表项，专家及终态遵循相同选择规则
 批量 Filter 分配批次 ID，Controller 补充专家和业务结果，Servlet 异步终态记录 HTTP 状态、写出结果和总耗时。新版批次事件以 `latencyScope=HTTP` 指明计时口径。链路查询和采集只使用 HTTP、接口执行及上游尝试事件。
 
 部署时先应用 api-config 的 `sql/clickhouse/interface_monitor_request_trace.sql`，同步本地表及 `_all` 查询表，再应用对应 Flink 映射并核对 Kafka 源表、各 sink 字段。阶段事件表须包含 `schema_version`、`bbk_id`、`source` 和 `started_at`。旧记录缺少开始时间时，开始事件取自身时间，终态按事件时间减去已知耗时估算。依次发布引擎和查询端，刷新受影响的分钟。旧分钟记录保留计数，其耗时分布通过 `http_latency_only` 排除。
+
+规则失败采集要求 Flink Kafka 源定义增加可空的 `ruleId STRING`、`queryIndex INT`，批次事件 sink 对应增加 `interface_id`、`rule_id`、`query_index`。批次事件的 `RULE_LOOKUP_FAILED`、`RULE_PARSE_FAILED` 仅用于详情，批次统计继续按 START 和 FINISH 计算。
 
 首次初始化执行 [正文建表脚本](../database/clickhouse-monitor-payload.sql)。已使用纯文本正文表的环境，先暂停 Flink 正文作业并记录恢复位点，确认分布式表无待发送数据，再替换集群名并在相关 ClickHouse 节点执行 [移除正文摘要的迁移脚本](../database/clickhouse-monitor-payload-remove-sha256.sql)。迁移保留本地表的正文，重建分布式查询表时正文查询会短暂中断。`CAPTURED` 行仍须满足 UTF-8 正文的字节数等于 `byte_count`。
 

@@ -69,6 +69,12 @@ public final class MonitorTrace {
         private Integer httpStatus;
         private String interfaceId;
         @JsonInclude(JsonInclude.Include.NON_NULL)
+        private String ruleId;
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        private Integer queryIndex;
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        private String ruleInterfaceName;
+        @JsonInclude(JsonInclude.Include.NON_NULL)
         private String interfaceAddress;
         private String executionId;
         private String attemptId;

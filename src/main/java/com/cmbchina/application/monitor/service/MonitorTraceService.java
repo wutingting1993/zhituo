@@ -71,7 +71,7 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
                 return new Page(Collections.emptyList(), total, pageNumber);
             }
             Set<String> ids = page.stream().map(Event::getBatchId).collect(Collectors.toSet());
-            List<Event> events = support.findEvents(ids, page.get(page.size() - 1).getOccurredAt(), query.getEventsUntil());
+            List<Event> events = support.findEvents(ids, page.get(page.size() - 1).getOccurredAt(), query.getEventsUntil(), false);
             Map<String, List<Event>> byBatch = events.stream().collect(Collectors.groupingBy(Event::getBatchId));
             Set<String> expertIds = page.stream().map(Event::getAttributedAgentId).filter(this::hasValue).collect(Collectors.toSet());
             Map<String, NamedId> experts = support.findExperts(expertIds);
@@ -96,7 +96,8 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
             return new Detail(null, Collections.emptyList());
         }
         try {
-            List<Event> events = support.findEvents(Collections.singleton(batchId), TIME.format(start), TIME.format(start.plusDays(FINISH_DAYS)));
+            List<Event> events = support.findEvents(Collections.singleton(batchId), TIME.format(start), TIME.format(start.plusDays(FINISH_DAYS)),
+                    true);
             Event entry = events.stream().filter(event -> isHttpPhase(event, "START") && start.equals(parse(event.getOccurredAt())))
                     .min(HTTP_EVENT_ORDER).orElse(null);
             if (entry == null) {
@@ -112,7 +113,13 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
             Set<String> interfaceIds = upstream.stream().map(Event::getInterfaceId).collect(Collectors.toSet());
             Map<String, String> addresses = support.findPublishedAddresses(interfaceIds);
             upstream.forEach(event -> event.setInterfaceAddress(addresses.get(event.getInterfaceId())));
-            return new Detail(summarize(entry, events, expertId, experts, interfaces(events), null), events);
+            List<Event> callEvents = events.stream().filter(event -> event.getQueryIndex() == null).collect(Collectors.toList());
+            Map<String, NamedId> interfaceNames = interfaces(events);
+            events.stream().filter(event -> event.getQueryIndex() != null).forEach(event -> {
+                NamedId name = interfaceNames.getOrDefault(event.getInterfaceId(), new NamedId(event.getInterfaceId(), null));
+                event.setRuleInterfaceName(name.getName());
+            });
+            return new Detail(summarize(entry, callEvents, expertId, experts, interfaceNames, null), events);
         } catch (DataAccessException error) {
             throw new BusinessException(ResponseEnum.MONITOR_UPSTREAM_ERROR, error);
         }
