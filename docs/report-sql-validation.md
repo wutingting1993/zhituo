@@ -1,5 +1,20 @@
 # 其余报表接口 SQL 聚合功能验证
 
+## 当前报表新 Mapper 实现状态（2026-12-14）
+
+本轮新增独立 `ReportStatisticsMapper`，并将原 `ReportMapper` 重命名为 `LegacyReportMapper`，旧 XML 的查询语句保持不变，仅 namespace 随接口名称调整。当前顶部汇总和未标记规划专用的统计维度改走新 Mapper；规划专用维度和未迁移的明细读取继续走 Legacy Mapper。客户经理技能选项仅在 `MANAGER_SKILL` 维度使用新 Mapper，其余规划展示选项保留旧查询。
+
+本轮本地静态核对：
+
+- `python3 scripts/report-statistics-validation/check_mapper.py`：10项检查通过，覆盖 Mapper 查询组与接口 statement 对应、任务及结果经理去重口径、排程日期和技能等值关联、分行维度关联、行为/接触条件、遗留最新执行/技能多值筛选排除、规划展示查询路由、最大流失环节选择及规划服务单技能校验。
+- `python3 scripts/report-statistics-validation/test_facts.py`：5项内存 fixture 检查通过。测试从 Mapper XML 片段渲染各活跃维度和筛选组合，在 SQLite 中验证去重粒度、分行复合键、空技能名、无行为行保留、按钮与接触计数及日期边界。它不是 MyBatis 绑定、MySQL 语法/结果或执行计划验证。
+- Python `xml.etree.ElementTree` 成功解析 Legacy 与新 Mapper XML；namespace 分别匹配对应 Java Mapper。
+- `git diff --check` 通过。
+- 未进行数据库对照、测试库抽样或 `EXPLAIN`；SQL结果和索引命中仍待数据库验证。
+- `bash scripts/java-quality.sh verify --changed` 与 `bash scripts/backend-gate.sh src/main/java/` 尚不能执行到Java检查：当前环境没有可用的Java Runtime，也没有Maven命令。不得据此宣称Java格式、编译、架构或MyBatis运行时绑定通过。
+
+SQL 的运行结果与索引建议需以后续测试库证据补充，不以静态字符串检查或XML解析代替。
+
 2026-11-13，本机MySQL zhituo现有验证数据。仅只读查询，未造数、未插入/更新/删除数据库记录，未做性能测试。
 
 ## 改造范围

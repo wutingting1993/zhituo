@@ -16,7 +16,7 @@ import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 /** 报表只读分阶段查询。 */
 @Mapper
-public interface ReportMapper {
+public interface LegacyReportMapper {
     /** 技能参与度聚合。 */
     List<com.cmbchina.infrastructure.report.dao.po.ReportAggregatePo> participation(@Param("query") ReportQuery query);
 

@@ -48,7 +48,7 @@ import org.springframework.stereotype.Service;
 @Service
 public class ExecutionReportApplicationServiceImpl implements ExecutionReportApplicationService {
     private static final int DEFAULT_PARTICIPATION_TOP_N = 5;
-    private static final int ATTENTION_LIMIT = 4;
+    private static final int ATTENTION_LIMIT = 10;
     private static final List<String> SORT_KEYS = java.util.Collections.unmodifiableList(
             Lists.newArrayList("skillCount", "taskCount", "recommendedCustomerCount", "viewRate", "insightRate", "callRate", "contactRate"));
     @Autowired
@@ -77,7 +77,8 @@ public class ExecutionReportApplicationServiceImpl implements ExecutionReportApp
         if (!Lists.newArrayList("participantCount", "participationRate", "assignedManagerCount").contains(key)) {
             throw invalid("技能参与度排序字段不支持");
         }
-        List<SkillParticipationRow> rows = data.participation(query(request.getFilters())).stream()
+        ReportQuery filters = query(request.getFilters());
+        List<SkillParticipationRow> rows = data.participation(filters).stream()
                 .map(row -> SkillParticipationRow.builder().skillId(row.getKey()).skillName(row.getRelation().getSkillName())
                         .participantCount(row.getParticipantCount()).assignedManagerCount(row.getAssignedManagerCount())
                         .participationRate(ExecutionCalculations.rate(row.getParticipantCount(), row.getAssignedManagerCount())).build())
@@ -98,54 +99,29 @@ public class ExecutionReportApplicationServiceImpl implements ExecutionReportApp
 
     @Override
     public AttentionBranchesResponse attention(ReportSummaryRequest request) {
-        ReportQuery currentQuery = query(request);
-        ExecutionMetrics baseline = load(
-                ReportSummaryRequest.builder().startDate(request.getStartDate()).endDate(request.getEndDate()).bbkId(request.getBbkId()).build());
+        ReportQuery currentQuery = query(ReportSummaryRequest.builder().startDate(request.getStartDate()).endDate(request.getEndDate())
+                .bbkId(request.getBbkId()).build());
         List<AttentionBranchRow> rows = Lists.newArrayList();
         for (ReportAggregate group : data.aggregates(currentQuery, ReportDimension.BRANCH, false, false)) {
             ExecutionMetrics current = group.getMetrics();
-            boolean viewLow = below(current, baseline, "viewRate");
-            boolean contactLow = below(current, baseline, "contactRate");
-            if (viewLow || contactLow) {
-                String diagnosis = viewLow && contactLow ? "bothLow" : (viewLow ? "usageLow" : "contactLow");
-                rows.add(attentionRow(group.getRelation(), current, baseline, diagnosis));
+            ReportStatistics stats = current.getStatistics();
+            if (stats.getRecommendedCustomerCount() > 0) {
+                ExecutionMetricsResponse metrics = response(current);
+                rows.add(AttentionBranchRow.builder().bbkId(group.getRelation().getBbkId()).bbkName(group.getRelation().getBbkName())
+                        .orgId(group.getRelation().getOrgId()).orgName(group.getRelation().getOrgName())
+                        .recommendedCustomerCount(stats.getRecommendedCustomerCount()).viewCustomerCount(stats.getViewedCustomerCount())
+                        .contactCustomerCount(stats.getContactedCustomerCount()).viewRate(metrics.getViewRate()).contactRate(metrics.getContactRate())
+                        .build());
             }
         }
-        rows.sort(attentionComparator());
+        rows.sort((left, right) -> {
+            int result = ExecutionCalculations.compare(left.getViewCustomerCount(), left.getRecommendedCustomerCount(),
+                    right.getViewCustomerCount(), right.getRecommendedCustomerCount());
+            return result != 0 ? result : Comparator.comparingLong(AttentionBranchRow::getRecommendedCustomerCount).reversed()
+                    .thenComparing(AttentionBranchRow::getBbkId).thenComparing(AttentionBranchRow::getOrgId).compare(left, right);
+        });
         return AttentionBranchesResponse.builder().totalCount(rows.size())
                 .rows(Lists.newArrayList(rows.subList(0, Math.min(ATTENTION_LIMIT, rows.size())))).build();
-    }
-
-    private boolean below(ExecutionMetrics current, ExecutionMetrics baseline, String key) {
-        long total = current.getStatistics().getRecommendedCustomerCount();
-        long baseTotal = baseline.getStatistics().getRecommendedCustomerCount();
-        return total > 0 && baseTotal > 0 && ExecutionCalculations.compare(value(current, key), total, value(baseline, key), baseTotal) < 0;
-    }
-
-    private AttentionBranchRow attentionRow(ReportRelation relation, ExecutionMetrics current, ExecutionMetrics baseline, String diagnosis) {
-        ExecutionMetricsResponse metrics = response(current);
-        ExecutionMetricsResponse base = response(baseline);
-        return AttentionBranchRow.builder().bbkId(relation.getBbkId()).bbkName(relation.getBbkName()).orgId(relation.getOrgId())
-                .orgName(relation.getOrgName()).diagnosis(diagnosis).recommendedCustomerCount(metrics.getRecommendedCustomerCount())
-                .viewCustomerCount(metrics.getViewCustomerCount()).contactCustomerCount(metrics.getContactCustomerCount())
-                .viewRate(metrics.getViewRate()).contactRate(metrics.getContactRate()).benchmarkViewRate(base.getViewRate())
-                .benchmarkContactRate(base.getContactRate()).viewRateDifference(difference(current, baseline, "viewRate"))
-                .contactRateDifference(difference(current, baseline, "contactRate")).build();
-    }
-
-    private Comparator<AttentionBranchRow> attentionComparator() {
-        Comparator<AttentionBranchRow> primary = (left, right) -> {
-            boolean leftContact = !"usageLow".equals(left.getDiagnosis());
-            boolean rightContact = !"usageLow".equals(right.getDiagnosis());
-            if (leftContact != rightContact) {
-                return leftContact ? -1 : 1;
-            }
-            return ExecutionCalculations.compare(leftContact ? left.getContactCustomerCount() : left.getViewCustomerCount(),
-                    left.getRecommendedCustomerCount(), rightContact ? right.getContactCustomerCount() : right.getViewCustomerCount(),
-                    right.getRecommendedCustomerCount());
-        };
-        return primary.thenComparing(Comparator.comparingLong(AttentionBranchRow::getRecommendedCustomerCount).reversed())
-                .thenComparing(AttentionBranchRow::getBbkId).thenComparing(AttentionBranchRow::getOrgId);
     }
 
     @Override
@@ -181,6 +157,9 @@ public class ExecutionReportApplicationServiceImpl implements ExecutionReportApp
         if (request.getStartDate().isAfter(request.getEndDate())) {
             throw invalid("开始日期不能晚于结束日期");
         }
+        if (request.getSkillIds().size() > 1) {
+            throw invalid("技能筛选仅支持单选");
+        }
         return ReportQuery.builder().bbkId(request.getBbkId()).orgId(request.getOrgId()).level(request.getLevel()).skillIds(request.getSkillIds())
                 .startDate(request.getStartDate()).endDate(request.getEndDate()).build();
     }
@@ -209,7 +188,7 @@ public class ExecutionReportApplicationServiceImpl implements ExecutionReportApp
         int best = -1;
         for (int index = 0; index < counts.length - 1; index++) {
             if (counts[index] > 0 && (best < 0 || ExecutionCalculations.compare(counts[index] - counts[index + 1], counts[index],
-                    counts[best] - counts[best + 1], counts[best]) < 0)) {
+                    counts[best] - counts[best + 1], counts[best]) > 0)) {
                 best = index;
             }
         }
@@ -228,20 +207,15 @@ public class ExecutionReportApplicationServiceImpl implements ExecutionReportApp
             throw invalid("排序字段或方向不支持，请使用约定的排序字段及asc或desc");
         }
         ReportQuery currentQuery = query(request.getFilters());
-        ReportSummaryRequest filters = request.getFilters();
-        ExecutionMetrics baseline = load(
-                ReportSummaryRequest.builder().startDate(filters.getStartDate()).endDate(filters.getEndDate()).bbkId(filters.getBbkId()).build());
         Map<List<String>, ExecutionMetrics> metrics = Maps.newHashMap();
         List<ExecutionBranchRow> rows = Lists.newArrayList();
         for (ReportAggregate group : data.aggregates(currentQuery, ReportDimension.BRANCH, false, false)) {
             ReportRelation relation = group.getRelation();
             metrics.put(Lists.newArrayList(relation.getBbkId(), relation.getOrgId()), group.getMetrics());
-            rows.add(branchRow(relation, group.getMetrics(), baseline));
+            rows.add(branchRow(relation, group.getMetrics()));
         }
         rows.sort(branchComparator(metrics, key, direction));
-        ExecutionMetricsResponse base = response(baseline);
-        return ExecutionBranchesResponse.builder().rows(rows).benchmark(ExecutionBenchmarkResponse.builder().viewRate(base.getViewRate())
-                .insightRate(base.getInsightRate()).callRate(base.getCallRate()).contactRate(base.getContactRate()).build()).build();
+        return ExecutionBranchesResponse.builder().rows(rows).benchmark(ExecutionBenchmarkResponse.builder().build()).build();
     }
 
     private Comparator<ExecutionBranchRow> branchComparator(Map<List<String>, ExecutionMetrics> metrics, String key, String direction) {
@@ -282,23 +256,9 @@ public class ExecutionReportApplicationServiceImpl implements ExecutionReportApp
         return result;
     }
 
-    private BigDecimal difference(ExecutionMetrics current, ExecutionMetrics baseline, String key) {
-        return ExecutionCalculations.difference(value(current, key), current.getStatistics().getRecommendedCustomerCount(), value(baseline, key),
-                baseline.getStatistics().getRecommendedCustomerCount());
-    }
-
-    private String status(ExecutionMetrics current, ExecutionMetrics baseline, String key) {
-        return ExecutionCalculations.status(value(current, key), current.getStatistics().getRecommendedCustomerCount(), value(baseline, key),
-                baseline.getStatistics().getRecommendedCustomerCount());
-    }
-
-    private ExecutionBranchRow branchRow(ReportRelation relation, ExecutionMetrics current, ExecutionMetrics baseline) {
+    private ExecutionBranchRow branchRow(ReportRelation relation, ExecutionMetrics current) {
         return ExecutionBranchRow.builder().bbkId(relation.getBbkId()).bbkName(relation.getBbkName()).orgId(relation.getOrgId())
-                .orgName(relation.getOrgName()).skillCount(current.getStatistics().getSkillCount()).metrics(response(current))
-                .viewRateDifference(difference(current, baseline, "viewRate")).insightRateDifference(difference(current, baseline, "insightRate"))
-                .callRateDifference(difference(current, baseline, "callRate")).contactRateDifference(difference(current, baseline, "contactRate"))
-                .viewRateStatus(status(current, baseline, "viewRate")).insightRateStatus(status(current, baseline, "insightRate"))
-                .callRateStatus(status(current, baseline, "callRate")).contactRateStatus(status(current, baseline, "contactRate")).build();
+                .orgName(relation.getOrgName()).skillCount(current.getStatistics().getSkillCount()).metrics(response(current)).build();
     }
 
     private ReportQuery scoped(ExecutionDetailsRequest request) {
@@ -352,10 +312,9 @@ public class ExecutionReportApplicationServiceImpl implements ExecutionReportApp
         ReportOrganization organization = data.findOrganization(request.getScopeBbkId(), request.getScopeOrgId());
         ReportStatistics summary = total(scopedQuery).getStatistics();
         List<ReportAggregate> groups = data.aggregates(scopedQuery, ReportDimension.SKILL, false, false);
-        Map<String, String> categories = data.findSkillCategories(groups.stream().map(ReportAggregate::getKey).collect(Collectors.toList()));
         List<ExecutionSkillRow> rows = Lists.newArrayList();
         for (ReportAggregate group : groups) {
-            rows.add(skillRow(group, categories.get(group.getKey())));
+            rows.add(skillRow(group));
         }
         rows.sort(Comparator.comparingLong(ExecutionSkillRow::getTaskCount).reversed().thenComparing(ExecutionSkillRow::getSkillId));
         return ExecutionSkillDetailsResponse.builder().bbkId(request.getScopeBbkId()).orgId(request.getScopeOrgId())
@@ -367,11 +326,11 @@ public class ExecutionReportApplicationServiceImpl implements ExecutionReportApp
                 .rows(rows).build();
     }
 
-    private ExecutionSkillRow skillRow(ReportAggregate group, String categoryName) {
+    private ExecutionSkillRow skillRow(ReportAggregate group) {
         ReportRelation first = group.getRelation();
         ReportStatistics summary = group.getMetrics().getStatistics();
         ExecutionMetricsResponse metrics = response(group.getMetrics());
-        return ExecutionSkillRow.builder().skillId(first.getSkillId()).skillName(first.getSkillName()).categoryName(categoryName)
+        return ExecutionSkillRow.builder().skillId(first.getSkillId()).skillName(first.getSkillName()).categoryName(null)
                 .managerCount(summary.getUserCount()).taskCount(summary.getTaskCount()).scheduledTaskCount(summary.getScheduledTaskCount())
                 .executedTaskCount(summary.getExecutedTaskCount()).pendingTaskCount(summary.getPendingTaskCount())
                 .failedTaskCount(summary.getFailedTaskCount()).recommendedCustomerCount(metrics.getRecommendedCustomerCount())

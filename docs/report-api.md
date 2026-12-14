@@ -12,8 +12,8 @@
 - 接口均只读，不提供分页；数组无数据返回 `[]`，数量无数据返回 `0`。
 - 必填日期及必填下钻机构不因空字符串规则变为可选；`skillIds` 不使用字符串 `""` 代替数组，不新增数组元素过滤。非空字符串保持原样，不自动去除空格。
 - 日期格式 `yyyy-MM-dd`，指排程 execute_day，含开始日和结束日，开始日不得晚于结束日。
-- 统计接口先按所选排程日期及技能筛选规划与技能组合，再查询目标人员和任务；无候选排程时返回空统计。后续仍按具体排程当天匹配执行，要求执行时间不早于规划创建时间，每任务每天选取最新执行后按 trace_id 回查；不新增规划有效期或发布状态限制。filters 候选项不受此日期筛选影响。
-- 分行、支行、等级单选，技能多选取或；可选字符串字段未传、null或空字符串 `""` 均按未传处理；技能使用数组，`[]` 表示未传，仍兼容省略或null。编号用于筛选和去重，名称仅展示。
+- 统计接口先按所选排程日期及技能筛选排程；当前活动统计再按指标关联目标人员、成功结果或行为事实。不要求实际执行时间不早于规划创建时间，也不要求每任务每天只取最后一次执行。filters 候选项仍按各接口说明读取。
+- 分行、支行、等级和技能均单选；技能使用数组保持请求兼容，最多包含一个编号，`[]` 表示未传，仍兼容省略或null；超过一个技能编号返回参数校验错误。可选字符串字段未传、null或空字符串 `""` 均按未传处理。编号用于筛选和去重，名称仅展示。
 - 查看率、洞察率、电访率、接触率均以推荐客户数为分母；例如 `62.5` 表示 `62.5%`，分母为0时为null，展示为“—”。
 - 百分比、百分点差值保留两位小数，人均值四舍五入为整数，户/任务保留一位小数。JSON数值不保证保留尾随零。接触率可能超过100%，流失率可以为负。
 - null与字段缺失含义不同：响应中的可空字段按实际序列化结果显式返回null。机构名称、人员名称和等级等来自可空数据库字段，可能为null。
@@ -22,11 +22,11 @@
 
 ## 统计实现说明
 
-所有报表统计接口现由显式JOIN及非递归CTE在数据库中完成范围筛选、去重及聚合；Java仅接收汇总行及技能展示选项，负责比率、精确比较、排序、TOPN、响应组装和日期补零。filters仍直接查询候选结果。总体和机构基准独立聚合，不累加分组客户数。
+当前页面的顶部统计、执行走势、支行明细和两个支行查看率榜单使用新增 `ReportStatisticsMapper`，数据库按排程、成功推荐、行为/接触三类事实筛选和聚合，Java负责复用比例及人均的基础数、精确比较、排序、TOPN、响应组装和日期补零。旧查询保存在 `LegacyReportMapper`，规划视角及筛选选项仍走旧查询。各统计粒度独立去重，不累加分组客户数。
 
-规划覆盖和来源结构保留只统计已执行记录的行为；规划明细保留待执行任务。参与度单独计算有区间排程的任务分母，不要求执行或成功结果。相同维度编号有多个展示值时采用最小值确定展示，替代此前无稳定顺序的首条值。
+当前成功推荐任务数按 `COUNT(DISTINCT CONCAT(r.trace_id, r.custuid))`，推荐客户数按 `COUNT(DISTINCT r.custuid)`，经理数按 `COUNT(DISTINCT r.tenant_id)`；查看、洞察、电访按各自事件条件对 `a.customer_id` 去重，接触通过 `LEFT JOIN` 接触明细并按 `d.cust_uid` 去重。派生率、人均和流失指标由后端复用基础数计算。
 
-本机423项功能对照通过，详见[SQL聚合功能验证](report-sql-validation.md)。未执行性能测试，不据此承诺生产规模响应时间或并发上限。
+当前新 Mapper 的静态核对和Java门禁状态见[SQL验证记录](report-sql-validation.md)。该记录区分本轮静态核对与历史版本的功能对照；新 Mapper 尚未完成数据库结果对照或执行计划验证。
 
 ## 2. 统一响应与结果判断
 
@@ -53,7 +53,7 @@
 | --- | --- | --- | --- |
 | `bbkId` | string | 否 | 分行编号；请求未传、null或空字符串表示全部 |
 | `orgId` | string | 否 | 支行编号；请求未传、null或空字符串表示全部 |
-| `skillIds` | `array<string>` | 否 | 技能编号数组，多选取或；未传、null或空数组表示全部 |
+| `skillIds` | `array<string>` | 否 | 技能编号数组，最多包含一个编号；未传、null或空数组表示全部，超过一个返回参数校验错误 |
 
 **请求示例**
 
@@ -135,7 +135,7 @@ filters使用bbkId和orgId联动技能，两者同时传时取交集，支持仅
 
 ## 3.2 顶部统计指标
 
-实现说明：顶部统计由数据库使用显式JOIN及CTE完成执行范围选择、去重与聚合，仅将汇总结果返回Java；Java计算比率、差值并组装响应。机构基准使用同一聚合查询独立计算。其他统计接口也已切换SQL聚合，详见统计实现说明。功能对照结果见[顶部SQL聚合验证](report-summary-sql-validation.md)。本次改造使用本机现有数据进行功能对照，性能尚未测试，不代表已获得性能提升。同一技能编号出现多个名称时，聚合结果选择名称最小值；此前明细查询未指定名称顺序，取首条名称不稳定。执行时间并列时按执行主键倒序选一条，仍属于原口径允许的任取一条。
+实现说明：顶部统计使用 `ReportStatisticsMapper` 的排程、成功推荐、行为/接触和覆盖支行查询；比例、人均指标由后端复用基础计数计算。机构均值及均值差不再计算。新 Mapper 的数据库对照及执行计划尚未验证，见[SQL验证记录](report-sql-validation.md)。
 
 **请求**：`POST /api/v1/reports/summary`
 
@@ -148,7 +148,7 @@ filters使用bbkId和orgId联动技能，两者同时传时取交集，支持仅
 | `bbkId` | string | 否 | 分行编号；请求未传、null或空字符串表示全部 |
 | `orgId` | string | 否 | 支行编号；请求未传、null或空字符串表示全部 |
 | `level` | string | 否 | 客户经理等级，使用数据库实际值 |
-| `skillIds` | `array<string>` | 否 | 技能编号数组，多选取或；未传、null或空数组表示全部 |
+| `skillIds` | `array<string>` | 否 | 技能编号数组，最多包含一个编号；未传、null或空数组表示全部，超过一个返回参数校验错误 |
 | `startDate` | string(date) | 是 | 排程开始日期，yyyy-MM-dd，含当日 |
 | `endDate` | string(date) | 是 | 排程结束日期，yyyy-MM-dd，含当日，不得早于开始日期 |
 
@@ -244,7 +244,7 @@ filters使用bbkId和orgId联动技能，两者同时传时取交集，支持仅
 | `bbkId` | string | 否 | 分行编号；请求未传、null或空字符串表示全部 |
 | `orgId` | string | 否 | 支行编号；请求未传、null或空字符串表示全部 |
 | `level` | string | 否 | 客户经理等级，使用数据库实际值 |
-| `skillIds` | `array<string>` | 否 | 技能编号数组，多选取或；未传、null或空数组表示全部 |
+| `skillIds` | `array<string>` | 否 | 技能编号数组，最多包含一个编号；未传、null或空数组表示全部，超过一个返回参数校验错误 |
 | `startDate` | string(date) | 是 | 排程开始日期，yyyy-MM-dd，含当日 |
 | `endDate` | string(date) | 是 | 排程结束日期，yyyy-MM-dd，含当日，不得早于开始日期 |
 
@@ -328,7 +328,7 @@ filters使用bbkId和orgId联动技能，两者同时传时取交集，支持仅
 | `filters.bbkId` | string | 否 | 分行编号；请求未传、null或空字符串表示全部 |
 | `filters.orgId` | string | 否 | 支行编号；请求未传、null或空字符串表示全部 |
 | `filters.level` | string | 否 | 客户经理等级，使用数据库实际值 |
-| `filters.skillIds` | `array<string>` | 否 | 技能编号数组，多选取或；未传、null或空数组表示全部 |
+| `filters.skillIds` | `array<string>` | 否 | 技能编号数组，最多包含一个编号；未传、null或空数组表示全部，超过一个返回参数校验错误 |
 | `filters.startDate` | string(date) | 是 | 排程开始日期，yyyy-MM-dd，含当日 |
 | `filters.endDate` | string(date) | 是 | 排程结束日期，yyyy-MM-dd，含当日，不得早于开始日期 |
 | `scopeBbkId` | string | 是 | 点击机构的分行编号，须在顶部机构范围内 |
@@ -440,7 +440,7 @@ filters使用bbkId和orgId联动技能，两者同时传时取交集，支持仅
 | `bbkId` | string | 否 | 分行编号；请求未传、null或空字符串表示全部 |
 | `orgId` | string | 否 | 支行编号；请求未传、null或空字符串表示全部 |
 | `level` | string | 否 | 客户经理等级，使用数据库实际值 |
-| `skillIds` | `array<string>` | 否 | 技能编号数组，多选取或；未传、null或空数组表示全部 |
+| `skillIds` | `array<string>` | 否 | 技能编号数组，最多包含一个编号；未传、null或空数组表示全部，超过一个返回参数校验错误 |
 | `startDate` | string(date) | 是 | 排程开始日期，yyyy-MM-dd，含当日 |
 | `endDate` | string(date) | 是 | 排程结束日期，yyyy-MM-dd，含当日，不得早于开始日期 |
 
@@ -488,7 +488,7 @@ filters使用bbkId和orgId联动技能，两者同时传时取交集，支持仅
 | `data.averageTaskCount` | integer(int64) | 是 | 人均任务数，四舍五入为整数，无人员为null |
 | `data.averageRecommendedCustomerCount` | integer(int64) | 是 | 人均推荐客户数，四舍五入为整数，无人员为null |
 | `data.averageContactCustomerCount` | integer(int64) | 是 | 人均接触客户数，四舍五入为整数，无人员为null |
-| `data.largestLoss` | object | 是 | 最小相邻流失率对应环节；全部分母为0时null |
+| `data.largestLoss` | object | 是 | 最大相邻流失率对应环节；全部分母为0时null |
 | `data.largestLoss.fromStage` | string | 是 | 上一阶段，view/insight/call |
 | `data.largestLoss.toStage` | string | 是 | 当前阶段，insight/call/contact |
 | `data.largestLoss.customerDifference` | integer(int64) | 否 | 上一阶段客户数－当前阶段客户数，允许负值 |
@@ -526,7 +526,7 @@ filters使用bbkId和orgId联动技能，两者同时传时取交集，支持仅
 }
 ```
 
-**规则**：阶段依次为任务、推荐、查看、洞察、电访、接触。最大流失环节比较查看→洞察、洞察→电访、电访→接触，按(上一阶段客户数－当前阶段客户数)÷上一阶段客户数取最小值；零分母不参与，全部不可计算时largestLoss=null；并列取链路第一项，允许负值。
+**规则**：阶段依次为任务、推荐、查看、洞察、电访、接触。最大流失环节比较查看→洞察、洞察→电访、电访→接触，按(上一阶段客户数－当前阶段客户数)÷上一阶段客户数取最大值；使用未舍入比率比较，零分母不参与，全部不可计算时largestLoss=null；并列取链路第一项，允许负值。
 
 ## 3.6 支行执行明细
 
@@ -542,7 +542,7 @@ filters使用bbkId和orgId联动技能，两者同时传时取交集，支持仅
 | `filters.bbkId` | string | 否 | 分行编号；请求未传、null或空字符串表示全部 |
 | `filters.orgId` | string | 否 | 支行编号；请求未传、null或空字符串表示全部 |
 | `filters.level` | string | 否 | 客户经理等级，使用数据库实际值 |
-| `filters.skillIds` | `array<string>` | 否 | 技能编号数组，多选取或；未传、null或空数组表示全部 |
+| `filters.skillIds` | `array<string>` | 否 | 技能编号数组，最多包含一个编号；未传、null或空数组表示全部，超过一个返回参数校验错误 |
 | `filters.startDate` | string(date) | 是 | 排程开始日期，yyyy-MM-dd，含当日 |
 | `filters.endDate` | string(date) | 是 | 排程结束日期，yyyy-MM-dd，含当日，不得早于开始日期 |
 | `sortKey` | string | 否 | 排序字段，省略、null或空字符串默认taskCount；支持skillCount、taskCount、recommendedCustomerCount、viewRate、insightRate、callRate、contactRate |
@@ -646,7 +646,7 @@ filters使用bbkId和orgId联动技能，两者同时传时取交集，支持仅
 | `filters.bbkId` | string | 否 | 分行编号；请求未传、null或空字符串表示全部 |
 | `filters.orgId` | string | 否 | 支行编号；请求未传、null或空字符串表示全部 |
 | `filters.level` | string | 否 | 客户经理等级，使用数据库实际值 |
-| `filters.skillIds` | `array<string>` | 否 | 技能编号数组，多选取或；未传、null或空数组表示全部 |
+| `filters.skillIds` | `array<string>` | 否 | 技能编号数组，最多包含一个编号；未传、null或空数组表示全部，超过一个返回参数校验错误 |
 | `filters.startDate` | string(date) | 是 | 排程开始日期，yyyy-MM-dd，含当日 |
 | `filters.endDate` | string(date) | 是 | 排程结束日期，yyyy-MM-dd，含当日，不得早于开始日期 |
 | `scopeBbkId` | string | 是 | 点击机构的分行编号，须在顶部机构范围内 |
@@ -755,7 +755,7 @@ filters使用bbkId和orgId联动技能，两者同时传时取交集，支持仅
 | `filters.bbkId` | string | 否 | 分行编号；请求未传、null或空字符串表示全部 |
 | `filters.orgId` | string | 否 | 支行编号；请求未传、null或空字符串表示全部 |
 | `filters.level` | string | 否 | 客户经理等级，使用数据库实际值 |
-| `filters.skillIds` | `array<string>` | 否 | 技能编号数组，多选取或；未传、null或空数组表示全部 |
+| `filters.skillIds` | `array<string>` | 否 | 技能编号数组，最多包含一个编号；未传、null或空数组表示全部，超过一个返回参数校验错误 |
 | `filters.startDate` | string(date) | 是 | 排程开始日期，yyyy-MM-dd，含当日 |
 | `filters.endDate` | string(date) | 是 | 排程结束日期，yyyy-MM-dd，含当日，不得早于开始日期 |
 | `scopeBbkId` | string | 是 | 点击机构的分行编号，须在顶部机构范围内 |
@@ -859,7 +859,7 @@ filters使用bbkId和orgId联动技能，两者同时传时取交集，支持仅
 | `bbkId` | string | 否 | 分行编号，未传、null或空字符串表示全部 |
 | `orgId` | string | 否 | 支行编号，未传、null或空字符串表示全部 |
 | `level` | string | 否 | 目标客户经理等级，使用数据库实际值 |
-| `skillIds` | `array<string>` | 否 | 技能编号，多选取或；未传、null或空数组表示全部 |
+| `skillIds` | `array<string>` | 否 | 技能编号数组，最多包含一个编号；未传、null或空数组表示全部，超过一个返回参数校验错误 |
 | `startDate` | string(date) | 是 | 排程开始日期，yyyy-MM-dd，含当日 |
 | `endDate` | string(date) | 是 | 排程结束日期，含当日，不得早于开始日期 |
 
@@ -940,7 +940,7 @@ filters使用bbkId和orgId联动技能，两者同时传时取交集，支持仅
 | `bbkId` | string | 否 | 分行编号；请求未传、null或空字符串表示全部 |
 | `orgId` | string | 否 | 支行编号；请求未传、null或空字符串表示全部 |
 | `level` | string | 否 | 客户经理等级，使用数据库实际值 |
-| `skillIds` | `array<string>` | 否 | 技能编号数组，多选取或；未传、null或空数组表示全部 |
+| `skillIds` | `array<string>` | 否 | 技能编号数组，最多包含一个编号；未传、null或空数组表示全部，超过一个返回参数校验错误 |
 | `startDate` | string(date) | 是 | 排程开始日期，yyyy-MM-dd，含当日 |
 | `endDate` | string(date) | 是 | 排程结束日期，yyyy-MM-dd，含当日，不得早于开始日期 |
 
@@ -1040,7 +1040,7 @@ filters使用bbkId和orgId联动技能，两者同时传时取交集，支持仅
 | `filters.bbkId` | string | 否 | 分行编号；请求未传、null或空字符串表示全部 |
 | `filters.orgId` | string | 否 | 支行编号；请求未传、null或空字符串表示全部 |
 | `filters.level` | string | 否 | 客户经理等级，使用数据库实际值 |
-| `filters.skillIds` | `array<string>` | 否 | 技能编号数组，多选取或；未传、null或空数组表示全部 |
+| `filters.skillIds` | `array<string>` | 否 | 技能编号数组，最多包含一个编号；未传、null或空数组表示全部，超过一个返回参数校验错误 |
 | `filters.startDate` | string(date) | 是 | 排程开始日期，yyyy-MM-dd，含当日 |
 | `filters.endDate` | string(date) | 是 | 排程结束日期，yyyy-MM-dd，含当日，不得早于开始日期 |
 | `topN` | integer(int32) | 否 | 返回技能数；正整数，未传或null默认5，不设额外业务上限 |
@@ -1124,7 +1124,7 @@ filters使用bbkId和orgId联动技能，两者同时传时取交集，支持仅
 | `bbkId` | string | 否 | 分行编号；请求未传、null或空字符串表示全部 |
 | `orgId` | string | 否 | 支行编号；请求未传、null或空字符串表示全部 |
 | `level` | string | 否 | 客户经理等级，使用数据库实际值 |
-| `skillIds` | `array<string>` | 否 | 技能编号数组，多选取或；未传、null或空数组表示全部 |
+| `skillIds` | `array<string>` | 否 | 技能编号数组，最多包含一个编号；未传、null或空数组表示全部，超过一个返回参数校验错误 |
 | `startDate` | string(date) | 是 | 排程开始日期，yyyy-MM-dd，含当日 |
 | `endDate` | string(date) | 是 | 排程结束日期，yyyy-MM-dd，含当日，不得早于开始日期 |
 
@@ -1259,7 +1259,7 @@ curl -X POST 'http://localhost:8080/api/v1/reports/execution-branches/skills' \
 }
 ```
 
-## 2026-11-12 任务指标及执行链路口径更新
+## 2026-11-12 任务指标及执行链路口径更新（已被2026-12-14活动统计口径取代）
 
 适用接口：POST /api/v1/reports/summary、/execution-trend、/execution-overview、/execution-branches、/execution-branches/managers、/execution-branches/skills、/plan-coverage/details。原taskCount字段名保留，表示成功推荐客户方案数；原返回taskCount的指标对象、汇总和行对象均追加上述四个非空int64字段，无数据为0。请求参数、校验、错误码不变，不新增排序键；人均任务数、户/任务及任务数排序继续使用taskCount。
 

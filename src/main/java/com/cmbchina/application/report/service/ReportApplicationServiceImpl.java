@@ -52,18 +52,15 @@ public class ReportApplicationServiceImpl implements ReportApplicationService {
         if (request.getStartDate().isAfter(request.getEndDate())) {
             throw new BusinessException(ResponseEnum.VALIDATION_ERROR.getCode(), "开始日期不能晚于结束日期", null);
         }
+        if (request.getSkillIds().size() > 1) {
+            throw new BusinessException(ResponseEnum.VALIDATION_ERROR.getCode(), "技能筛选仅支持单选", null);
+        }
         ReportQuery query = ReportQuery.builder().bbkId(request.getBbkId()).orgId(request.getOrgId()).level(request.getLevel())
                 .skillIds(request.getSkillIds()).startDate(request.getStartDate()).endDate(request.getEndDate()).build();
-        ReportStatistics current = data.summarize(query);
-        if (query.getOrgId() == null && query.getLevel() == null && query.getSkillIds().isEmpty()) {
-            return response(current, current);
-        }
-        ReportQuery benchmark = ReportQuery.builder().bbkId(request.getBbkId()).startDate(request.getStartDate()).endDate(request.getEndDate())
-                .build();
-        return response(current, data.summarizeCustomerBenchmark(benchmark));
+        return response(data.summarize(query));
     }
 
-    private ReportSummaryResponse response(ReportStatistics current, ReportStatistics benchmark) {
+    private ReportSummaryResponse response(ReportStatistics current) {
         MostUsedSkill skill = current.getMostUsedSkill();
         MostUsedSkillResponse mostUsed = skill == null
                 ? null
@@ -76,10 +73,7 @@ public class ReportApplicationServiceImpl implements ReportApplicationService {
                 .averageRecommendedCustomerCount(average(current.getRecommendedCustomerCount(), current.getUserCount()))
                 .viewRate(rate(current.getViewedCustomerCount(), current.getRecommendedCustomerCount()))
                 .contactRate(rate(current.getContactedCustomerCount(), current.getRecommendedCustomerCount()))
-                .benchmarkViewRate(rate(benchmark.getViewedCustomerCount(), benchmark.getRecommendedCustomerCount()))
-                .benchmarkContactRate(rate(benchmark.getContactedCustomerCount(), benchmark.getRecommendedCustomerCount()))
-                .viewRateDifference(difference(current.getViewedCustomerCount(), current, benchmark.getViewedCustomerCount(), benchmark))
-                .contactRateDifference(difference(current.getContactedCustomerCount(), current, benchmark.getContactedCustomerCount(), benchmark))
+                .benchmarkViewRate(null).benchmarkContactRate(null).viewRateDifference(null).contactRateDifference(null)
                 .build();
     }
 
@@ -91,15 +85,4 @@ public class ReportApplicationServiceImpl implements ReportApplicationService {
         return customers == 0 ? null : BigDecimal.valueOf(count).multiply(HUNDRED).divide(BigDecimal.valueOf(customers), 2, RoundingMode.HALF_UP);
     }
 
-    private BigDecimal difference(long currentCount, ReportStatistics current, long benchmarkCount, ReportStatistics benchmark) {
-        long currentCustomers = current.getRecommendedCustomerCount();
-        long benchmarkCustomers = benchmark.getRecommendedCustomerCount();
-        if (currentCustomers == 0 || benchmarkCustomers == 0) {
-            return null;
-        }
-        BigDecimal numerator = BigDecimal.valueOf(currentCount).multiply(BigDecimal.valueOf(benchmarkCustomers))
-                .subtract(BigDecimal.valueOf(benchmarkCount).multiply(BigDecimal.valueOf(currentCustomers))).multiply(HUNDRED);
-        BigDecimal denominator = BigDecimal.valueOf(currentCustomers).multiply(BigDecimal.valueOf(benchmarkCustomers));
-        return numerator.divide(denominator, 2, RoundingMode.HALF_UP);
-    }
 }

@@ -12,7 +12,8 @@ import com.cmbchina.domain.report.model.ReportExecution;
 import com.cmbchina.domain.report.model.ReportRecommendation;
 import com.cmbchina.domain.report.model.ReportContact;
 import com.cmbchina.domain.report.support.ReportDataSupport;
-import com.cmbchina.infrastructure.report.dao.mapper.ReportMapper;
+import com.cmbchina.infrastructure.report.dao.mapper.LegacyReportMapper;
+import com.cmbchina.infrastructure.report.dao.mapper.ReportStatisticsMapper;
 import com.cmbchina.infrastructure.report.dao.converter.ReportDataConverter;
 import com.cmbchina.infrastructure.report.dao.po.ReportTargetPo;
 import com.cmbchina.infrastructure.report.dao.po.ReportJobPo;
@@ -21,6 +22,8 @@ import com.cmbchina.infrastructure.report.dao.po.ReportSkillOptionPo;
 import com.cmbchina.infrastructure.report.dao.po.ReportExecutionPo;
 import com.cmbchina.infrastructure.report.dao.po.ReportResultPo;
 import com.cmbchina.infrastructure.report.dao.po.ReportContactPo;
+import com.cmbchina.infrastructure.report.dao.po.ReportAggregatePo;
+import com.cmbchina.infrastructure.report.dao.po.ReportStatisticsPo;
 import com.google.common.collect.Lists;
 import com.google.common.collect.Maps;
 import com.google.common.collect.Sets;
@@ -36,39 +39,120 @@ public class ReportDataSupportImpl implements ReportDataSupport {
     private static final int BATCH_SIZE = 200;
 
     @Autowired
-    private ReportMapper mapper;
+    private LegacyReportMapper legacyMapper;
+
+    @Autowired
+    private ReportStatisticsMapper statisticsMapper;
 
     @Override
     public List<com.cmbchina.domain.report.model.ReportAggregate> participation(ReportQuery query) {
-        return mapper.participation(query).stream().map(ReportDataConverter::aggregate).collect(Collectors.toList());
+        return legacyMapper.participation(query).stream().map(ReportDataConverter::aggregate).collect(Collectors.toList());
     }
 
     @Override
     public List<com.cmbchina.domain.report.model.ReportAggregate> aggregates(ReportQuery query,
             com.cmbchina.domain.report.model.ReportDimension dimension, boolean planOnly, boolean executedOnly) {
-        return mapper.aggregates(query, dimension, planOnly, executedOnly).stream().map(ReportDataConverter::aggregate).collect(Collectors.toList());
+        if (planOnly || executedOnly) {
+            return legacyMapper.aggregates(query, dimension, planOnly, executedOnly).stream().map(ReportDataConverter::aggregate)
+                    .collect(Collectors.toList());
+        }
+        return aggregateStatistics(query, dimension).stream().map(ReportDataConverter::aggregate).collect(Collectors.toList());
     }
 
     @Override
     public List<com.cmbchina.domain.report.model.ReportAggregate> aggregateOptions(ReportQuery query,
             com.cmbchina.domain.report.model.ReportDimension dimension, boolean planOnly, boolean executedOnly) {
-        return mapper.aggregateOptions(query, dimension, planOnly, executedOnly).stream().map(ReportDataConverter::aggregate)
+        if (planOnly || executedOnly || dimension != com.cmbchina.domain.report.model.ReportDimension.MANAGER_SKILL) {
+            return legacyMapper.aggregateOptions(query, dimension, planOnly, executedOnly).stream().map(ReportDataConverter::aggregate)
+                    .collect(Collectors.toList());
+        }
+        return statisticsMapper.aggregateOptions(query, dimension).stream().map(this::aggregatePo).map(ReportDataConverter::aggregate)
                 .collect(Collectors.toList());
     }
 
     @Override
     public com.cmbchina.domain.report.model.ReportStatistics summarize(ReportQuery query) {
-        return ReportDataConverter.summary(mapper.summary(query));
+        ReportStatisticsPo summary = mergeFacts(query, com.cmbchina.domain.report.model.ReportDimension.TOTAL).getOrDefault(
+                Lists.newArrayList("TOTAL", ""), ReportStatisticsPo.builder().build());
+        ReportStatisticsPo coverage = statisticsMapper.coverageStats(query).stream().findFirst().orElse(ReportStatisticsPo.builder().build());
+        ReportAggregatePo row = aggregatePo(summary);
+        row.setCoveredSubBranchCount(coverage.getCoveredSubBranchCount());
+        return ReportDataConverter.summary(com.cmbchina.infrastructure.report.dao.po.ReportSummaryPo.builder().planCount(row.getPlanCount())
+                .skillCount(row.getSkillCount()).taskCount(row.getTaskCount()).recommendedCustomerCount(row.getRecommendedCustomerCount())
+                .viewedCustomerCount(row.getViewedCustomerCount()).contactedCustomerCount(row.getContactedCustomerCount())
+                .userCount(row.getUserCount()).coveredSubBranchCount(row.getCoveredSubBranchCount()).build());
     }
 
     @Override
     public com.cmbchina.domain.report.model.ReportStatistics summarizeCustomerBenchmark(ReportQuery query) {
-        return ReportDataConverter.summary(mapper.customerBenchmark(query));
+        return summarize(query);
+    }
+
+    private List<ReportAggregatePo> aggregateStatistics(ReportQuery query,
+            com.cmbchina.domain.report.model.ReportDimension dimension) {
+        return mergeFacts(query, dimension).values().stream().map(this::aggregatePo).collect(Collectors.toList());
+    }
+
+    private Map<List<String>, ReportStatisticsPo> mergeFacts(ReportQuery query,
+            com.cmbchina.domain.report.model.ReportDimension dimension) {
+        Map<List<String>, ReportStatisticsPo> groups = Maps.newLinkedHashMap();
+        for (ReportStatisticsPo row : statisticsMapper.scheduleStats(query, dimension)) {
+            merge(groups, row);
+        }
+        for (ReportStatisticsPo row : statisticsMapper.resultStats(query, dimension)) {
+            merge(groups, row);
+        }
+        for (ReportStatisticsPo row : statisticsMapper.actionStats(query, dimension)) {
+            merge(groups, row);
+        }
+        return groups;
+    }
+
+    private void merge(Map<List<String>, ReportStatisticsPo> groups, ReportStatisticsPo row) {
+        List<String> key = Lists.newArrayList(row.getKey(), row.getSecondKey());
+        ReportStatisticsPo current = groups.get(key);
+        if (current == null) {
+            groups.put(key, row);
+            return;
+        }
+        if (current.getBbkId() == null) {
+            current.setBbkId(row.getBbkId());
+            current.setBbkName(row.getBbkName());
+            current.setOrgId(row.getOrgId());
+            current.setOrgName(row.getOrgName());
+            current.setSapId(row.getSapId());
+            current.setUserName(row.getUserName());
+            current.setLevel(row.getLevel());
+            current.setPlanId(row.getPlanId());
+            current.setSkillId(row.getSkillId());
+            current.setSkillName(row.getSkillName());
+            current.setDay(row.getDay());
+        }
+        current.setPlanCount(current.getPlanCount() + row.getPlanCount());
+        current.setSkillCount(current.getSkillCount() + row.getSkillCount());
+        current.setTaskCount(current.getTaskCount() + row.getTaskCount());
+        current.setRecommendedCustomerCount(current.getRecommendedCustomerCount() + row.getRecommendedCustomerCount());
+        current.setViewedCustomerCount(current.getViewedCustomerCount() + row.getViewedCustomerCount());
+        current.setInsightCustomerCount(current.getInsightCustomerCount() + row.getInsightCustomerCount());
+        current.setCallCustomerCount(current.getCallCustomerCount() + row.getCallCustomerCount());
+        current.setContactedCustomerCount(current.getContactedCustomerCount() + row.getContactedCustomerCount());
+        current.setUserCount(current.getUserCount() + row.getUserCount());
+    }
+
+    private ReportAggregatePo aggregatePo(ReportStatisticsPo row) {
+        return ReportAggregatePo.builder().key(row.getKey()).secondKey(row.getSecondKey()).day(row.getDay())
+                .bbkId(row.getBbkId()).bbkName(row.getBbkName()).orgId(row.getOrgId()).orgName(row.getOrgName())
+                .sapId(row.getSapId()).userName(row.getUserName()).level(row.getLevel()).planId(row.getPlanId())
+                .skillId(row.getSkillId()).skillName(row.getSkillName()).planCount(row.getPlanCount()).skillCount(row.getSkillCount())
+                .taskCount(row.getTaskCount()).recommendedCustomerCount(row.getRecommendedCustomerCount())
+                .viewedCustomerCount(row.getViewedCustomerCount()).insightCustomerCount(row.getInsightCustomerCount())
+                .callCustomerCount(row.getCallCustomerCount()).contactedCustomerCount(row.getContactedCustomerCount())
+                .userCount(row.getUserCount()).coveredSubBranchCount(row.getCoveredSubBranchCount()).build();
     }
 
     @Override
     public List<ReportOrganization> findFilterOrganizations() {
-        return mapper.filterOrganizations().stream().map(row -> ReportOrganization.builder().bbkId(row.getBbkId()).bbkName(row.getBbkName())
+        return legacyMapper.filterOrganizations().stream().map(row -> ReportOrganization.builder().bbkId(row.getBbkId()).bbkName(row.getBbkName())
                 .orgId(row.getOrgId()).orgName(row.getOrgName()).build()).collect(Collectors.toList());
     }
 
@@ -76,12 +160,12 @@ public class ReportDataSupportImpl implements ReportDataSupport {
     public List<com.cmbchina.domain.report.model.ReportSkillOption> findFilterSkills(String bbkId, String orgId) {
         Map<String, ReportSkillOptionPo> skills = Maps.newTreeMap();
         if (bbkId == null && orgId == null) {
-            for (ReportSkillOptionPo row : mapper.filterSkills()) {
+            for (ReportSkillOptionPo row : legacyMapper.filterSkills()) {
                 skills.put(row.getId(), row);
             }
         } else {
-            for (List<ReportPlanSkillPo> batch : Lists.partition(mapper.filterPlanSkills(bbkId, orgId), BATCH_SIZE)) {
-                for (ReportSkillOptionPo row : mapper.filterTaskSkills(batch)) {
+            for (List<ReportPlanSkillPo> batch : Lists.partition(legacyMapper.filterPlanSkills(bbkId, orgId), BATCH_SIZE)) {
+                for (ReportSkillOptionPo row : legacyMapper.filterTaskSkills(batch)) {
                     skills.merge(row.getId(), row, this::skillName);
                 }
             }
@@ -103,14 +187,14 @@ public class ReportDataSupportImpl implements ReportDataSupport {
 
     @Override
     public List<String> findFilterLevels() {
-        return mapper.filterLevels();
+        return legacyMapper.filterLevels();
     }
 
     @Override
     public List<ReportPlan> findPlans(List<String> ids) {
         List<ReportPlan> result = Lists.newArrayList();
         for (List<String> batch : Lists.partition(ids, BATCH_SIZE)) {
-            for (ReportPlanPo row : mapper.plans(batch)) {
+            for (ReportPlanPo row : legacyMapper.plans(batch)) {
                 result.add(ReportDataConverter.plan(row));
             }
         }
@@ -122,7 +206,7 @@ public class ReportDataSupportImpl implements ReportDataSupport {
         Map<String, String> names = Maps.newHashMap();
         List<String> unique = skillIds.stream().distinct().collect(Collectors.toList());
         for (List<String> batch : Lists.partition(unique, BATCH_SIZE)) {
-            for (ReportSkillCategoryPo row : mapper.skillCategories(batch)) {
+            for (ReportSkillCategoryPo row : legacyMapper.skillCategories(batch)) {
                 if (row.getCategoryName() != null) {
                     names.put(row.getSkillId(), row.getCategoryName());
                 }
@@ -133,7 +217,7 @@ public class ReportDataSupportImpl implements ReportDataSupport {
 
     @Override
     public ReportOrganization findOrganization(String bbkId, String orgId) {
-        ReportOrganizationPo row = mapper.organization(bbkId, orgId);
+        ReportOrganizationPo row = legacyMapper.organization(bbkId, orgId);
         if (row == null) {
             return ReportOrganization.builder().bbkId(bbkId).orgId(orgId).build();
         }
@@ -144,7 +228,7 @@ public class ReportDataSupportImpl implements ReportDataSupport {
     public List<ReportRelation> findRelations(ReportQuery query) {
         List<ReportRelation> result = Lists.newArrayList();
         Set<String> skills = Sets.newHashSet(query.getSkillIds());
-        for (List<ReportPlanSkillPo> scheduled : Lists.partition(mapper.scheduledSkills(query), BATCH_SIZE)) {
+        for (List<ReportPlanSkillPo> scheduled : Lists.partition(legacyMapper.scheduledSkills(query), BATCH_SIZE)) {
             List<String> planIds = scheduled.stream().map(ReportPlanSkillPo::getPlanId).distinct().collect(Collectors.toList());
             addRelations(query, scheduled, planIds, skills, result);
         }
@@ -153,7 +237,7 @@ public class ReportDataSupportImpl implements ReportDataSupport {
 
     private void addRelations(ReportQuery query, List<ReportPlanSkillPo> scheduled, List<String> planIds, Set<String> skills,
             List<ReportRelation> result) {
-        for (List<ReportTargetPo> batch : Lists.partition(mapper.targets(query, planIds), BATCH_SIZE)) {
+        for (List<ReportTargetPo> batch : Lists.partition(legacyMapper.targets(query, planIds), BATCH_SIZE)) {
             Map<List<String>, List<ReportJobPo>> jobs = loadJobs(batch, skills, scheduled).stream()
                     .collect(Collectors.groupingBy(j -> Lists.newArrayList(j.getPlanId(), j.getSapId())));
             for (ReportTargetPo target : batch) {
@@ -169,11 +253,11 @@ public class ReportDataSupportImpl implements ReportDataSupport {
 
     private List<ReportJobPo> loadJobs(List<ReportTargetPo> targets, Set<String> skills, List<ReportPlanSkillPo> scheduled) {
         if (skills.isEmpty()) {
-            return mapper.jobs(targets, Lists.newArrayList(), scheduled);
+            return legacyMapper.jobs(targets, Lists.newArrayList(), scheduled);
         }
         List<ReportJobPo> result = Lists.newArrayList();
         for (List<String> batch : Lists.partition(Lists.newArrayList(skills), BATCH_SIZE)) {
-            result.addAll(mapper.jobs(targets, batch, scheduled));
+            result.addAll(legacyMapper.jobs(targets, batch, scheduled));
         }
         return result;
     }
@@ -182,7 +266,7 @@ public class ReportDataSupportImpl implements ReportDataSupport {
     public List<ReportExecution> findExecutions(ReportQuery query, List<ReportRelation> relations) {
         Map<List<String>, ReportExecutionPo> latest = Maps.newHashMap();
         for (List<ReportRelation> batch : Lists.partition(relations, BATCH_SIZE)) {
-            for (ReportExecutionPo row : mapper.candidates(batch, query)) {
+            for (ReportExecutionPo row : legacyMapper.candidates(batch, query)) {
                 List<String> key = Lists.newArrayList(row.getJobId(), row.getActualTime().toLocalDate().toString());
                 ReportExecutionPo previous = latest.get(key);
                 if (previous == null || row.getActualTime().isAfter(previous.getActualTime())) {
@@ -208,7 +292,7 @@ public class ReportDataSupportImpl implements ReportDataSupport {
             unique.putIfAbsent(Lists.newArrayList(relation.getPlanId(), relation.getSkillId()), relation);
         }
         for (List<ReportRelation> batch : Lists.partition(Lists.newArrayList(unique.values()), BATCH_SIZE)) {
-            for (ReportPlanSkillPo row : mapper.scheduledDays(query, batch)) {
+            for (ReportPlanSkillPo row : legacyMapper.scheduledDays(query, batch)) {
                 days.computeIfAbsent(Lists.newArrayList(row.getPlanId(), row.getSkillId()), key -> Sets.newHashSet()).add(row.getExecutionDay());
             }
         }
@@ -231,7 +315,7 @@ public class ReportDataSupportImpl implements ReportDataSupport {
         List<ReportExecutionPo> selected = latest.values().stream().filter(row -> row.getTraceId() != null).collect(Collectors.toList());
         Map<String, List<ReportExecutionPo>> result = Maps.newHashMap();
         for (List<ReportExecutionPo> batch : Lists.partition(selected, BATCH_SIZE)) {
-            for (ReportExecutionPo row : mapper.executions(batch)) {
+            for (ReportExecutionPo row : legacyMapper.executions(batch)) {
                 result.computeIfAbsent(row.getTraceId(), key -> Lists.newArrayList()).add(row);
             }
         }
@@ -272,7 +356,7 @@ public class ReportDataSupportImpl implements ReportDataSupport {
         List<ReportRecommendation> result = Lists.newArrayList();
         List<ReportExecution> unique = byKey.values().stream().map(rows -> rows.get(0)).collect(Collectors.toList());
         for (List<ReportExecution> batch : Lists.partition(unique, BATCH_SIZE)) {
-            for (ReportResultPo row : mapper.results(batch)) {
+            for (ReportResultPo row : legacyMapper.results(batch)) {
                 List<ReportExecution> matches = byKey.get(Lists.newArrayList(row.getJobId(), row.getSkillId(), row.getTraceId()));
                 if (matches != null) {
                     for (ReportExecution execution : matches) {
@@ -290,7 +374,7 @@ public class ReportDataSupportImpl implements ReportDataSupport {
         List<ReportRecommendation> unique = matches.values().stream().map(rows -> rows.get(0)).collect(Collectors.toList());
         List<ReportCustomerAction> result = Lists.newArrayList();
         for (List<ReportRecommendation> batch : Lists.partition(unique, BATCH_SIZE)) {
-            for (ReportActionPo row : mapper.actions(batch)) {
+            for (ReportActionPo row : legacyMapper.actions(batch)) {
                 List<String> key = Lists.newArrayList(row.getTraceId(), row.getCustomerId(), row.getExecutionDay().toString());
                 for (ReportRecommendation recommendation : matches.get(key)) {
                     result.add(ReportCustomerAction.builder().recommendation(recommendation).buttonType(row.getButtonType())
@@ -309,7 +393,7 @@ public class ReportDataSupportImpl implements ReportDataSupport {
     public List<ReportContact> findContacts(List<ReportRecommendation> recommendations) {
         List<ReportContact> result = Lists.newArrayList();
         for (List<ReportRecommendation> batch : Lists.partition(recommendations, BATCH_SIZE)) {
-            for (ReportContactPo row : mapper.contacts(batch)) {
+            for (ReportContactPo row : legacyMapper.contacts(batch)) {
                 result.add(ReportContact.builder().customerId(row.getCustomerId()).build());
             }
         }

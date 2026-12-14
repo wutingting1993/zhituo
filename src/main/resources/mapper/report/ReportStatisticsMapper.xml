@@ -1,0 +1,187 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.cmbchina.infrastructure.report.dao.mapper.ReportStatisticsMapper">
+  <sql id="scheduleUserJoin">
+    <if test="query.bbkId != null or query.orgId != null or query.level != null or dimension.name() == 'BRANCH' or dimension.name() == 'BANK' or dimension.name() == 'MANAGER' or dimension.name() == 'MANAGER_SKILL'">
+      JOIN swe_wealth_plan_targets t ON t.plan_id = c.plan_id
+      JOIN rm_jkh_user_info u ON t.sap_id = u.user_id
+    </if>
+  </sql>
+  <sql id="executionUserJoin">
+    <if test="query.bbkId != null or query.orgId != null or query.level != null or dimension.name() == 'BRANCH' or dimension.name() == 'BANK' or dimension.name() == 'MANAGER' or dimension.name() == 'MANAGER_SKILL'">
+      JOIN rm_jkh_user_info u ON j.tenant_id = u.user_id
+    </if>
+  </sql>
+  <sql id="dimensionFilters">
+    <if test="query.bbkId != null">AND u.first_bbk_id = #{query.bbkId}</if>
+    <if test="query.orgId != null">AND u.org_id = #{query.orgId}</if>
+    <if test="query.level != null">AND u.pst_lvl = #{query.level}</if>
+    <if test="!query.skillIds.isEmpty()">AND c.sence_id = #{query.skillIds[0]}</if>
+  </sql>
+  <sql id="scheduleKey">
+    <choose>
+      <when test="dimension.name() == 'DAY'">c.execute_day</when>
+      <when test="dimension.name() == 'BRANCH' or dimension.name() == 'BANK'">u.first_bbk_id</when>
+      <when test="dimension.name() == 'MANAGER' or dimension.name() == 'MANAGER_SKILL'">t.sap_id</when>
+      <when test="dimension.name() == 'SKILL'">c.sence_id</when>
+      <when test="dimension.name() == 'PLAN' or dimension.name() == 'PLAN_SKILL'">c.plan_id</when>
+      <otherwise>'TOTAL'</otherwise>
+    </choose>
+  </sql>
+  <sql id="executionKey">
+    <choose>
+      <when test="dimension.name() == 'DAY'">c.execute_day</when>
+      <when test="dimension.name() == 'BRANCH' or dimension.name() == 'BANK'">u.first_bbk_id</when>
+      <when test="dimension.name() == 'MANAGER' or dimension.name() == 'MANAGER_SKILL'">j.tenant_id</when>
+      <when test="dimension.name() == 'SKILL'">c.sence_id</when>
+      <when test="dimension.name() == 'PLAN' or dimension.name() == 'PLAN_SKILL'">c.plan_id</when>
+      <otherwise>'TOTAL'</otherwise>
+    </choose>
+  </sql>
+  <sql id="secondKey">
+    <choose>
+      <when test="dimension.name() == 'BRANCH'">u.org_id</when>
+      <when test="dimension.name() == 'MANAGER_SKILL' or dimension.name() == 'PLAN_SKILL'">c.sence_id</when>
+      <otherwise>''</otherwise>
+    </choose>
+  </sql>
+  <sql id="scheduleSecondKey">
+    <choose>
+      <when test="dimension.name() == 'BRANCH'">u.org_id</when>
+      <when test="dimension.name() == 'MANAGER_SKILL' or dimension.name() == 'PLAN_SKILL'">c.sence_id</when>
+      <otherwise>''</otherwise>
+    </choose>
+  </sql>
+
+  <select id="scheduleStats" resultType="com.cmbchina.infrastructure.report.dao.po.ReportStatisticsPo">
+    WITH fact AS (
+      SELECT <include refid="scheduleKey"/> AS `key`, <include refid="scheduleSecondKey"/> AS second_key,
+        c.execute_day AS day, c.plan_id, c.sence_id AS skill_id,
+        <if test="query.bbkId != null or query.orgId != null or query.level != null or dimension.name() == 'BRANCH' or dimension.name() == 'BANK' or dimension.name() == 'MANAGER' or dimension.name() == 'MANAGER_SKILL'">
+          u.first_bbk_id AS bbk_id, u.first_bbk_nm AS bbk_name, u.org_id, u.org_nm AS org_name,
+          t.sap_id AS sap_id, u.user_name, u.pst_lvl AS level,
+        </if>
+        <if test="query.bbkId == null and query.orgId == null and query.level == null and dimension.name() != 'BRANCH' and dimension.name() != 'BANK' and dimension.name() != 'MANAGER' and dimension.name() != 'MANAGER_SKILL'">
+          NULL AS bbk_id, NULL AS bbk_name, NULL AS org_id, NULL AS org_name,
+          NULL AS sap_id, NULL AS user_name, NULL AS level,
+        </if>
+        k.cn_name AS skill_name
+      FROM swe_plan_sence_cron c
+      <include refid="scheduleUserJoin"/>
+      LEFT JOIN swe_marketplace_skills k ON k.skill_id = c.sence_id AND k.source_id = 'RMASSIST'
+      WHERE c.execute_day &gt;= #{query.startDate} AND c.execute_day &lt;= #{query.endDate}
+      <include refid="dimensionFilters"/>
+    )
+    SELECT `key`, second_key, MIN(day) AS day, MIN(bbk_id) AS bbk_id, MIN(bbk_name) AS bbk_name,
+      MIN(org_id) AS org_id, MIN(org_name) AS org_name, MIN(sap_id) AS sap_id,
+      MIN(user_name) AS user_name, MIN(level) AS level, MIN(plan_id) AS plan_id,
+      MIN(skill_id) AS skill_id, MIN(skill_name) AS skill_name,
+      COUNT(DISTINCT plan_id) AS plan_count, COUNT(DISTINCT skill_id) AS skill_count
+    FROM fact GROUP BY `key`, second_key ORDER BY `key`, second_key
+  </select>
+
+  <select id="coverageStats" resultType="com.cmbchina.infrastructure.report.dao.po.ReportStatisticsPo">
+    SELECT COUNT(DISTINCT u.first_bbk_id, u.org_id) AS covered_sub_branch_count
+    FROM swe_plan_sence_cron c
+    JOIN swe_wealth_plan_targets t ON t.plan_id = c.plan_id
+    JOIN rm_jkh_user_info u ON t.sap_id = u.user_id
+    WHERE c.execute_day &gt;= #{query.startDate} AND c.execute_day &lt;= #{query.endDate}
+    <if test="query.bbkId != null">AND u.first_bbk_id = #{query.bbkId}</if>
+    <if test="query.orgId != null">AND u.org_id = #{query.orgId}</if>
+    <if test="query.level != null">AND u.pst_lvl = #{query.level}</if>
+    <if test="!query.skillIds.isEmpty()">AND c.sence_id = #{query.skillIds[0]}</if>
+  </select>
+
+  <select id="resultStats" resultType="com.cmbchina.infrastructure.report.dao.po.ReportStatisticsPo">
+    WITH fact AS (
+      SELECT <include refid="executionKey"/> AS `key`, <include refid="secondKey"/> AS second_key,
+        c.execute_day AS day, c.plan_id, c.sence_id AS skill_id, j.tenant_id AS sap_id,
+        r.tenant_id AS result_tenant_id,
+        <if test="query.bbkId != null or query.orgId != null or query.level != null or dimension.name() == 'BRANCH' or dimension.name() == 'BANK' or dimension.name() == 'MANAGER' or dimension.name() == 'MANAGER_SKILL'">
+          u.first_bbk_id AS bbk_id, u.first_bbk_nm AS bbk_name, u.org_id, u.org_nm AS org_name,
+          u.user_name, u.pst_lvl AS level,
+        </if>
+        <if test="query.bbkId == null and query.orgId == null and query.level == null and dimension.name() != 'BRANCH' and dimension.name() != 'BANK' and dimension.name() != 'MANAGER' and dimension.name() != 'MANAGER_SKILL'">
+          NULL AS bbk_id, NULL AS bbk_name, NULL AS org_id, NULL AS org_name,
+          NULL AS user_name, NULL AS level,
+        </if>
+        r.trace_id, r.custuid
+      FROM swe_plan_sence_cron c
+      JOIN swe_cron_jobs j ON j.plan_id = c.plan_id AND j.skill_ids = c.sence_id
+      <include refid="executionUserJoin"/>
+      JOIN swe_cron_result_index r ON r.job_id = j.id AND r.skill_id = c.sence_id
+        AND r.execution_at &gt;= CAST(c.execute_day AS DATE)
+        AND r.execution_at &lt; DATE_ADD(CAST(c.execute_day AS DATE), INTERVAL 1 DAY)
+      WHERE c.execute_day &gt;= #{query.startDate} AND c.execute_day &lt;= #{query.endDate}
+        AND j.source_id = 'RMASSIST' AND j.status &lt;&gt; 'deleted'
+        AND r.result_type = 'plan' AND r.is_latest_success = 1 AND r.status = 'SUC'
+      <include refid="dimensionFilters"/>
+    )
+    SELECT `key`, second_key, MIN(day) AS day, MIN(bbk_id) AS bbk_id, MIN(bbk_name) AS bbk_name,
+      MIN(org_id) AS org_id, MIN(org_name) AS org_name, MIN(sap_id) AS sap_id,
+      MIN(user_name) AS user_name, MIN(level) AS level, MIN(plan_id) AS plan_id,
+      MIN(skill_id) AS skill_id,
+      COUNT(DISTINCT CONCAT(trace_id, custuid)) AS task_count,
+      COUNT(DISTINCT custuid) AS recommended_customer_count,
+      COUNT(DISTINCT result_tenant_id) AS user_count
+    FROM fact GROUP BY `key`, second_key ORDER BY `key`, second_key
+  </select>
+
+  <select id="actionStats" resultType="com.cmbchina.infrastructure.report.dao.po.ReportStatisticsPo">
+    WITH fact AS (
+      SELECT <include refid="executionKey"/> AS `key`, <include refid="secondKey"/> AS second_key,
+        c.execute_day AS day, c.plan_id, c.sence_id AS skill_id, j.tenant_id AS sap_id,
+        <if test="query.bbkId != null or query.orgId != null or query.level != null or dimension.name() == 'BRANCH' or dimension.name() == 'BANK' or dimension.name() == 'MANAGER' or dimension.name() == 'MANAGER_SKILL'">
+          u.first_bbk_id AS bbk_id, u.first_bbk_nm AS bbk_name, u.org_id, u.org_nm AS org_name,
+          u.user_name, u.pst_lvl AS level,
+        </if>
+        <if test="query.bbkId == null and query.orgId == null and query.level == null and dimension.name() != 'BRANCH' and dimension.name() != 'BANK' and dimension.name() != 'MANAGER' and dimension.name() != 'MANAGER_SKILL'">
+          NULL AS bbk_id, NULL AS bbk_name, NULL AS org_id, NULL AS org_name,
+          NULL AS user_name, NULL AS level,
+        </if>
+        a.event_type, a.template_type, a.button_type, a.customer_id, d.cust_uid
+      FROM swe_plan_sence_cron c
+      JOIN swe_cron_jobs j ON j.plan_id = c.plan_id AND j.skill_ids = c.sence_id
+      <include refid="executionUserJoin"/>
+      JOIN swe_cron_executions e ON e.job_id = j.id
+        AND e.actual_time &gt;= CAST(c.execute_day AS DATE)
+        AND e.actual_time &lt; DATE_ADD(CAST(c.execute_day AS DATE), INTERVAL 1 DAY)
+      JOIN swe_html_preview_click_events a ON a.cron_task_id = j.id AND a.trace_id = e.trace_id
+        AND a.clicked_at &gt;= CAST(c.execute_day AS DATE)
+        AND a.clicked_at &lt; DATE_ADD(CAST(c.execute_day AS DATE), INTERVAL 1 DAY)
+      LEFT JOIN swe_skill_contact_detail d ON d.click_id = a.id
+      WHERE c.execute_day &gt;= #{query.startDate} AND c.execute_day &lt;= #{query.endDate}
+        AND j.source_id = 'RMASSIST' AND j.status &lt;&gt; 'deleted'
+        AND ((a.event_type = 'preview_view' AND a.template_type = 'sub')
+          OR a.button_type = 'insight' OR a.button_type = 'phone'
+          OR (a.event_type = 'button_click' AND a.button_type IN ('insight', 'plan')))
+      <include refid="dimensionFilters"/>
+    )
+    SELECT `key`, second_key, MIN(day) AS day, MIN(bbk_id) AS bbk_id, MIN(bbk_name) AS bbk_name,
+      MIN(org_id) AS org_id, MIN(org_name) AS org_name, MIN(sap_id) AS sap_id,
+      MIN(user_name) AS user_name, MIN(level) AS level, MIN(plan_id) AS plan_id, MIN(skill_id) AS skill_id,
+      COUNT(DISTINCT CASE WHEN event_type = 'preview_view' AND template_type = 'sub' THEN customer_id END) AS viewed_customer_count,
+      COUNT(DISTINCT CASE WHEN button_type = 'insight' THEN customer_id END) AS insight_customer_count,
+      COUNT(DISTINCT CASE WHEN button_type = 'phone' THEN customer_id END) AS call_customer_count,
+      COUNT(DISTINCT CASE WHEN ((event_type = 'button_click' AND button_type IN ('insight', 'plan'))
+        OR (event_type = 'preview_view' AND template_type = 'sub')) THEN cust_uid END) AS contacted_customer_count
+    FROM fact GROUP BY `key`, second_key ORDER BY `key`, second_key
+  </select>
+
+  <select id="aggregateOptions" resultType="com.cmbchina.infrastructure.report.dao.po.ReportStatisticsPo">
+    SELECT t.sap_id AS `key`, c.sence_id AS second_key, MIN(t.sap_id) AS sap_id,
+      MIN(u.user_name) AS user_name, MIN(u.pst_lvl) AS level,
+      MIN(u.first_bbk_id) AS bbk_id, MIN(u.first_bbk_nm) AS bbk_name,
+      MIN(u.org_id) AS org_id, MIN(u.org_nm) AS org_name,
+      c.sence_id AS skill_id, MIN(k.cn_name) AS skill_name
+    FROM swe_plan_sence_cron c
+    JOIN swe_wealth_plan_targets t ON t.plan_id = c.plan_id
+    JOIN rm_jkh_user_info u ON t.sap_id = u.user_id
+    LEFT JOIN swe_marketplace_skills k ON k.skill_id = c.sence_id AND k.source_id = 'RMASSIST'
+    WHERE c.execute_day &gt;= #{query.startDate} AND c.execute_day &lt;= #{query.endDate}
+      AND u.first_bbk_id = #{query.bbkId} AND u.org_id = #{query.orgId}
+    <if test="query.level != null">AND u.pst_lvl = #{query.level}</if>
+    <if test="!query.skillIds.isEmpty()">AND c.sence_id = #{query.skillIds[0]}</if>
+    GROUP BY t.sap_id, c.sence_id ORDER BY t.sap_id, c.sence_id
+  </select>
+</mapper>
