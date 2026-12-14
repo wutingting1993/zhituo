@@ -23,6 +23,8 @@ public interface MonitorTraceSupport {
 
     List<String> findInterfaceIds(String term);
 
+    List<NamedId> findSuggestions(String kind, String term);
+
     Map<String, NamedId> findExperts(Set<String> ids);
 
     Map<String, NamedId> findInterfaces(Set<String> ids);

@@ -27,6 +27,30 @@
             AND cache_result IN ('HIT', 'MISS', 'READ_ERROR')
         <if test="batchId != null">AND batch_id = #{batchId}</if>
     </sql>
+    <sql id="decodedPayloadBody">
+        if(body_status = 'CAPTURED' AND length(body) != byte_count
+            AND length(legacy_text) = byte_count AND isValidUTF8(legacy_text), legacy_text, body)
+    </sql>
+    <sql id="payloadHeaderMatch">
+        arrayExists(header -&gt; positionCaseInsensitiveUTF8(header.1, #{keyword}) &gt; 0
+            OR arrayExists(value -&gt; positionCaseInsensitiveUTF8(value, #{keyword}) &gt; 0, header.2),
+            JSONExtractKeysAndValues(ifNull(${headerColumn}, ''), 'Array(String)'))
+    </sql>
+    <sql id="payloadMatch">
+        AND (toDate(start_event.2), batch_id) GLOBAL IN
+        (
+            WITH tryBase64Decode(body) AS legacy_text
+            SELECT batch_date, batch_id
+            FROM LQ13_DataGovernance.interface_monitor_payload_all FINAL
+            WHERE batch_date BETWEEN toDate(substring(#{startTime}, 1, 10))
+                AND toDate(fromUnixTimestamp64Milli(toUnixTimestamp64Milli(toDateTime64(#{endTime}, 3, 'Asia/Shanghai')) - 1, 'Asia/Shanghai'))
+            <if test="batchId != null">AND batch_id = #{batchId}</if>
+                AND (positionCaseInsensitiveUTF8(ifNull(<include refid="decodedPayloadBody"/>, ''), #{keyword}) &gt; 0
+                    OR <include refid="payloadHeaderMatch"><property name="headerColumn" value="request_headers"/></include>
+                    OR <include refid="payloadHeaderMatch"><property name="headerColumn" value="response_headers"/></include>)
+            GROUP BY batch_date, batch_id
+        )
+    </sql>
     <sql id="filteredStarts">
         FROM
         (
@@ -87,6 +111,7 @@
             HAVING countIf(event_phase = 'START') &gt; 0
         ) AS starts
         <where>
+            <if test="keyword != null"><include refid="payloadMatch"/></if>
             <if test="traceId != null">
                 AND (start_event.3 = #{traceId} OR (start_event.3 IS NULL AND batch_id GLOBAL IN
                     (
@@ -150,8 +175,7 @@
     <select id="findPayloads" resultMap="payloadResult">
         WITH tryBase64Decode(body) AS legacy_text
         SELECT direction, body_status, content_type, byte_count, request_url, request_headers, response_headers,
-            if(body_status = 'CAPTURED' AND length(body) != byte_count
-                AND length(legacy_text) = byte_count AND isValidUTF8(legacy_text), legacy_text, body) AS decoded_body
+            <include refid="decodedPayloadBody"/> AS decoded_body
         FROM LQ13_DataGovernance.interface_monitor_payload_all FINAL
         WHERE batch_date = toDate(#{batchDate})
             AND batch_id = #{batchId}

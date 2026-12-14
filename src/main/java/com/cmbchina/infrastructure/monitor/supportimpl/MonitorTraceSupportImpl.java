@@ -16,6 +16,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
@@ -58,6 +59,12 @@ public class MonitorTraceSupportImpl implements MonitorTraceSupport {
     @Override
     public List<String> findInterfaceIds(String term) {
         return nameMapper.findInterfaceIds(term);
+    }
+
+    @Override
+    public List<NamedId> findSuggestions(String kind, String term) {
+        return nameMapper.findSuggestions(kind, term).stream().map(record -> new NamedId(record.getId(), record.getName()))
+                .collect(Collectors.toList());
     }
 
     @Override

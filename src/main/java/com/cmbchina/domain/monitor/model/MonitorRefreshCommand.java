@@ -9,4 +9,5 @@ import lombok.Getter;
 public class MonitorRefreshCommand {
     private final String periodType;
     private final long offset;
+    private final int hours;
 }

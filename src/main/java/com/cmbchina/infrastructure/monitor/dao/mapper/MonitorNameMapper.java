@@ -40,6 +40,8 @@ public interface MonitorNameMapper {
 
     List<String> findInterfaceIds(@Param("term") String term);
 
+    List<MonitorNameRecord> findSuggestions(@Param("kind") String kind, @Param("term") String term);
+
     /** 查询接口当前已发布版本的缓存开关。 */
     Boolean findCacheEnabled(@Param("interfaceId") String interfaceId);
 }

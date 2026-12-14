@@ -10,6 +10,7 @@ import com.cmbchina.domain.monitor.model.MonitorTrace.Page;
 import com.cmbchina.domain.monitor.model.MonitorTrace.Payload;
 import com.cmbchina.domain.monitor.model.MonitorTrace.PayloadQuery;
 import com.cmbchina.domain.monitor.model.MonitorTrace.Query;
+import com.cmbchina.domain.monitor.model.MonitorTrace.SuggestionQuery;
 import com.cmbchina.domain.monitor.support.MonitorTraceSupport;
 import com.cmbchina.infrastructure.common.ResponseEnum;
 import com.cmbchina.infrastructure.common.exception.BusinessException;
@@ -79,6 +80,24 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
             List<Batch> result = page.stream().map(start -> summarize(start, byBatch.getOrDefault(start.getBatchId(), Collections.emptyList()),
                     start.getAttributedAgentId(), experts, interfaces, query)).collect(Collectors.toList());
             return new Page(result, total, pageNumber);
+        } catch (DataAccessException error) {
+            throw new BusinessException(ResponseEnum.MONITOR_UPSTREAM_ERROR, error);
+        }
+    }
+
+    /** 从配置库查找请求链路筛选项。 */
+    @Override
+    public List<NamedId> suggestions(SuggestionQuery query) {
+        String kind = query.getKind();
+        if (!"expert".equals(kind) && !"interface".equals(kind)) {
+            throw invalid("候选项类型无效");
+        }
+        String searchTerm = term(query.getTerm());
+        if (support == null) {
+            return Collections.emptyList();
+        }
+        try {
+            return support.findSuggestions(kind, searchTerm);
         } catch (DataAccessException error) {
             throw new BusinessException(ResponseEnum.MONITOR_UPSTREAM_ERROR, error);
         }
@@ -168,6 +187,9 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
         if (!start.isBefore(end)) {
             throw invalid("开始时间必须早于结束时间");
         }
+        if (end.isAfter(start.plusDays(1))) {
+            throw invalid("时间范围不能超过 24 小时");
+        }
         if (limit < 1 || limit > MAX_SIZE) {
             throw invalid("每页应为 1 至 100 条");
         }
@@ -183,8 +205,11 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
         query.setTraceId(term(query.getTraceId()));
         query.setBatchId(term(query.getBatchId()));
         query.setErrorMessage(term(query.getErrorMessage()));
+        query.setKeyword(term(query.getKeyword()));
         query.setExpert(term(query.getExpert()));
+        query.setExpertId(term(query.getExpertId()));
         query.setInterfaceText(term(query.getInterfaceText()));
+        query.setInterfaceId(term(query.getInterfaceId()));
     }
 
     private void validateSelections(List<String> selections, Set<String> allowed, String message) {
@@ -194,10 +219,14 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
     }
 
     private void resolveNames(Query query) {
-        if (query.getExpert() != null) {
+        if (query.getExpertId() != null) {
+            query.setExpertIds(Collections.singletonList(query.getExpertId()));
+        } else if (query.getExpert() != null) {
             query.setExpertIds(withExactId(query.getExpert(), support.findExpertIds(query.getExpert())));
         }
-        if (query.getInterfaceText() != null) {
+        if (query.getInterfaceId() != null) {
+            query.setInterfaceIds(Collections.singletonList(query.getInterfaceId()));
+        } else if (query.getInterfaceText() != null) {
             query.setInterfaceIds(withExactId(query.getInterfaceText(), support.findInterfaceIds(query.getInterfaceText())));
         }
     }
