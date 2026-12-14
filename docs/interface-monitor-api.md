@@ -68,7 +68,11 @@
 
 ## POST /api/v1/interface-monitor/refresh
 
-`periodType` 为必填字符串，取值 `day`、`week`、`month`，分别从当天、本周周一、本月第一天开始。`offset` 为整数，默认 0，取值 0 至 4294967295。0 表示当前周期，只更新截至触发时已闭合的桶。接口执行统计使用 10 分钟桶，批量请求统计使用 1 分钟桶。正数向历史回退相应周期并更新整个周期。无闭合桶时直接成功。无效周期、偏移或早于 ClickHouse Date 起点的日期返回 `10000`。
+`periodType` 为必填字符串，取值 `day`、`week`、`month`、`hour`。日、周、月分别从当天、本周周一、本月第一天开始，`offset` 为整数，默认 0，取值 0 至 4294967295。0 表示当前周期，只更新截至触发时已闭合的桶。正数向历史回退相应周期并更新整个周期。
+
+`hour` 只接受省略或为 0 的 `offset`。`hours` 为可空正整数，省略或传 `null` 时默认 2，仅在 `hour` 模式可传非空值。接口执行统计使用 10 分钟桶，批量请求统计使用 1 分钟桶。小时模式分别向下对齐到各自的桶边界，再向前回看指定时长，只写对应窗口内的指标和覆盖记录。跨午夜按天处理，保留日内去重和批量专家归属规则。例如 14:37 请求 `{"periodType":"hour"}`，接口执行窗口为 [12:30, 14:30)，批量请求窗口为 [12:37, 14:37)。指定 4 小时可传 `{"periodType":"hour","hours":4}`。
+
+无闭合桶时直接成功。无效周期、偏移、小时数或早于 ClickHouse Date 起点的日期返回 `10000`。
 
 应用通过 MyBatis 和 ClickHouse JDBC 从 `interface_monitor_event_all` 生成指标，逐日通过 `INSERT INTO` 直接写入 `interface_monitor_offline_daily`。正式表使用 `ReplicatedReplacingMergeTree()`，以 `(stat_date, bucket_start, row_kind, interface_id, agent_id, metric_scope)` 为覆盖键，重算时整行替换计数、耗时聚合状态和桶内活跃秒计数。各分片及查询分布式表须包含 [秒级计数列](../database/clickhouse-monitor-second-counts.sql)，且事件分布式表须覆盖要重算范围内的完整事件。每个日期先写指标并把计算开始时间填入已有 `statistics_completed_at`，再写覆盖和实际完成时间。上线去重版本后需使用完整原始事件重算受影响日期。数据库操作失败返回 `10006`，已写入的数据保留，可重试同一周期。请求示例为 `{"periodType":"week","offset":1}`，成功响应为 `{"code":200,"message":"成功","data":null,"success":true}`。
 
@@ -271,10 +275,12 @@ summary 和 points 的每项均返回下表字段，计数为非负 int64。buck
 
 | 请求字段 | 类型 | 要求与匹配口径 |
 | --- | --- | --- |
-| startTime、endTime | string | 必填，`yyyy-MM-dd HH:mm:ss.SSS`，北京时间，左闭右开，开始时间必须早于结束时间 |
+| startTime、endTime | string | 必填，`yyyy-MM-dd HH:mm:ss.SSS`，北京时间，左闭右开，开始时间必须早于结束时间，跨度最多 24 小时。超出返回 `10000` |
 | traceId、batchId | string | 可选，精确匹配 |
 | errorMessage | string | 可选，按已采集的错误信息字面子串匹配，忽略英文大小写 |
 | expert、interface | string | 可选，精确匹配 ID 或包含当前配置名称。配置缺失时可直接查询历史 ID |
+| expertId、interfaceId | string | 可选，精确匹配专家 ID、接口 ID。有非空 ID 时优先使用 ID，同项的手输条件不参与匹配 |
+| keyword | string | 可选，按字面子串匹配请求体、响应体、请求头名称或值、响应头名称或值，忽略英文大小写 |
 | statuses | string[] | 可选，空数组或 null 查询全部状态。多值之间为或关系，可选 `SUCCESS`、`PARTIAL_FAILURE`、`FAILURE`、`CANCELLED`、`PENDING`，最多 5 项 |
 | cacheStatuses | string[] | 可选，取值为 `ALL_HIT`（全部命中）、`PARTIAL_HIT`（部分命中）、`ALL_MISS`（全部未命中）、`READ_ERROR`（缓存读取异常）、`NOT_QUERIED`（未查询缓存），最多 5 项。空数组或 null 查询全部。 |
 | pageNumber | integer | 可选，默认 1，最小 1。超出末页时返回最后一页 |
@@ -282,11 +288,30 @@ summary 和 points 的每项均返回下表字段，计数为非负 int64。buck
 
 筛选字符串首尾去空白，空值表示未指定该条件，单项最多 256 字符。组合查询时，同时指定接口和错误时，两个条件必须命中同一个接口执行或上游事件。专家匹配和展示优先使用带专家的最早 `FINISH`，其次使用带专家的最早 `START`。查询可读取结束时间后两日内的事件以覆盖跨日终态。批次摘要及状态筛选均使用最早 `FINISH` 的 `outcome`，没有终态时按 `PENDING` 匹配。同一开始时间按批次 ID 倒序分页。缓存状态按批次匹配。三档汇总仅统计上报 `HIT` 或 `MISS` 的接口执行终态。两者均有为部分命中，仅有 `HIT` 为全部命中，仅有 `MISS` 为全部未命中。读取异常单独标记，不计入三档汇总。没有命中、未命中或读取异常记录的批次可按未查询缓存筛选。多个缓存选项之间为或关系，缓存筛选与其他条件按且组合。非法缓存状态返回业务错误 10000。
 
+关键字命中同一批次内任一批量 HTTP 或上游调用快照即可，与其他筛选条件按且组合。正文使用与快照详情一致的文本及历史 Base64 解码规则。匹配按批次开始日期查询快照，涵盖归在该日期下的跨日响应。只搜索仍可查询的已采集内容。关键字条件同时应用于总条数与分页，响应结构不变。字符串超长返回 `10000`，快照表查询失败返回 `10006`。
+
 成功响应的 data 含数组 `items`、筛选后的整数总条数 `total` 及实际返回的整数页码 `pageNumber`，三者均非空。每项为批次对象，含 `start`、可空的 `finish`、可空的 `expert`、去重的 `interfaces` 和 `cacheStatuses` 数组，以及可空的字符串 `matchedEventId` 和 `errorMessage`。`expert` 和 `interfaces[]` 名称对象的 `id`、`name` 均为字符串，缺少配置名称时 `name` 使用 ID。可空字符串 `ownerName`、`ownerId` 的取值同统计列表，例如 `{"id":"local-expert-1","name":"财富顾问","ownerName":"示例人员","ownerId":"local-user-1"}`。无终态时 finish 为 null，历史采集口径的 finish.elapsedMillis 为 null。`cacheStatuses` 最多返回一个汇总状态和一个读取异常标记，未查询缓存时返回空数组。例如，一个接口命中且另一个读取异常时返回 `["ALL_HIT","READ_ERROR"]`。
 
 请求示例 `{"startTime":"2026-12-02 00:00:00.000","endTime":"2026-12-03 00:00:00.000","expert":"财富","interface":"客户资产查询","errorMessage":"超时","statuses":["FAILURE","PARTIAL_FAILURE"],"cacheStatuses":["PARTIAL_HIT"],"pageNumber":1,"pageSize":10}`。
 
+从下拉选择并查询关键字的请求示例 `{"startTime":"2026-12-02 00:00:00.000","endTime":"2026-12-03 00:00:00.000","expertId":"local-expert-1","interfaceId":"local-iface-1","keyword":"X-Request-ID","pageNumber":1,"pageSize":10}`。
+
 无命中响应 `{"code":200,"message":"成功","success":true,"data":{"items":[],"total":0,"pageNumber":1}}`。
+
+## POST /api/v1/interface-monitor/traces/suggestions
+
+从配置库查询专家或接口下拉项，复用请求链路访问权限。候选项与查询日期和离线统计覆盖无关。
+
+| 请求字段 | 类型 | 要求与匹配口径 |
+| --- | --- | --- |
+| kind | string | 必填，`expert` 查询专家，`interface` 查询接口 |
+| term | string 或 null | 可选，去除首尾空白后最多 256 字符，按名称或 ID 字面子串匹配。空值返回默认候选项 |
+
+成功响应的 `data` 为非空数组，最多 20 项。每项的 `id` 和 `name` 均为非空字符串，配置名称为空时使用 ID。名称对象沿用可空的 `ownerId` 和 `ownerName`，此查询不填充负责人字段。精确 ID 排在前面，其余按名称和 ID 排序。同名的不同 ID 分别返回。无命中时返回空数组。类型或长度无效返回 `10000`，配置库查询失败返回 `10006`。
+
+请求示例 `{"kind":"expert","term":"财富"}`。
+
+响应示例 `{"code":200,"message":"成功","success":true,"data":[{"id":"local-expert-1","name":"财富顾问","ownerId":null,"ownerName":null}]}`。
 
 ## POST /api/v1/interface-monitor/traces/detail
 

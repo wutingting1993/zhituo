@@ -9,10 +9,12 @@ import com.cmbchina.application.monitor.api.dto.MonitorQueryResponse;
 import com.cmbchina.application.monitor.api.MonitorTraceApplicationService;
 import com.cmbchina.domain.monitor.model.MonitorTrace.Cursor;
 import com.cmbchina.domain.monitor.model.MonitorTrace.Detail;
+import com.cmbchina.domain.monitor.model.MonitorTrace.NamedId;
 import com.cmbchina.domain.monitor.model.MonitorTrace.Page;
 import com.cmbchina.domain.monitor.model.MonitorTrace.Payload;
 import com.cmbchina.domain.monitor.model.MonitorTrace.PayloadQuery;
 import com.cmbchina.domain.monitor.model.MonitorTrace.Query;
+import com.cmbchina.domain.monitor.model.MonitorTrace.SuggestionQuery;
 import java.util.List;
 import javax.validation.Valid;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -77,6 +79,12 @@ public class InterfaceMonitorController {
     @PostMapping("/traces/query")
     public Result<Page> traces(@RequestBody Query request) {
         return Result.success(traceService.query(request));
+    }
+
+    /** 查询请求链路筛选的专家或接口候选项。 */
+    @PostMapping("/traces/suggestions")
+    public Result<List<NamedId>> traceSuggestions(@RequestBody SuggestionQuery request) {
+        return Result.success(traceService.suggestions(request));
     }
 
     /** 查询一个批次的完整链路。 */

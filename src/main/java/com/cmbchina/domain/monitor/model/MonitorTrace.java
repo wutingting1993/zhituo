@@ -24,11 +24,14 @@ public final class MonitorTrace {
         private String traceId;
         private String batchId;
         private String errorMessage;
+        private String keyword;
         private List<String> statuses;
         private List<String> cacheStatuses;
         private String expert;
+        private String expertId;
         @JsonProperty("interface")
         private String interfaceText;
+        private String interfaceId;
         private Integer pageNumber;
         private Integer pageSize;
         @JsonIgnore
@@ -39,6 +42,13 @@ public final class MonitorTrace {
         private String eventsUntil;
         @JsonIgnore
         private long offset;
+    }
+
+    @Getter
+    @Setter
+    public static class SuggestionQuery {
+        private String kind;
+        private String term;
     }
 
     @Getter

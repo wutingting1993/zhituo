@@ -263,10 +263,12 @@
             SELECT bucket_start, interface_id, agent_id, metric_scope, '', '', '', '', NULL
             FROM LQ13_DataGovernance.interface_monitor_offline_daily_all
             WHERE stat_date = toDate(#{statDate}) AND row_kind = 'METRIC'
+                AND bucket_start >= parseDateTime64BestEffort(#{coveredFrom}, 3, 'Asia/Shanghai')
                 AND bucket_start + INTERVAL 10 MINUTE <= parseDateTime64BestEffort(#{coveredUntil}, 3, 'Asia/Shanghai')
             GROUP BY bucket_start, interface_id, agent_id, metric_scope
         )
-        WHERE metric_bucket_start + INTERVAL 10 MINUTE <= parseDateTime64BestEffort(#{coveredUntil}, 3, 'Asia/Shanghai')
+        WHERE metric_bucket_start >= parseDateTime64BestEffort(#{coveredFrom}, 3, 'Asia/Shanghai')
+            AND metric_bucket_start + INTERVAL 10 MINUTE <= parseDateTime64BestEffort(#{coveredUntil}, 3, 'Asia/Shanghai')
         GROUP BY metric_bucket_start, interface_id, agent_id, metric_scope
         ]]>
     </insert>
@@ -297,7 +299,8 @@
             toUInt64(0),
             quantilesTDigestIfState(0.95, 0.99)(toUInt64(0), toUInt8(0))
         FROM numbers(144)
-        WHERE covered_bucket_start + INTERVAL 10 MINUTE <= parseDateTime64BestEffort(#{coveredUntil}, 3, 'Asia/Shanghai')
+        WHERE covered_bucket_start >= parseDateTime64BestEffort(#{coveredFrom}, 3, 'Asia/Shanghai')
+            AND covered_bucket_start + INTERVAL 10 MINUTE <= parseDateTime64BestEffort(#{coveredUntil}, 3, 'Asia/Shanghai')
         GROUP BY covered_bucket_start
         ]]>
     </insert>
@@ -461,10 +464,12 @@
             SELECT bucket_start, entrypoint, agent_id, '', '', NULL, ''
             FROM LQ13_DataGovernance.interface_monitor_batch_minute_all
             WHERE stat_date = toDate(#{statDate}) AND row_kind = 'METRIC'
+                AND bucket_start >= parseDateTime64BestEffort(#{coveredFrom}, 3, 'Asia/Shanghai')
                 AND bucket_start + INTERVAL 1 MINUTE <= parseDateTime64BestEffort(#{coveredUntil}, 3, 'Asia/Shanghai')
             GROUP BY bucket_start, entrypoint, agent_id
         )
-        WHERE minute_start + INTERVAL 1 MINUTE <= parseDateTime64BestEffort(#{coveredUntil}, 3, 'Asia/Shanghai')
+        WHERE minute_start >= parseDateTime64BestEffort(#{coveredFrom}, 3, 'Asia/Shanghai')
+            AND minute_start + INTERVAL 1 MINUTE <= parseDateTime64BestEffort(#{coveredUntil}, 3, 'Asia/Shanghai')
         GROUP BY minute_start, entrypoint, agent_id
         ]]>
     </insert>
@@ -486,7 +491,8 @@
             toUInt64(0), toUInt64(0),
             quantilesTDigestIfState(0.95, 0.99)(toUInt64(0), toUInt8(0))
         FROM numbers(1440)
-        WHERE minute_start + INTERVAL 1 MINUTE <= parseDateTime64BestEffort(#{coveredUntil}, 3, 'Asia/Shanghai')
+        WHERE minute_start >= parseDateTime64BestEffort(#{coveredFrom}, 3, 'Asia/Shanghai')
+            AND minute_start + INTERVAL 1 MINUTE <= parseDateTime64BestEffort(#{coveredUntil}, 3, 'Asia/Shanghai')
         GROUP BY minute_start
         ]]>
     </insert>

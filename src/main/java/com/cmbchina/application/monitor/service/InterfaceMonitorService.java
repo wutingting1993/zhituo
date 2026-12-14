@@ -51,7 +51,8 @@ public class InterfaceMonitorService implements MonitorApplicationService {
     private static final long MAX_OFFSET = 4294967295L;
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSS");
     private static final int DAY_BUCKET_SECONDS = 86400;
-    private static final Set<String> PERIODS = ImmutableSet.of("day", "week", "month");
+    private static final Set<String> PERIODS = ImmutableSet.of("day", "week", "month", "hour");
+    private static final int DEFAULT_REFRESH_HOURS = 2;
     @Autowired
     private MonitorDataSupport data;
 
@@ -262,7 +263,23 @@ public class InterfaceMonitorService implements MonitorApplicationService {
         if (!PERIODS.contains(request.getPeriodType()) || request.getOffset() < 0 || request.getOffset() > MAX_OFFSET) {
             throw new BusinessException(ResponseEnum.VALIDATION_ERROR.getCode(), "离线更新周期或偏移量无效", null);
         }
-        data.refresh(MonitorRefreshCommand.builder().periodType(request.getPeriodType()).offset(request.getOffset()).build());
+        boolean hourly = "hour".equals(request.getPeriodType());
+        int hours = refreshHours(request);
+        if ((hourly && (request.getOffset() != 0 || hours <= 0)) || (!hourly && request.getHours() != null)) {
+            throw new BusinessException(ResponseEnum.VALIDATION_ERROR.getCode(), "小时刷新参数无效", null);
+        }
+        data.refresh(MonitorRefreshCommand.builder().periodType(request.getPeriodType()).offset(request.getOffset()).hours(hours).build());
+    }
+
+    private int refreshHours(MonitorRefresh request) {
+        if (request.getHours() == null) {
+            return DEFAULT_REFRESH_HOURS;
+        }
+        try {
+            return request.getHours().intValueExact();
+        } catch (ArithmeticException error) {
+            throw new BusinessException(ResponseEnum.VALIDATION_ERROR.getCode(), "刷新小时数必须为正整数", error);
+        }
     }
 
     /** 保持查询和重算的不同时间边界。 */
