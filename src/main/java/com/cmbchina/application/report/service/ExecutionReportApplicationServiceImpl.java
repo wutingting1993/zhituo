@@ -7,7 +7,6 @@ import com.cmbchina.application.report.api.dto.SkillParticipationRow;
 import com.cmbchina.application.report.api.dto.SkillParticipationResponse;
 import com.cmbchina.application.report.api.dto.AttentionBranchRow;
 import com.cmbchina.application.report.api.dto.AttentionBranchesResponse;
-import com.cmbchina.application.report.api.dto.ExecutionBenchmarkResponse;
 import com.cmbchina.application.report.api.dto.ExecutionBranchRow;
 import com.cmbchina.application.report.api.dto.ExecutionBranchesRequest;
 import com.cmbchina.application.report.api.dto.ExecutionBranchesResponse;
@@ -171,8 +170,7 @@ public class ExecutionReportApplicationServiceImpl implements ExecutionReportApp
     private ExecutionMetricsResponse response(ExecutionMetrics metrics) {
         ReportStatistics s = metrics.getStatistics();
         long customers = s.getRecommendedCustomerCount();
-        return ExecutionMetricsResponse.builder().taskCount(s.getTaskCount()).scheduledTaskCount(s.getScheduledTaskCount())
-                .executedTaskCount(s.getExecutedTaskCount()).pendingTaskCount(s.getPendingTaskCount()).failedTaskCount(s.getFailedTaskCount())
+        return ExecutionMetricsResponse.builder().taskCount(s.getTaskCount())
                 .recommendedCustomerCount(customers).viewCustomerCount(s.getViewedCustomerCount())
                 .insightCustomerCount(metrics.getInsightCustomerCount()).callCustomerCount(metrics.getCallCustomerCount())
                 .contactCustomerCount(s.getContactedCustomerCount()).viewRate(ExecutionCalculations.rate(s.getViewedCustomerCount(), customers))
@@ -215,7 +213,7 @@ public class ExecutionReportApplicationServiceImpl implements ExecutionReportApp
             rows.add(branchRow(relation, group.getMetrics()));
         }
         rows.sort(branchComparator(metrics, key, direction));
-        return ExecutionBranchesResponse.builder().rows(rows).benchmark(ExecutionBenchmarkResponse.builder().build()).build();
+        return ExecutionBranchesResponse.builder().rows(rows).build();
     }
 
     private Comparator<ExecutionBranchRow> branchComparator(Map<List<String>, ExecutionMetrics> metrics, String key, String direction) {
@@ -289,8 +287,6 @@ public class ExecutionReportApplicationServiceImpl implements ExecutionReportApp
         return ExecutionManagerDetailsResponse.builder().bbkId(request.getScopeBbkId()).orgId(request.getScopeOrgId())
                 .bbkName(organization.getBbkName()).orgName(organization.getOrgName())
                 .summary(ExecutionManagerSummary.builder().managerCount(summary.getUserCount()).taskCount(total.getTaskCount())
-                        .scheduledTaskCount(total.getScheduledTaskCount()).executedTaskCount(total.getExecutedTaskCount())
-                        .pendingTaskCount(total.getPendingTaskCount()).failedTaskCount(total.getFailedTaskCount())
                         .recommendedCustomerCount(total.getRecommendedCustomerCount()).contactRate(total.getContactRate()).build())
                 .rows(rows).build();
     }
@@ -299,9 +295,8 @@ public class ExecutionReportApplicationServiceImpl implements ExecutionReportApp
         ReportRelation first = group.getRelation();
         ExecutionMetricsResponse metrics = response(group.getMetrics());
         return ExecutionManagerRow.builder().sapId(first.getSapId()).userName(first.getUserName()).level(first.getLevel()).skills(skills)
-                .taskCount(metrics.getTaskCount()).scheduledTaskCount(metrics.getScheduledTaskCount())
-                .executedTaskCount(metrics.getExecutedTaskCount()).pendingTaskCount(metrics.getPendingTaskCount())
-                .failedTaskCount(metrics.getFailedTaskCount()).recommendedCustomerCount(metrics.getRecommendedCustomerCount())
+                .taskCount(metrics.getTaskCount())
+                .recommendedCustomerCount(metrics.getRecommendedCustomerCount())
                 .viewRate(metrics.getViewRate()).insightRate(metrics.getInsightRate()).callRate(metrics.getCallRate())
                 .contactRate(metrics.getContactRate()).build();
     }
@@ -320,9 +315,8 @@ public class ExecutionReportApplicationServiceImpl implements ExecutionReportApp
         return ExecutionSkillDetailsResponse.builder().bbkId(request.getScopeBbkId()).orgId(request.getScopeOrgId())
                 .bbkName(organization.getBbkName()).orgName(organization.getOrgName())
                 .summary(ExecutionSkillSummary.builder().skillCount(summary.getSkillCount()).managerCount(summary.getUserCount())
-                        .taskCount(summary.getTaskCount()).scheduledTaskCount(summary.getScheduledTaskCount())
-                        .executedTaskCount(summary.getExecutedTaskCount()).pendingTaskCount(summary.getPendingTaskCount())
-                        .failedTaskCount(summary.getFailedTaskCount()).planCount(summary.getPlanCount()).build())
+                        .taskCount(summary.getTaskCount())
+                        .planCount(summary.getPlanCount()).build())
                 .rows(rows).build();
     }
 
@@ -330,10 +324,9 @@ public class ExecutionReportApplicationServiceImpl implements ExecutionReportApp
         ReportRelation first = group.getRelation();
         ReportStatistics summary = group.getMetrics().getStatistics();
         ExecutionMetricsResponse metrics = response(group.getMetrics());
-        return ExecutionSkillRow.builder().skillId(first.getSkillId()).skillName(first.getSkillName()).categoryName(null)
-                .managerCount(summary.getUserCount()).taskCount(summary.getTaskCount()).scheduledTaskCount(summary.getScheduledTaskCount())
-                .executedTaskCount(summary.getExecutedTaskCount()).pendingTaskCount(summary.getPendingTaskCount())
-                .failedTaskCount(summary.getFailedTaskCount()).recommendedCustomerCount(metrics.getRecommendedCustomerCount())
+        return ExecutionSkillRow.builder().skillId(first.getSkillId()).skillName(first.getSkillName())
+                .managerCount(summary.getUserCount()).taskCount(summary.getTaskCount())
+                .recommendedCustomerCount(metrics.getRecommendedCustomerCount())
                 .viewRate(metrics.getViewRate()).contactRate(metrics.getContactRate()).planCount(summary.getPlanCount()).build();
     }
 }

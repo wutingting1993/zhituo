@@ -11,7 +11,6 @@ import com.google.common.collect.Lists;
 @Setter
 @Builder
 public class ExecutionBranchesResponse {
-    private ExecutionBenchmarkResponse benchmark;
     @Builder.Default
     private List<ExecutionBranchRow> rows = Lists.newArrayList();
     /** 返回集合快照。 */

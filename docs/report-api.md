@@ -1,3 +1,5 @@
+> 2026-12-14 当前页面契约：summary、execution-overview、execution-trend、execution-branches 及经理/技能下钻不再返回 scheduledTaskCount、executedTaskCount、pendingTaskCount、failedTaskCount。summary 不再返回 mostUsedSkill 和机构均值/差值；支行执行明细不再返回 benchmark、差值及颜色状态；技能明细不再返回 categoryName。技能筛选仅允许空数组或一个 skillIds 元素。保留规划接口及其历史计算字段。
+
 # 智拓报表接口文档
 
 > 版本：v1 · 更新日期：2026-11-13 · 依据：当前 Controller、DTO 和应用服务实现。
@@ -180,24 +182,12 @@ filters使用bbkId和orgId联动技能，两者同时传时取交集，支持仅
 | `data.planCount` | integer(int64) | 否 | 规划数，按规划编号去重 |
 | `data.skillCount` | integer(int64) | 否 | 技能数，按技能编号去重 |
 | `data.taskCount` | integer(int64) | 否 | 任务数；成功推荐客户方案数，仅统计plan类型成功最新结果，排除空客户标识，按(trace_id,custuid)去重 |
-| `data.scheduledTaskCount` | integer(int64) | 否 | 应执行任务数；按目标客户经理工号、规划编号、技能编号、排程日期、任务编号去重，包含未执行任务；无数据为0 |
-| `data.executedTaskCount` | integer(int64) | 否 | 已执行任务数；应执行任务中存在执行记录，失败也算已执行；无数据为0 |
-| `data.pendingTaskCount` | integer(int64) | 否 | 待执行任务数；应执行任务中无执行记录，不区分未来和已到期；无数据为0 |
-| `data.failedTaskCount` | integer(int64) | 否 | 失败任务数；已执行任务最新记录的status不为success；无数据为0 |
 | `data.recommendedCustomerCount` | integer(int64) | 否 | 推荐客户数，非空custuid在当前范围整体去重 |
 | `data.coveredSubBranchCount` | integer(int64) | 否 | 覆盖支行数，按(分行编号,支行编号)去重 |
-| `data.mostUsedSkill` | object | 是 | 使用人数最多的技能；并列按技能编号升序取第一项，无数据为null |
-| `data.mostUsedSkill.id` | string | 是 | 编号，按编号识别对象 |
-| `data.mostUsedSkill.name` | string | 是 | 展示名称 |
-| `data.mostUsedSkill.userCount` | integer(int64) | 否 | 该技能使用人数，按工号去重 |
 | `data.averageTaskCount` | integer(int64) | 是 | 人均任务数，四舍五入为整数，无人员为null |
 | `data.averageRecommendedCustomerCount` | integer(int64) | 是 | 人均推荐客户数，四舍五入为整数，无人员为null |
 | `data.viewRate` | number | 是 | 方案被查看率，百分比数值 |
 | `data.contactRate` | number | 是 | 接触率，百分比数值，可能超过100 |
-| `data.benchmarkViewRate` | number | 是 | 机构方案查看基准率 |
-| `data.benchmarkContactRate` | number | 是 | 机构接触基准率 |
-| `data.viewRateDifference` | number | 是 | 查看率减机构基准率，单位百分点 |
-| `data.contactRateDifference` | number | 是 | 接触率减机构基准率，单位百分点 |
 
 **成功响应示例**（无数据结构示例，编号、名称为占位值）：
 
@@ -209,21 +199,12 @@ filters使用bbkId和orgId联动技能，两者同时传时取交集，支持仅
     "planCount": 0,
     "skillCount": 0,
     "taskCount": 0,
-    "scheduledTaskCount": 0,
-    "executedTaskCount": 0,
-    "pendingTaskCount": 0,
-    "failedTaskCount": 0,
     "recommendedCustomerCount": 0,
     "coveredSubBranchCount": 0,
-    "mostUsedSkill": null,
     "averageTaskCount": null,
     "averageRecommendedCustomerCount": null,
     "viewRate": null,
-    "contactRate": null,
-    "benchmarkViewRate": null,
-    "benchmarkContactRate": null,
-    "viewRateDifference": null,
-    "contactRateDifference": null
+    "contactRate": null
   },
   "success": true
 }
@@ -470,10 +451,6 @@ filters使用bbkId和orgId联动技能，两者同时传时取交集，支持仅
 | `success` | boolean | 否 | 成功为true |
 | `data` | object | 是 | 成功时为下列业务对象，失败时为null |
 | `data.taskCount` | integer(int64) | 否 | 任务数；成功推荐客户方案数，仅统计plan类型成功最新结果，排除空客户标识，按(trace_id,custuid)去重 |
-| `data.scheduledTaskCount` | integer(int64) | 否 | 应执行任务数；按目标客户经理工号、规划编号、技能编号、排程日期、任务编号去重，包含未执行任务；无数据为0 |
-| `data.executedTaskCount` | integer(int64) | 否 | 已执行任务数；应执行任务中存在执行记录，失败也算已执行；无数据为0 |
-| `data.pendingTaskCount` | integer(int64) | 否 | 待执行任务数；应执行任务中无执行记录，不区分未来和已到期；无数据为0 |
-| `data.failedTaskCount` | integer(int64) | 否 | 失败任务数；已执行任务最新记录的status不为success；无数据为0 |
 | `data.recommendedCustomerCount` | integer(int64) | 否 | 推荐客户数，非空custuid在当前范围整体去重 |
 | `data.viewCustomerCount` | integer(int64) | 否 | 方案被查看客户数 |
 | `data.insightCustomerCount` | integer(int64) | 否 | 点击洞察按钮的推荐客户数，button_type=insight |
@@ -502,10 +479,6 @@ filters使用bbkId和orgId联动技能，两者同时传时取交集，支持仅
   "message": "成功",
   "data": {
     "taskCount": 0,
-    "scheduledTaskCount": 0,
-    "executedTaskCount": 0,
-    "pendingTaskCount": 0,
-    "failedTaskCount": 0,
     "recommendedCustomerCount": 0,
     "viewCustomerCount": 0,
     "insightCustomerCount": 0,
@@ -577,11 +550,6 @@ filters使用bbkId和orgId联动技能，两者同时传时取交集，支持仅
 | `message` | string | 否 | 结果说明 |
 | `success` | boolean | 否 | 成功为true |
 | `data` | object | 是 | 成功时为下列业务对象，失败时为null |
-| `data.benchmark` | object | 否 | 保留日期和分行条件重算的四项机构基准率 |
-| `data.benchmark.viewRate` | number | 是 | 方案被查看率，百分比数值 |
-| `data.benchmark.insightRate` | number | 是 | 洞察率，百分比数值 |
-| `data.benchmark.callRate` | number | 是 | 电访率，百分比数值 |
-| `data.benchmark.contactRate` | number | 是 | 接触率，百分比数值，可能超过100 |
 | `data.rows` | `array<object>` | 否 | 明细数组；无数据为空数组 |
 | `data.rows[].bbkId` | string | 是 | 分行编号 |
 | `data.rows[].bbkName` | string | 是 | 分行名称 |
@@ -589,10 +557,6 @@ filters使用bbkId和orgId联动技能，两者同时传时取交集，支持仅
 | `data.rows[].orgName` | string | 是 | 支行名称 |
 | `data.rows[].skillCount` | integer(int64) | 否 | 技能数，按技能编号去重 |
 | `data.rows[].taskCount` | integer(int64) | 否 | 任务数；成功推荐客户方案数，仅统计plan类型成功最新结果，排除空客户标识，按(trace_id,custuid)去重 |
-| `data.rows[].scheduledTaskCount` | integer(int64) | 否 | 应执行任务数；按目标客户经理工号、规划编号、技能编号、排程日期、任务编号去重，包含未执行任务；无数据为0 |
-| `data.rows[].executedTaskCount` | integer(int64) | 否 | 已执行任务数；应执行任务中存在执行记录，失败也算已执行；无数据为0 |
-| `data.rows[].pendingTaskCount` | integer(int64) | 否 | 待执行任务数；应执行任务中无执行记录，不区分未来和已到期；无数据为0 |
-| `data.rows[].failedTaskCount` | integer(int64) | 否 | 失败任务数；已执行任务最新记录的status不为success；无数据为0 |
 | `data.rows[].recommendedCustomerCount` | integer(int64) | 否 | 推荐客户数，非空custuid在当前范围整体去重 |
 | `data.rows[].viewCustomerCount` | integer(int64) | 否 | 方案被查看客户数 |
 | `data.rows[].insightCustomerCount` | integer(int64) | 否 | 点击洞察按钮的推荐客户数，button_type=insight |
@@ -602,14 +566,6 @@ filters使用bbkId和orgId联动技能，两者同时传时取交集，支持仅
 | `data.rows[].insightRate` | number | 是 | 洞察率，百分比数值 |
 | `data.rows[].callRate` | number | 是 | 电访率，百分比数值 |
 | `data.rows[].contactRate` | number | 是 | 接触率，百分比数值，可能超过100 |
-| `data.rows[].viewRateDifference` | number | 是 | 查看率减机构基准率，单位百分点 |
-| `data.rows[].insightRateDifference` | number | 是 | 洞察率减机构基准率，单位百分点 |
-| `data.rows[].callRateDifference` | number | 是 | 电访率减机构基准率，单位百分点 |
-| `data.rows[].contactRateDifference` | number | 是 | 接触率减机构基准率，单位百分点 |
-| `data.rows[].viewRateStatus` | string | 是 | 查看率评价high/low/normal；不可比较为null |
-| `data.rows[].insightRateStatus` | string | 是 | 洞察率评价high/low/normal；不可比较为null |
-| `data.rows[].callRateStatus` | string | 是 | 电访率评价high/low/normal；不可比较为null |
-| `data.rows[].contactRateStatus` | string | 是 | 接触率评价high/low/normal；不可比较为null |
 
 **成功响应示例**（无数据结构示例，编号、名称为占位值）：
 
@@ -618,19 +574,13 @@ filters使用bbkId和orgId联动技能，两者同时传时取交集，支持仅
   "code": 200,
   "message": "成功",
   "data": {
-    "benchmark": {
-      "viewRate": null,
-      "insightRate": null,
-      "callRate": null,
-      "contactRate": null
-    },
     "rows": []
   },
   "success": true
 }
 ```
 
-**规则**：七个约定字段支持升降序，默认任务数倒序。null比率在两种方向中均排最后；同值按分行编号、支行编号升序。benchmark为机构整体重算率值；差值达到+3个百分点标high，达到-3标low，否则normal，使用未舍入差值判断。无法计算时差值及标识为null。
+**规则**：七个约定字段支持升降序，默认任务数倒序。null比率在两种方向中均排最后；同值按分行编号、支行编号升序。机构均值、差值和颜色状态不再返回。
 
 ## 3.7 客户经理执行明细
 
@@ -688,10 +638,6 @@ filters使用bbkId和orgId联动技能，两者同时传时取交集，支持仅
 | `data.summary` | object | 否 | 当前点击支行整体重新去重的汇总 |
 | `data.summary.managerCount` | integer(int64) | 否 | 执行客户经理人数，按工号去重 |
 | `data.summary.taskCount` | integer(int64) | 否 | 任务数；成功推荐客户方案数，仅统计plan类型成功最新结果，排除空客户标识，按(trace_id,custuid)去重 |
-| `data.summary.scheduledTaskCount` | integer(int64) | 否 | 应执行任务数；按目标客户经理工号、规划编号、技能编号、排程日期、任务编号去重，包含未执行任务；无数据为0 |
-| `data.summary.executedTaskCount` | integer(int64) | 否 | 已执行任务数；应执行任务中存在执行记录，失败也算已执行；无数据为0 |
-| `data.summary.pendingTaskCount` | integer(int64) | 否 | 待执行任务数；应执行任务中无执行记录，不区分未来和已到期；无数据为0 |
-| `data.summary.failedTaskCount` | integer(int64) | 否 | 失败任务数；已执行任务最新记录的status不为success；无数据为0 |
 | `data.summary.recommendedCustomerCount` | integer(int64) | 否 | 推荐客户数，非空custuid在当前范围整体去重 |
 | `data.summary.contactRate` | number | 是 | 接触率，百分比数值，可能超过100 |
 | `data.rows` | `array<object>` | 否 | 明细数组；无数据为空数组 |
@@ -702,10 +648,6 @@ filters使用bbkId和orgId联动技能，两者同时传时取交集，支持仅
 | `data.rows[].skills[].skillId` | string | 是 | 技能编号 |
 | `data.rows[].skills[].skillName` | string | 是 | 技能名称 |
 | `data.rows[].taskCount` | integer(int64) | 否 | 任务数；成功推荐客户方案数，仅统计plan类型成功最新结果，排除空客户标识，按(trace_id,custuid)去重 |
-| `data.rows[].scheduledTaskCount` | integer(int64) | 否 | 应执行任务数；按目标客户经理工号、规划编号、技能编号、排程日期、任务编号去重，包含未执行任务；无数据为0 |
-| `data.rows[].executedTaskCount` | integer(int64) | 否 | 已执行任务数；应执行任务中存在执行记录，失败也算已执行；无数据为0 |
-| `data.rows[].pendingTaskCount` | integer(int64) | 否 | 待执行任务数；应执行任务中无执行记录，不区分未来和已到期；无数据为0 |
-| `data.rows[].failedTaskCount` | integer(int64) | 否 | 失败任务数；已执行任务最新记录的status不为success；无数据为0 |
 | `data.rows[].recommendedCustomerCount` | integer(int64) | 否 | 推荐客户数，非空custuid在当前范围整体去重 |
 | `data.rows[].viewRate` | number | 是 | 方案被查看率，百分比数值 |
 | `data.rows[].insightRate` | number | 是 | 洞察率，百分比数值 |
@@ -726,10 +668,6 @@ filters使用bbkId和orgId联动技能，两者同时传时取交集，支持仅
     "summary": {
       "managerCount": 0,
       "taskCount": 0,
-      "scheduledTaskCount": 0,
-      "executedTaskCount": 0,
-      "pendingTaskCount": 0,
-      "failedTaskCount": 0,
       "recommendedCustomerCount": 0,
       "contactRate": null
     },
@@ -798,21 +736,12 @@ filters使用bbkId和orgId联动技能，两者同时传时取交集，支持仅
 | `data.summary.skillCount` | integer(int64) | 否 | 技能数，按技能编号去重 |
 | `data.summary.managerCount` | integer(int64) | 否 | 执行客户经理人数，按工号去重 |
 | `data.summary.taskCount` | integer(int64) | 否 | 任务数；成功推荐客户方案数，仅统计plan类型成功最新结果，排除空客户标识，按(trace_id,custuid)去重 |
-| `data.summary.scheduledTaskCount` | integer(int64) | 否 | 应执行任务数；按目标客户经理工号、规划编号、技能编号、排程日期、任务编号去重，包含未执行任务；无数据为0 |
-| `data.summary.executedTaskCount` | integer(int64) | 否 | 已执行任务数；应执行任务中存在执行记录，失败也算已执行；无数据为0 |
-| `data.summary.pendingTaskCount` | integer(int64) | 否 | 待执行任务数；应执行任务中无执行记录，不区分未来和已到期；无数据为0 |
-| `data.summary.failedTaskCount` | integer(int64) | 否 | 失败任务数；已执行任务最新记录的status不为success；无数据为0 |
 | `data.summary.planCount` | integer(int64) | 否 | 规划数，按规划编号去重 |
 | `data.rows` | `array<object>` | 否 | 明细数组；无数据为空数组 |
 | `data.rows[].skillId` | string | 是 | 技能编号 |
 | `data.rows[].skillName` | string | 是 | 技能名称 |
-| `data.rows[].categoryName` | string | 是 | 技能分类名称；按category_id及相同source_id关联分类表name，未配置、记录不存在或入口不一致时为null |
 | `data.rows[].managerCount` | integer(int64) | 否 | 执行客户经理人数，按工号去重 |
 | `data.rows[].taskCount` | integer(int64) | 否 | 任务数；成功推荐客户方案数，仅统计plan类型成功最新结果，排除空客户标识，按(trace_id,custuid)去重 |
-| `data.rows[].scheduledTaskCount` | integer(int64) | 否 | 应执行任务数；按目标客户经理工号、规划编号、技能编号、排程日期、任务编号去重，包含未执行任务；无数据为0 |
-| `data.rows[].executedTaskCount` | integer(int64) | 否 | 已执行任务数；应执行任务中存在执行记录，失败也算已执行；无数据为0 |
-| `data.rows[].pendingTaskCount` | integer(int64) | 否 | 待执行任务数；应执行任务中无执行记录，不区分未来和已到期；无数据为0 |
-| `data.rows[].failedTaskCount` | integer(int64) | 否 | 失败任务数；已执行任务最新记录的status不为success；无数据为0 |
 | `data.rows[].recommendedCustomerCount` | integer(int64) | 否 | 推荐客户数，非空custuid在当前范围整体去重 |
 | `data.rows[].viewRate` | number | 是 | 方案被查看率，百分比数值 |
 | `data.rows[].contactRate` | number | 是 | 接触率，百分比数值，可能超过100 |
@@ -833,10 +762,6 @@ filters使用bbkId和orgId联动技能，两者同时传时取交集，支持仅
       "skillCount": 0,
       "managerCount": 0,
       "taskCount": 0,
-      "scheduledTaskCount": 0,
-      "executedTaskCount": 0,
-      "pendingTaskCount": 0,
-      "failedTaskCount": 0,
       "planCount": 0
     },
     "rows": []
@@ -845,7 +770,7 @@ filters使用bbkId和orgId联动技能，两者同时传时取交集，支持仅
 }
 ```
 
-**规则**：继承filters并限定点击支行，按任务数倒序、技能编号升序。分类名称按技能category_id关联swe_marketplace_categories.id，并匹配source_id；未匹配为null，不过滤branch_visible。summary在支行整体去重，不能累加技能行。无数据时返回空rows；机构记录存在时返回机构名称，不存在时名称为null。
+**规则**：继承filters并限定点击支行，按任务数倒序、技能编号升序。技能类型不展示、不返回。summary在支行整体去重，不能累加技能行。无数据时返回空rows；机构记录存在时返回机构名称，不存在时名称为null。
 
 ## 3.9 规划来源结构 Top N
 
@@ -869,7 +794,7 @@ filters使用bbkId和orgId联动技能，两者同时传时取交集，支持仅
 {
   "startDate": "2026-11-01",
   "endDate": "2026-11-12",
-  "skillIds": ["S01", "S02"],
+  "skillIds": ["S01"],
   "topN": 3
 }
 ```
@@ -972,10 +897,6 @@ filters使用bbkId和orgId联动技能，两者同时传时取交集，支持仅
 | `data.dailyPoints` | `array<object>` | 否 | 按日期升序排列，完整覆盖所选区间；无数据日期仍返回一项 |
 | `data.dailyPoints[].date` | string(date) | 否 | 排程日期，yyyy-MM-dd |
 | `data.dailyPoints[].taskCount` | integer(int64) | 否 | 当日任务数；成功推荐客户方案数，仅统计plan类型成功最新结果，排除空客户标识，按(trace_id,custuid)去重 |
-| `data.dailyPoints[].scheduledTaskCount` | integer(int64) | 否 | 应执行任务数；按目标客户经理工号、规划编号、技能编号、排程日期、任务编号去重，包含未执行任务；无数据为0 |
-| `data.dailyPoints[].executedTaskCount` | integer(int64) | 否 | 已执行任务数；应执行任务中存在执行记录，失败也算已执行；无数据为0 |
-| `data.dailyPoints[].pendingTaskCount` | integer(int64) | 否 | 待执行任务数；应执行任务中无执行记录，不区分未来和已到期；无数据为0 |
-| `data.dailyPoints[].failedTaskCount` | integer(int64) | 否 | 失败任务数；已执行任务最新记录的status不为success；无数据为0 |
 | `data.dailyPoints[].recommendedCustomerCount` | integer(int64) | 否 | 当日推荐客户数，非空custuid去重 |
 | `data.dailyPoints[].viewCustomerCount` | integer(int64) | 否 | 当日方案被查看客户数，is_read=1执行对应的推荐客户去重 |
 | `data.dailyPoints[].insightCustomerCount` | integer(int64) | 否 | 当日洞察点击客户数，button_click且button_type=insight |
@@ -997,10 +918,6 @@ filters使用bbkId和orgId联动技能，两者同时传时取交集，支持仅
       {
         "date": "2026-11-01",
         "taskCount": 10,
-        "scheduledTaskCount": 10,
-        "executedTaskCount": 10,
-        "pendingTaskCount": 0,
-        "failedTaskCount": 0,
         "recommendedCustomerCount": 10,
         "viewCustomerCount": 8,
         "insightCustomerCount": 6,
@@ -1153,22 +1070,17 @@ filters使用bbkId和orgId联动技能，两者同时传时取交集，支持仅
 | `message` | string | 否 | 结果说明 |
 | `success` | boolean | 否 | 成功为true |
 | `data` | object | 是 | 成功时为下列业务对象，失败时为null |
-| `data.totalCount` | integer(int64) | 否 | 完整命中支行数，在截取前4条之前计算 |
-| `data.rows` | `array<object>` | 否 | 已排序的关注支行，最多4条，无命中时为[] |
+| `data.totalCount` | integer(int64) | 否 | 符合条件的支行数，在截取前10条之前计算 |
+| `data.rows` | `array<object>` | 否 | 已排序的关注支行，最多10条，无命中时为[] |
 | `data.rows[].bbkId` | string | 否 | 所属分行编号，与orgId组合标识支行 |
 | `data.rows[].bbkName` | string | 是 | 所属分行名称 |
 | `data.rows[].orgId` | string | 否 | 支行编号，不同分行相同编号不合并 |
 | `data.rows[].orgName` | string | 是 | 支行名称，缺失不剔除统计数据 |
-| `data.rows[].diagnosis` | string | 否 | 诊断类型：usageLow（使用不足）、contactLow（接触不足）、bothLow（使用与接触均不足） |
 | `data.rows[].recommendedCustomerCount` | integer(int64) | 否 | 支行范围推荐客户数，非空custuid整体去重 |
-| `data.rows[].viewCustomerCount` | integer(int64) | 否 | 支行范围方案被查看客户数，is_read=1执行对应推荐客户整体去重 |
+| `data.rows[].viewCustomerCount` | integer(int64) | 否 | 支行范围方案被查看客户数，preview_view 且 template_type=sub 对应 customer_id 整体去重 |
 | `data.rows[].contactCustomerCount` | integer(int64) | 否 | 支行范围接触客户数，沿用点击关联接触明细cust_uid整体去重 |
 | `data.rows[].viewRate` | number | 是 | 支行查看客户数÷推荐客户数×100，分母为0时为null |
 | `data.rows[].contactRate` | number | 是 | 支行接触客户数÷推荐客户数×100，可超过100，分母为0时为null |
-| `data.rows[].benchmarkViewRate` | number | 是 | 机构整体查看基准率；保留日期和分行条件，取消支行、等级、技能条件，分母为0时为null |
-| `data.rows[].benchmarkContactRate` | number | 是 | 机构整体接触基准率，与查看基准使用相同范围，分母为0时为null |
-| `data.rows[].viewRateDifference` | number | 是 | 支行查看率减机构查看基准率，单位百分点；任一率为null时为null |
-| `data.rows[].contactRateDifference` | number | 是 | 支行接触率减机构接触基准率，单位百分点；任一率为null时为null |
 
 **成功响应示例**（示意数据，编号及名称为占位值）：
 
@@ -1184,16 +1096,11 @@ filters使用bbkId和orgId联动技能，两者同时传时取交集，支持仅
         "bbkName": "示例分行",
         "orgId": "O01",
         "orgName": "示例支行",
-        "diagnosis": "bothLow",
         "recommendedCustomerCount": 10,
         "viewCustomerCount": 6,
         "contactCustomerCount": 1,
         "viewRate": 60,
-        "contactRate": 10,
-        "benchmarkViewRate": 80,
-        "benchmarkContactRate": 20,
-        "viewRateDifference": -20,
-        "contactRateDifference": -10
+        "contactRate": 10
       }
     ]
   },
@@ -1204,13 +1111,10 @@ filters使用bbkId和orgId联动技能，两者同时传时取交集，支持仅
 **规则**
 
 - 对所选区间的支行客户整体去重，不能累加人员或技能行得到支行汇总；分行编号与支行编号共同标识机构。
-- 基准保留日期和分行条件，取消支行、等级、技能条件，重新计算整体去重客户率，不平均支行率；未选分行时基准为全行。
-- 按未舍入值严格比较：仅查看率低于基准为usageLow，仅接触率低于基准为contactLow，两项均低为bothLow。等于基准不算低；本接口不使用±3个百分点的表格颜色阈值。
-- 零推荐支行不入榜；任一支行率或基准无法计算，该项不参与判断；两项均无法比较不入榜。
-- contactLow和bothLow优先，按接触率升序；usageLow随后，按查看率升序。同一组率相同时按推荐客户数降序、分行编号升序、支行编号升序。率排序使用未舍入值。
-- 先统计全部命中支行数再截取前4条。例如命中7家时totalCount=7、rows最多4条；不提供分页或可配置条数。无命中时totalCount=0、rows=[]。
-- 百分比与差值四舍五入保留两位小数，JSON数值不保证尾随零；差值为支行率减基准率，负值表示落后，排序中的落后程度则为基准率减支行率。
-- 查看与接触为并列诊断，不证明动作先后关系或因果。下钻复用客户经理执行明细接口，传filters及scopeBbkId/scopeOrgId。
+- 仅叠加统计日期和分行条件；支行、客户经理等级和技能筛选不参与排行榜。
+- 零推荐支行不入榜。按查看客户数÷推荐客户数得到整体查看率，按未舍入率升序取最低10家；同率按推荐客户数降序、分行编号和支行编号升序。
+- `totalCount` 为符合条件且有推荐客户的支行数，`rows` 最多10家；无数据时返回0和空数组。
+- 不计算机构基准、均值差、诊断类型或颜色状态；下钻复用客户经理执行明细接口，传filters及scopeBbkId/scopeOrgId。
 - 日期缺失、格式错误或倒置返回10000；机构组合不匹配正常查询，返回totalCount=0、rows=[]，不另增归属错误。
 
 ## 4. 执行分析接口错误与验证说明
@@ -1245,13 +1149,8 @@ curl -X POST 'http://localhost:8080/api/v1/reports/execution-branches/skills' \
 {
   "skillId": "S01",
   "skillName": "示例技能",
-  "categoryName": "基金经营",
   "managerCount": 2,
   "taskCount": 10,
-  "scheduledTaskCount": 10,
-  "executedTaskCount": 10,
-  "pendingTaskCount": 0,
-  "failedTaskCount": 0,
   "recommendedCustomerCount": 8,
   "viewRate": 75.0,
   "contactRate": 50.0,
