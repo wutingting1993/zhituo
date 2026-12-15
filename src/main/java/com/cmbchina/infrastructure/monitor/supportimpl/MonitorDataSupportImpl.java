@@ -88,7 +88,7 @@ public class MonitorDataSupportImpl implements MonitorDataSupport {
 
     /** 在后台按已闭合的时间桶逐日重算离线指标。 */
     @Override
-    @Async("monitorRefreshExecutor")
+    @Async
     public synchronized void refresh(MonitorRefreshCommand request) {
         LocalDateTime now = LocalDateTime.now();
         LocalDate today = now.toLocalDate();
