@@ -28,6 +28,8 @@
 
 当前成功推荐任务数按 `COUNT(DISTINCT CONCAT(r.trace_id, r.custuid))`，推荐客户数按 `COUNT(DISTINCT r.custuid)`，经理数按 `COUNT(DISTINCT r.tenant_id)`；查看、洞察、电访按各自事件条件对 `a.customer_id` 去重，接触通过 `LEFT JOIN` 接触明细并按 `d.cust_uid` 去重。派生率、人均和流失指标由后端复用基础数计算。
 
+2026-12-14统一关联口径：当前活动指标的任务数、推荐客户数及客户经理数均由`j.id=r.job_id`关联结果，不限定结果技能等于排程技能。排程与任务的`j.plan_id=c.plan_id AND j.skill_ids=c.sence_id`保留。任务、推荐及人数按相同结果集合独立去重；人均任务、推荐和接触共用结果去重tenant_id人数。所有率复用更新后的推荐客户数作分母，不新增响应字段或查询。详见[关联排查](report-job-result-join-audit.md)。
+
 当前新 Mapper 的静态核对和Java门禁状态见[SQL验证记录](report-sql-validation.md)。该记录区分本轮静态核对与历史版本的功能对照；新 Mapper 尚未完成数据库结果对照或执行计划验证。
 
 ## 2. 统一响应与结果判断
@@ -87,7 +89,7 @@
 | `data.branches[].subBranches[].name` | string | 是 | 展示名称 |
 | `data.skills` | `array<object>` | 否 | 技能数组 |
 | `data.skills[].id` | string | 是 | 编号，按编号识别对象 |
-| `data.skills[].name` | string | 是 | 展示名称 |
+| `data.skills[].name` | string | 是 | 技能中文名称，取 swe_marketplace_skills.cn_name |
 | `data.levels` | `array<string>` | 否 | 客户经理等级字符串数组 |
 
 **成功响应示例**（编号及名称为占位值）：
@@ -131,7 +133,7 @@ filters使用bbkId和orgId联动技能，两者同时传时取交集，支持仅
 
 人员表不关联目标、规划、场景、任务或执行表。分行按first_bbk_id去重，支行按first_bbk_id和org_id组合去重；排除空分行编号，空支行编号不生成子选项。名称为空不丢弃编号；同分支行组合的名称取非空名称最小值，分行展示取该分行按支行编号排序的首条机构记录名称。各层按编号升序排列。
 
-技能名称取同编号下非空skill_name最小值。不限技能更新时间、删除状态、上下架状态及include_in_statistics，不限制规划及场景的deleted、规划发布状态和有效期；不要求有目标人员或执行；已选机构时必须匹配上述任务。机构条件使用规划表所属机构，非目标人员机构；无匹配规划场景或有效任务时skills返回 `[]`，不回退全部技能，不校验分支行归属。
+技能名称取 swe_marketplace_skills 同编号下非空 cn_name 最小值，下拉选项及选中项均展示该名称；id 仍取 skill_id，用于提交筛选条件。不限技能更新时间、删除状态、上下架状态及include_in_statistics，不限制规划及场景的deleted、规划发布状态和有效期；不要求有目标人员或执行；已选机构时必须匹配上述任务。机构条件使用规划表所属机构，非目标人员机构；无匹配规划场景或有效任务时skills返回 `[]`，不回退全部技能，不校验分支行归属。
 
 统计接口仍以独立的bbkId、orgId、skillIds、level字段接收实际筛选值，统计口径不受本次候选项简化影响。
 
@@ -518,8 +520,11 @@ filters使用bbkId和orgId联动技能，两者同时传时取交集，支持仅
 | `filters.skillIds` | `array<string>` | 否 | 技能编号数组，最多包含一个编号；未传、null或空数组表示全部，超过一个返回参数校验错误 |
 | `filters.startDate` | string(date) | 是 | 排程开始日期，yyyy-MM-dd，含当日 |
 | `filters.endDate` | string(date) | 是 | 排程结束日期，yyyy-MM-dd，含当日，不得早于开始日期 |
-| `sortKey` | string | 否 | 排序字段，省略、null或空字符串默认taskCount；支持skillCount、taskCount、recommendedCustomerCount、viewRate、insightRate、callRate、contactRate |
+| `sortKey` | string | 否 | 排序字段，省略、null或空字符串默认viewRate；支持skillCount、taskCount、recommendedCustomerCount、viewRate、insightRate、callRate、contactRate |
 | `sortDir` | string | 否 | 排序方向asc/desc，省略、null或空字符串默认desc |
+| `pageNo` | integer | 否 | 从1开始；省略或null默认1，小于1返回参数校验错误 |
+| `pageSize` | integer | 否 | 1至100；省略或null默认20，越界返回参数校验错误 |
+| `includeRankings` | boolean | 否 | 默认false；true时从同一支行聚合结果同时返回查看率高低榜；false时不计算排行榜 |
 
 **请求示例**
 
@@ -535,8 +540,11 @@ filters使用bbkId和orgId联动技能，两者同时传时取交集，支持仅
     "startDate": "2026-11-01",
     "endDate": "2026-11-12"
   },
-  "sortKey": "taskCount",
-  "sortDir": "desc"
+  "sortKey": "viewRate",
+  "sortDir": "desc",
+  "pageNo": 1,
+  "pageSize": 20,
+  "includeRankings": true
 }
 ```
 
@@ -550,7 +558,12 @@ filters使用bbkId和orgId联动技能，两者同时传时取交集，支持仅
 | `message` | string | 否 | 结果说明 |
 | `success` | boolean | 否 | 成功为true |
 | `data` | object | 是 | 成功时为下列业务对象，失败时为null |
+| `data.total` | integer(int64) | 否 | 完整筛选范围内支行总条数，按分行+支行组合去重 |
+| `data.pageNo` | integer | 否 | 本次请求页码 |
+| `data.pageSize` | integer | 否 | 本次每页条数 |
 | `data.rows` | `array<object>` | 否 | 明细数组；无数据为空数组 |
+| `data.topRows` | `array<object>` | 否 | 当前完整筛选范围的查看率最高10家，元素字段同rows；includeRankings=false时为[] |
+| `data.bottomRows` | `array<object>` | 否 | 当前完整筛选范围的查看率最低10家，元素字段同rows；includeRankings=false时为[] |
 | `data.rows[].bbkId` | string | 是 | 分行编号 |
 | `data.rows[].bbkName` | string | 是 | 分行名称 |
 | `data.rows[].orgId` | string | 是 | 支行编号；规划分行下钻可为null |
@@ -574,13 +587,50 @@ filters使用bbkId和orgId联动技能，两者同时传时取交集，支持仅
   "code": 200,
   "message": "成功",
   "data": {
-    "rows": []
+    "total": 0,
+    "pageNo": 1,
+    "pageSize": 20,
+    "rows": [],
+    "topRows": [],
+    "bottomRows": []
   },
   "success": true
 }
 ```
 
-**规则**：七个约定字段支持升降序，默认任务数倒序。null比率在两种方向中均排最后；同值按分行编号、支行编号升序。机构均值、差值和颜色状态不再返回。
+**规则**：先在数据库按完整筛选聚合支行计数，再数据库排序并LIMIT/OFFSET分页，不在Java内全量排序或截页。七个约定字段支持升降序，默认查看率倒序。null比率在两种方向中均排最后；查看率同值时先按推荐客户数倒序，再按分行编号、支行编号升序，与排行榜保持一致；其他排序字段同值时按分行编号、支行编号升序。机构均值、差值和颜色状态不再返回。
+
+
+分页总数、当前页与可选高低榜从同一条SQL的支行聚合CTE读取；计数通过META行返回，空结果或请求页越界仍返回total，不触发补总数查询，不自动改写请求页码。数量及率值口径不变；率按高精度DECIMAL商排序，展示百分比仍由后端计算并保留两位。前端筛选、排序、刷新或每页条数改变均回第一页；CSV仅在点击导出时逐页拉取全部结果。
+
+### 3.6.1 支行查看率高低榜
+
+**请求**：`POST /api/v1/reports/execution-branch-rankings`
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `startDate` | string(date) | 是 | 排程开始日期，含当日，yyyy-MM-dd |
+| `endDate` | string(date) | 是 | 排程结束日期，含当日，不早于开始日期 |
+| `bbkId` | string | 否 | 分行编号；省略、null、空字符串表示全部 |
+| `orgId` | string | 否 | 支行编号；省略、null、空字符串表示全部 |
+| `level` | string | 否 | 客户经理等级；省略、null、空字符串表示全部 |
+| `skillIds` | `array<string>` | 否 | 技能编号，最多一个；省略、null、[]表示全部 |
+
+按统计日期、分行、支行、等级和单选技能统计，与分页明细完全一致。orgId、level、skillIds的类型、缺省及校验规则与3.6的filters内同名字段一致，本接口参数平铺，无分页参数。新页面不再单独调用本接口，改用execution-branches的includeRankings=true；保留本接口兼容既有调用。
+
+```json
+{"startDate":"2026-12-01","endDate":"2026-12-14","bbkId":"B01"}
+```
+
+响应使用统一Result：code整数200、message字符串、success布尔值true，data包含topRows、bottomRows两个非空数组，无数据为[]；元素字段、类型和可空性与3.6的data.rows[]完全一致。不返回分页总数。
+
+```json
+{"code":200,"message":"成功","success":true,"data":{"topRows":[],"bottomRows":[]}}
+```
+
+一次SQL返回完整范围内查看率最高与最低各10家支行，不从当前页计算。仅推荐客户数>0的支行入榜；先按未展示舍入的高精度查看率排序，再按推荐客户数倒序、分行/支行编号升序稳定排序。可计算支行不足10家时全量返回，两个榜单允许重叠。仅翻页或改变明细排序时不计算榜单；任何统计日期、分行、支行、等级、技能变化或主动刷新时，分页请求携带includeRankings=true，一并刷新榜单。选定一家支行时，若推荐客户数>0，则两个榜单都仅展示该支行。
+
+校验和错误码沿用第1节：日期缺失、区间倒置或非法筛选返回统一参数校验错误，HTTP 200、success=false、data=null，不引入新错误码。
 
 ## 3.7 客户经理执行明细
 
@@ -1111,7 +1161,7 @@ filters使用bbkId和orgId联动技能，两者同时传时取交集，支持仅
 **规则**
 
 - 对所选区间的支行客户整体去重，不能累加人员或技能行得到支行汇总；分行编号与支行编号共同标识机构。
-- 仅叠加统计日期和分行条件；支行、客户经理等级和技能筛选不参与排行榜。
+- 叠加统计日期、分行、支行、客户经理等级和单选技能筛选，与支行明细一致。
 - 零推荐支行不入榜。按查看客户数÷推荐客户数得到整体查看率，按未舍入率升序取最低10家；同率按推荐客户数降序、分行编号和支行编号升序。
 - `totalCount` 为符合条件且有推荐客户的支行数，`rows` 最多10家；无数据时返回0和空数组。
 - 不计算机构基准、均值差、诊断类型或颜色状态；下钻复用客户经理执行明细接口，传filters及scopeBbkId/scopeOrgId。
@@ -1169,3 +1219,13 @@ curl -X POST 'http://localhost:8080/api/v1/reports/execution-branches/skills' \
 未执行任务也出现在任务指标接口的每日点和对应下钻行中，原规划数、技能数、客户经理数等执行维度统计仍仅取有执行记录的关系；未执行任务不生成推荐、查看或接触。任务指标按各层实际范围重新去重，不能累加子维度代替汇总。
 
 示例：某任务当日没有执行记录，taskCount=0、scheduledTaskCount=1、executedTaskCount=0、pendingTaskCount=1、failedTaskCount=0；最新执行为error时，后四项依次为1、1、0、1。最新执行为success且生成两个不同客户的成功方案时，taskCount=2，后四项依次为1、1、0、0。
+
+## 2026-12-15 查询调度与默认排序
+
+接口路径、请求字段和响应字段保持不变。支行明细未指定sortKey时默认viewRate，sortDir默认desc；页面首次展示和请求均为查看率降序，查看率同值按推荐客户数降序、分行和支行编号升序排列。零推荐客户数的支行仍保留在明细末尾，排行榜仍排除这些支行；排行榜同样应用支行、等级、技能筛选；includeRankings=true时和明细共用一次SQL支行聚合，旧独立接口保留兼容。
+
+顶部summary将规划数、技能数和覆盖支行数合并为一次排程查询，连同结果、行为统计共3条SQL。没有分发目标的规划在未指定机构/等级筛选时仍纳入规划和技能计数。客户经理下钻机构名称、技能选项与6条统计SQL并发提交；技能下钻机构名称与5条统计SQL并发提交，总体省略未对外返回的行为计数，技能行查看率、接触率统计保持完整。并发仍受原有4线程、64排队任务上限控制，依赖结果的组装在请求线程执行。
+
+## 2026-12-15 排行榜统一筛选与合并查询
+
+新页面首次加载、筛选变化、重置或刷新使用POST /api/v1/reports/execution-branches，传includeRankings=true。Mapper的branchView只声明一次不可合并的GROUP BY支行聚合CTE，当前页、高低榜和总数均引用该结果，最多返回pageSize+21条内部记录（含1条总数记录及最多20条榜单记录）。页面得到的是分别组装的rows、topRows、bottomRows，不将总数记录暴露到业务数组。翻页、变更条数或排序且筛选范围已成功加载榜单时，includeRankings=false，仅获取当前页和总数。所有原有排序、分页校验及统一错误码不变。

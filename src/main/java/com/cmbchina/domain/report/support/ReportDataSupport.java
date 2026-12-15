@@ -17,6 +17,17 @@ public interface ReportDataSupport {
     List<com.cmbchina.domain.report.model.ReportAggregate> aggregates(ReportQuery query, com.cmbchina.domain.report.model.ReportDimension dimension,
             boolean planOnly, boolean executedOnly);
 
+    /** 并行读取多个维度；includeTotalActions为false时仅总体省略行为计数，分组行为计数仍完整读取。 */
+    Map<com.cmbchina.domain.report.model.ReportDimension, List<com.cmbchina.domain.report.model.ReportAggregate>> aggregateDimensions(
+            ReportQuery query, List<com.cmbchina.domain.report.model.ReportDimension> dimensions, boolean includeTotalActions);
+
+    /** 在数据库按完整统计排序后分页。 */
+    com.cmbchina.domain.report.model.ReportBranchPage branchPage(ReportQuery query, String sortKey, String sortDir,
+            int pageNo, int pageSize, boolean includeRankings);
+
+    /** 获取完整日期和分行范围内的高低榜。 */
+    com.cmbchina.domain.report.model.ReportBranchRankings branchRankings(ReportQuery query);
+
     /** 返回客户经理或规划对应的技能展示选项。 */
     List<com.cmbchina.domain.report.model.ReportAggregate> aggregateOptions(ReportQuery query,
             com.cmbchina.domain.report.model.ReportDimension dimension, boolean planOnly, boolean executedOnly);

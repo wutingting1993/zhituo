@@ -6,6 +6,7 @@ import com.cmbchina.application.report.api.dto.SkillParticipationResponse;
 import com.cmbchina.application.report.api.dto.AttentionBranchesResponse;
 import com.cmbchina.application.report.api.dto.ExecutionBranchesRequest;
 import com.cmbchina.application.report.api.dto.ExecutionBranchesResponse;
+import com.cmbchina.application.report.api.dto.ExecutionBranchRankingsResponse;
 import com.cmbchina.application.report.api.dto.ExecutionDetailsRequest;
 import com.cmbchina.application.report.api.dto.ExecutionManagerDetailsResponse;
 import com.cmbchina.application.report.api.dto.ExecutionOverviewResponse;
@@ -68,6 +69,12 @@ public class ReportController {
     @PostMapping("/execution-branches")
     public Result<ExecutionBranchesResponse> executionBranches(@Valid @RequestBody ExecutionBranchesRequest request) {
         return Result.success(execution.branches(request));
+    }
+
+    /** 获取全范围支行查看率高低榜。 */
+    @PostMapping("/execution-branch-rankings")
+    public Result<ExecutionBranchRankingsResponse> executionBranchRankings(@Valid @RequestBody ReportSummaryRequest request) {
+        return Result.success(execution.branchRankings(request));
     }
 
     /** 获取支行客户经理执行明细。 */

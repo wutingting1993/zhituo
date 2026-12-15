@@ -9,6 +9,7 @@ import com.cmbchina.application.report.api.dto.ReportBranchOption;
 import com.cmbchina.domain.report.model.ReportQuery;
 import com.cmbchina.domain.report.model.ReportStatistics;
 import com.cmbchina.domain.report.support.ReportDataSupport;
+import com.cmbchina.domain.report.support.ReportQueryExecutor;
 import com.cmbchina.infrastructure.common.ResponseEnum;
 import com.cmbchina.infrastructure.common.exception.BusinessException;
 import com.google.common.collect.Lists;
@@ -18,6 +19,7 @@ import java.math.RoundingMode;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
+import java.util.concurrent.Callable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 /** 报表筛选与统计用例。 */
@@ -27,11 +29,26 @@ public class ReportApplicationServiceImpl implements ReportApplicationService {
     @Autowired
     private ReportDataSupport data;
 
+    @Autowired
+    private ReportQueryExecutor queryExecutor;
+
     @Override
     public ReportFiltersResponse filters(ReportFilterRequest request) {
+        List<Object> filterData = queryExecutor.execute(Lists.<Callable<Object>>newArrayList(
+                () -> data.findFilterOrganizations(),
+                () -> data.findFilterSkills(request.getBbkId(), request.getOrgId()),
+                () -> data.findFilterLevels()));
+        @SuppressWarnings("unchecked")
+        List<com.cmbchina.domain.report.model.ReportOrganization> organizations =
+                (List<com.cmbchina.domain.report.model.ReportOrganization>) filterData.get(0);
+        @SuppressWarnings("unchecked")
+        List<com.cmbchina.domain.report.model.ReportSkillOption> skills =
+                (List<com.cmbchina.domain.report.model.ReportSkillOption>) filterData.get(1);
+        @SuppressWarnings("unchecked")
+        List<String> levels = (List<String>) filterData.get(2);
         Map<String, ReportBranchOption> branches = Maps.newTreeMap();
         Map<String, List<ReportOption>> children = Maps.newHashMap();
-        for (com.cmbchina.domain.report.model.ReportOrganization organization : data.findFilterOrganizations()) {
+        for (com.cmbchina.domain.report.model.ReportOrganization organization : organizations) {
             List<ReportOption> subBranches = children.computeIfAbsent(organization.getBbkId(), ignored -> Lists.newArrayList());
             branches.putIfAbsent(organization.getBbkId(),
                     ReportBranchOption.builder().id(organization.getBbkId()).name(organization.getBbkName()).subBranches(subBranches).build());
@@ -40,9 +57,9 @@ public class ReportApplicationServiceImpl implements ReportApplicationService {
             }
         }
         return ReportFiltersResponse.builder().branches(Lists.newArrayList(branches.values()))
-                .skills(data.findFilterSkills(request.getBbkId(), request.getOrgId()).stream()
+                .skills(skills.stream()
                         .map(skill -> ReportOption.builder().id(skill.getId()).name(skill.getName()).build()).collect(Collectors.toList()))
-                .levels(data.findFilterLevels()).build();
+                .levels(levels).build();
     }
 
     @Override

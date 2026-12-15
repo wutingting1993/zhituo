@@ -1,6 +1,7 @@
 package com.cmbchina.application.report.api;
 import com.cmbchina.application.report.api.dto.ExecutionBranchesRequest;
 import com.cmbchina.application.report.api.dto.ExecutionBranchesResponse;
+import com.cmbchina.application.report.api.dto.ExecutionBranchRankingsResponse;
 import com.cmbchina.application.report.api.dto.ExecutionDetailsRequest;
 import com.cmbchina.application.report.api.dto.ExecutionManagerDetailsResponse;
 import com.cmbchina.application.report.api.dto.ExecutionOverviewResponse;
@@ -26,6 +27,9 @@ public interface ExecutionReportApplicationService {
 
     /** 获取支行执行列表。 */
     ExecutionBranchesResponse branches(ExecutionBranchesRequest request);
+
+    /** 获取全范围支行查看率高低榜。 */
+    ExecutionBranchRankingsResponse branchRankings(ReportSummaryRequest request);
 
     /** 获取支行客户经理明细。 */
     ExecutionManagerDetailsResponse managers(ExecutionDetailsRequest request);

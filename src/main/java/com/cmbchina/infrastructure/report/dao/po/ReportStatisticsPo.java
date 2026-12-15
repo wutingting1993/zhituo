@@ -37,4 +37,8 @@ public class ReportStatisticsPo {
     private long contactedCustomerCount;
     private long userCount;
     private long coveredSubBranchCount;
+    private long totalCount;
+    private long topRank;
+    private long bottomRank;
+    private String recordType;
 }

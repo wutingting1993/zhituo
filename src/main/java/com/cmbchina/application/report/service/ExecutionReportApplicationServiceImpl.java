@@ -10,6 +10,9 @@ import com.cmbchina.application.report.api.dto.AttentionBranchesResponse;
 import com.cmbchina.application.report.api.dto.ExecutionBranchRow;
 import com.cmbchina.application.report.api.dto.ExecutionBranchesRequest;
 import com.cmbchina.application.report.api.dto.ExecutionBranchesResponse;
+import com.cmbchina.application.report.api.dto.ExecutionBranchRankingsResponse;
+import com.cmbchina.domain.report.model.ReportBranchPage;
+import com.cmbchina.domain.report.model.ReportBranchRankings;
 import com.cmbchina.application.report.api.dto.ExecutionDetailsRequest;
 import com.cmbchina.application.report.api.dto.ExecutionLossResponse;
 import com.cmbchina.application.report.api.dto.ExecutionManagerDetailsResponse;
@@ -31,6 +34,7 @@ import com.cmbchina.domain.report.model.ReportRelation;
 import com.cmbchina.domain.report.model.ReportStatistics;
 import com.cmbchina.domain.report.support.ExecutionCalculations;
 import com.cmbchina.domain.report.support.ReportDataSupport;
+import com.cmbchina.domain.report.support.ReportQueryExecutor;
 import com.cmbchina.infrastructure.common.ResponseEnum;
 import com.cmbchina.infrastructure.common.exception.BusinessException;
 import com.google.common.collect.Lists;
@@ -40,6 +44,7 @@ import java.time.LocalDate;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Future;
 import java.util.stream.Collectors;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -52,6 +57,9 @@ public class ExecutionReportApplicationServiceImpl implements ExecutionReportApp
             Lists.newArrayList("skillCount", "taskCount", "recommendedCustomerCount", "viewRate", "insightRate", "callRate", "contactRate"));
     @Autowired
     private ReportDataSupport data;
+
+    @Autowired
+    private ReportQueryExecutor queryExecutor;
 
     @Override
     public ExecutionTrendResponse trend(ReportSummaryRequest request) {
@@ -199,59 +207,33 @@ public class ExecutionReportApplicationServiceImpl implements ExecutionReportApp
 
     @Override
     public ExecutionBranchesResponse branches(ExecutionBranchesRequest request) {
-        String key = request.getSortKey() == null ? "taskCount" : request.getSortKey();
+        String key = request.getSortKey() == null ? "viewRate" : request.getSortKey();
         String direction = request.getSortDir() == null ? "desc" : request.getSortDir();
         if (!SORT_KEYS.contains(key) || !Lists.newArrayList("asc", "desc").contains(direction)) {
             throw invalid("排序字段或方向不支持，请使用约定的排序字段及asc或desc");
         }
-        ReportQuery currentQuery = query(request.getFilters());
-        Map<List<String>, ExecutionMetrics> metrics = Maps.newHashMap();
-        List<ExecutionBranchRow> rows = Lists.newArrayList();
-        for (ReportAggregate group : data.aggregates(currentQuery, ReportDimension.BRANCH, false, false)) {
-            ReportRelation relation = group.getRelation();
-            metrics.put(Lists.newArrayList(relation.getBbkId(), relation.getOrgId()), group.getMetrics());
-            rows.add(branchRow(relation, group.getMetrics()));
+        if (request.getPageNo() < 1 || request.getPageSize() < 1 || request.getPageSize() > 100) {
+            throw invalid("页码必须大于0，每页条数须为1至100");
         }
-        rows.sort(branchComparator(metrics, key, direction));
-        return ExecutionBranchesResponse.builder().rows(rows).build();
+        ReportBranchPage page = data.branchPage(query(request.getFilters()), key, direction, request.getPageNo(), request.getPageSize(),
+                request.isIncludeRankings());
+        return ExecutionBranchesResponse.builder().total(page.getTotal()).pageNo(request.getPageNo()).pageSize(request.getPageSize())
+                .rows(page.getRows().stream().map(group -> branchRow(group.getRelation(), group.getMetrics())).collect(Collectors.toList()))
+                .topRows(page.getTopRows().stream().map(group -> branchRow(group.getRelation(), group.getMetrics())).collect(Collectors.toList()))
+                .bottomRows(page.getBottomRows().stream().map(group -> branchRow(group.getRelation(), group.getMetrics()))
+                        .collect(Collectors.toList()))
+                .build();
     }
 
-    private Comparator<ExecutionBranchRow> branchComparator(Map<List<String>, ExecutionMetrics> metrics, String key, String direction) {
-        Comparator<ExecutionBranchRow> primary = (left, right) -> compare(metrics.get(Lists.newArrayList(left.getBbkId(), left.getOrgId())),
-                metrics.get(Lists.newArrayList(right.getBbkId(), right.getOrgId())), key, direction);
-        return primary.thenComparing(ExecutionBranchRow::getBbkId).thenComparing(ExecutionBranchRow::getOrgId);
-    }
-
-    private int compare(ExecutionMetrics left, ExecutionMetrics right, String key, String direction) {
-        boolean rate = key.endsWith("Rate");
-        long leftTotal = left.getStatistics().getRecommendedCustomerCount();
-        long rightTotal = right.getStatistics().getRecommendedCustomerCount();
-        if (rate && (leftTotal == 0 || rightTotal == 0)) {
-            return Integer.compare(leftTotal == 0 ? 1 : 0, rightTotal == 0 ? 1 : 0);
-        }
-        int result = rate
-                ? ExecutionCalculations.compare(value(left, key), leftTotal, value(right, key), rightTotal)
-                : Long.compare(value(left, key), value(right, key));
-        return "desc".equals(direction) ? -result : result;
-    }
-
-    private long value(ExecutionMetrics metrics, String key) {
-        ReportStatistics s = metrics.getStatistics();
-        long result = s.getContactedCustomerCount();
-        if ("skillCount".equals(key)) {
-            result = s.getSkillCount();
-        } else if ("taskCount".equals(key)) {
-            result = s.getTaskCount();
-        } else if ("recommendedCustomerCount".equals(key)) {
-            result = s.getRecommendedCustomerCount();
-        } else if ("viewRate".equals(key)) {
-            result = s.getViewedCustomerCount();
-        } else if ("insightRate".equals(key)) {
-            result = metrics.getInsightCustomerCount();
-        } else if ("callRate".equals(key)) {
-            result = metrics.getCallCustomerCount();
-        }
-        return result;
+    @Override
+    public ExecutionBranchRankingsResponse branchRankings(ReportSummaryRequest request) {
+        ReportQuery validated = query(request);
+        ReportBranchRankings rankings = data.branchRankings(validated);
+        return ExecutionBranchRankingsResponse.builder()
+                .topRows(rankings.getTopRows().stream().map(group -> branchRow(group.getRelation(), group.getMetrics()))
+                        .collect(Collectors.toList()))
+                .bottomRows(rankings.getBottomRows().stream().map(group -> branchRow(group.getRelation(), group.getMetrics()))
+                        .collect(Collectors.toList())).build();
     }
 
     private ExecutionBranchRow branchRow(ReportRelation relation, ExecutionMetrics current) {
@@ -272,23 +254,37 @@ public class ExecutionReportApplicationServiceImpl implements ExecutionReportApp
     @Override
     public ExecutionManagerDetailsResponse managers(ExecutionDetailsRequest request) {
         ReportQuery scopedQuery = scoped(request);
-        ReportOrganization organization = data.findOrganization(request.getScopeBbkId(), request.getScopeOrgId());
-        ExecutionMetrics current = total(scopedQuery);
-        ExecutionMetricsResponse total = response(current);
-        ReportStatistics summary = current.getStatistics();
-        Map<String, List<ExecutionSkillOption>> options = data.aggregateOptions(scopedQuery, ReportDimension.MANAGER_SKILL, false, false).stream()
-                .collect(Collectors.groupingBy(ReportAggregate::getKey, Collectors.mapping(row -> ExecutionSkillOption.builder()
-                        .skillId(row.getRelation().getSkillId()).skillName(row.getRelation().getSkillName()).build(), Collectors.toList())));
-        List<ExecutionManagerRow> rows = Lists.newArrayList();
-        for (ReportAggregate group : data.aggregates(scopedQuery, ReportDimension.MANAGER, false, false)) {
-            rows.add(managerRow(group, options.getOrDefault(group.getKey(), Lists.newArrayList())));
+        Future<ReportOrganization> organizationQuery = queryExecutor.submit(
+                () -> data.findOrganization(request.getScopeBbkId(), request.getScopeOrgId()));
+        Future<List<ReportAggregate>> optionsQuery = null;
+        try {
+            optionsQuery = queryExecutor.submit(() -> data.aggregateOptions(scopedQuery, ReportDimension.MANAGER_SKILL, false, false));
+            Map<ReportDimension, List<ReportAggregate>> dimensionData = data.aggregateDimensions(scopedQuery,
+                    Lists.newArrayList(ReportDimension.TOTAL, ReportDimension.MANAGER), true);
+            ReportOrganization organization = queryExecutor.await(organizationQuery);
+            List<ReportAggregate> totals = dimensionData.get(ReportDimension.TOTAL);
+            ExecutionMetrics current = totals.isEmpty() ? emptyMetrics() : totals.get(0).getMetrics();
+            ExecutionMetricsResponse total = response(current);
+            ReportStatistics summary = current.getStatistics();
+            Map<String, List<ExecutionSkillOption>> options = queryExecutor.await(optionsQuery).stream()
+                    .collect(Collectors.groupingBy(ReportAggregate::getKey, Collectors.mapping(row -> ExecutionSkillOption.builder()
+                            .skillId(row.getRelation().getSkillId()).skillName(row.getRelation().getSkillName()).build(), Collectors.toList())));
+            List<ExecutionManagerRow> rows = Lists.newArrayList();
+            for (ReportAggregate group : dimensionData.get(ReportDimension.MANAGER)) {
+                rows.add(managerRow(group, options.getOrDefault(group.getKey(), Lists.newArrayList())));
+            }
+            rows.sort(Comparator.comparingLong(ExecutionManagerRow::getTaskCount).reversed().thenComparing(ExecutionManagerRow::getSapId));
+            return ExecutionManagerDetailsResponse.builder().bbkId(request.getScopeBbkId()).orgId(request.getScopeOrgId())
+                    .bbkName(organization.getBbkName()).orgName(organization.getOrgName())
+                    .summary(ExecutionManagerSummary.builder().managerCount(summary.getUserCount()).taskCount(total.getTaskCount())
+                            .recommendedCustomerCount(total.getRecommendedCustomerCount()).contactRate(total.getContactRate()).build())
+                    .rows(rows).build();
+        } finally {
+            organizationQuery.cancel(true);
+            if (optionsQuery != null) {
+                optionsQuery.cancel(true);
+            }
         }
-        rows.sort(Comparator.comparingLong(ExecutionManagerRow::getTaskCount).reversed().thenComparing(ExecutionManagerRow::getSapId));
-        return ExecutionManagerDetailsResponse.builder().bbkId(request.getScopeBbkId()).orgId(request.getScopeOrgId())
-                .bbkName(organization.getBbkName()).orgName(organization.getOrgName())
-                .summary(ExecutionManagerSummary.builder().managerCount(summary.getUserCount()).taskCount(total.getTaskCount())
-                        .recommendedCustomerCount(total.getRecommendedCustomerCount()).contactRate(total.getContactRate()).build())
-                .rows(rows).build();
     }
 
     private ExecutionManagerRow managerRow(ReportAggregate group, List<ExecutionSkillOption> skills) {
@@ -304,20 +300,29 @@ public class ExecutionReportApplicationServiceImpl implements ExecutionReportApp
     @Override
     public ExecutionSkillDetailsResponse skills(ExecutionDetailsRequest request) {
         ReportQuery scopedQuery = scoped(request);
-        ReportOrganization organization = data.findOrganization(request.getScopeBbkId(), request.getScopeOrgId());
-        ReportStatistics summary = total(scopedQuery).getStatistics();
-        List<ReportAggregate> groups = data.aggregates(scopedQuery, ReportDimension.SKILL, false, false);
-        List<ExecutionSkillRow> rows = Lists.newArrayList();
-        for (ReportAggregate group : groups) {
-            rows.add(skillRow(group));
+        Future<ReportOrganization> organizationQuery = queryExecutor.submit(
+                () -> data.findOrganization(request.getScopeBbkId(), request.getScopeOrgId()));
+        try {
+            Map<ReportDimension, List<ReportAggregate>> dimensionData = data.aggregateDimensions(scopedQuery,
+                    Lists.newArrayList(ReportDimension.TOTAL, ReportDimension.SKILL), false);
+            ReportOrganization organization = queryExecutor.await(organizationQuery);
+            List<ReportAggregate> totals = dimensionData.get(ReportDimension.TOTAL);
+            ReportStatistics summary = (totals.isEmpty() ? emptyMetrics() : totals.get(0).getMetrics()).getStatistics();
+            List<ReportAggregate> groups = dimensionData.get(ReportDimension.SKILL);
+            List<ExecutionSkillRow> rows = Lists.newArrayList();
+            for (ReportAggregate group : groups) {
+                rows.add(skillRow(group));
+            }
+            rows.sort(Comparator.comparingLong(ExecutionSkillRow::getTaskCount).reversed().thenComparing(ExecutionSkillRow::getSkillId));
+            return ExecutionSkillDetailsResponse.builder().bbkId(request.getScopeBbkId()).orgId(request.getScopeOrgId())
+                    .bbkName(organization.getBbkName()).orgName(organization.getOrgName())
+                    .summary(ExecutionSkillSummary.builder().skillCount(summary.getSkillCount()).managerCount(summary.getUserCount())
+                            .taskCount(summary.getTaskCount())
+                            .planCount(summary.getPlanCount()).build())
+                    .rows(rows).build();
+        } finally {
+            organizationQuery.cancel(true);
         }
-        rows.sort(Comparator.comparingLong(ExecutionSkillRow::getTaskCount).reversed().thenComparing(ExecutionSkillRow::getSkillId));
-        return ExecutionSkillDetailsResponse.builder().bbkId(request.getScopeBbkId()).orgId(request.getScopeOrgId())
-                .bbkName(organization.getBbkName()).orgName(organization.getOrgName())
-                .summary(ExecutionSkillSummary.builder().skillCount(summary.getSkillCount()).managerCount(summary.getUserCount())
-                        .taskCount(summary.getTaskCount())
-                        .planCount(summary.getPlanCount()).build())
-                .rows(rows).build();
     }
 
     private ExecutionSkillRow skillRow(ReportAggregate group) {
