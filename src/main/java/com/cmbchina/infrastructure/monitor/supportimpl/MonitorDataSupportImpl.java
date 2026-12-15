@@ -28,6 +28,7 @@ import java.util.Map;
 import java.util.Set;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Component;
 
 /** 读取 ClickHouse 离线统计，并从合并后的业务库补齐名称。 */
@@ -36,7 +37,6 @@ import org.springframework.stereotype.Component;
 public class MonitorDataSupportImpl implements MonitorDataSupport {
     private static final int BUCKET_MINUTES = 10;
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSS");
-
     @Autowired
     private MonitorNameMapper nameMapper;
 
@@ -86,8 +86,9 @@ public class MonitorDataSupportImpl implements MonitorDataSupport {
                 .effectiveSeconds(row.getEffectiveSeconds()).statisticsCompletedAt(toApiTime(row.getStatisticsCompletedAt())).build();
     }
 
-    /** 按已闭合的十分钟和一分钟桶逐日重算离线指标。 */
+    /** 在后台按已闭合的时间桶逐日重算离线指标。 */
     @Override
+    @Async
     public synchronized void refresh(MonitorRefreshCommand request) {
         LocalDateTime now = LocalDateTime.now();
         LocalDate today = now.toLocalDate();

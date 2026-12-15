@@ -15,9 +15,11 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.scheduling.annotation.EnableAsync;
 
 /** 为监控查询注册独立的 ClickHouse Mapper，保留 MySQL 的自动配置。 */
 @Configuration(proxyBeanMethods = false)
+@EnableAsync
 @ConditionalOnProperty(name = "app.monitor.mock-enabled", havingValue = "false", matchIfMissing = true)
 public class MonitorClickHouseConfiguration {
     @Bean
