@@ -99,7 +99,7 @@ public class InterfaceMonitorController {
         return Result.success(traceService.payloads(query));
     }
 
-    /** 将手动更新请求交给现有离线任务接口。 */
+    /** 提交后台离线更新任务，成功响应表示任务已接收。 */
     @PostMapping("/refresh")
     public Result<Void> refresh(@Valid @RequestBody MonitorRefresh request) {
         service.refresh(request);
