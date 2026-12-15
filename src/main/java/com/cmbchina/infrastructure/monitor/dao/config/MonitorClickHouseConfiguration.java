@@ -14,12 +14,21 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.io.ClassPathResource;
+import org.springframework.core.task.SimpleAsyncTaskExecutor;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.scheduling.annotation.EnableAsync;
 
 /** 为监控查询注册独立的 ClickHouse Mapper，保留 MySQL 的自动配置。 */
 @Configuration(proxyBeanMethods = false)
+@EnableAsync
 @ConditionalOnProperty(name = "app.monitor.mock-enabled", havingValue = "false", matchIfMissing = true)
 public class MonitorClickHouseConfiguration {
+    /** 为离线刷新提供按次启动线程的异步执行器。 */
+    @Bean
+    public SimpleAsyncTaskExecutor monitorRefreshExecutor() {
+        return new SimpleAsyncTaskExecutor("monitor-refresh-");
+    }
+
     @Bean
     public MonitorClickHouseSession monitorClickHouseSession(@Value("${app.monitor.clickhouse-jdbc-url:}") String url,
             @Value("${app.monitor.clickhouse-user:default}") String user, @Value("${app.monitor.clickhouse-password:}") String password)

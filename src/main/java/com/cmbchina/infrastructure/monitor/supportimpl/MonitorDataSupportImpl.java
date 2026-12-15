@@ -26,26 +26,17 @@ import java.time.temporal.TemporalAdjusters;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.ArrayBlockingQueue;
-import java.util.concurrent.RejectedExecutionException;
-import java.util.concurrent.ThreadPoolExecutor;
-import java.util.concurrent.TimeUnit;
-import javax.annotation.PreDestroy;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Component;
 
 /** 读取 ClickHouse 离线统计，并从合并后的业务库补齐名称。 */
 @Component
-@Slf4j
 @ConditionalOnProperty(name = "app.monitor.mock-enabled", havingValue = "false", matchIfMissing = true)
 public class MonitorDataSupportImpl implements MonitorDataSupport {
     private static final int BUCKET_MINUTES = 10;
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSS");
-    private final ThreadPoolExecutor refreshExecutor = new ThreadPoolExecutor(1, 1, 0, TimeUnit.MILLISECONDS, new ArrayBlockingQueue<>(1),
-            task -> new Thread(task, "monitor-refresh"));
-
     @Autowired
     private MonitorNameMapper nameMapper;
 
@@ -95,9 +86,10 @@ public class MonitorDataSupportImpl implements MonitorDataSupport {
                 .effectiveSeconds(row.getEffectiveSeconds()).statisticsCompletedAt(toApiTime(row.getStatisticsCompletedAt())).build();
     }
 
-    /** 固定任务提交时的统计范围，再交给单线程重算。 */
+    /** 在后台按已闭合的时间桶逐日重算离线指标。 */
     @Override
-    public void refresh(MonitorRefreshCommand request) {
+    @Async("monitorRefreshExecutor")
+    public synchronized void refresh(MonitorRefreshCommand request) {
         LocalDateTime now = LocalDateTime.now();
         LocalDate today = now.toLocalDate();
         long offset = request.getOffset();
@@ -125,30 +117,18 @@ public class MonitorDataSupportImpl implements MonitorDataSupport {
         }
         LocalDateTime metricFrom = hourly ? hourlyMetricFrom : start.atStartOfDay();
         LocalDateTime batchFrom = hourly ? minuteCutoff.minusHours(request.getHours()) : start.atStartOfDay();
-        submitRefresh(start, end, metricFrom, cutoff, batchFrom, minuteCutoff);
+        refreshDates(start, end, metricFrom, cutoff, batchFrom, minuteCutoff);
     }
 
-    private void submitRefresh(LocalDate start, LocalDate end, LocalDateTime metricFrom, LocalDateTime cutoff, LocalDateTime batchFrom,
+    private void refreshDates(LocalDate start, LocalDate end, LocalDateTime metricFrom, LocalDateTime cutoff, LocalDateTime batchFrom,
             LocalDateTime minuteCutoff) {
         try {
-            refreshExecutor.execute(() -> {
-                try {
-                    for (LocalDate date = start; date.isBefore(end) && date.atStartOfDay().isBefore(minuteCutoff); date = date.plusDays(1)) {
-                        refreshDate(date, metricFrom, cutoff, batchFrom, minuteCutoff);
-                    }
-                } catch (RuntimeException error) {
-                    log.error("ClickHouse 监控离线更新失败，接口统计开始={}，批量统计开始={}，截止={}", metricFrom, batchFrom, minuteCutoff, error);
-                }
-            });
-        } catch (RejectedExecutionException error) {
-            throw new BusinessException(ResponseEnum.MONITOR_UPSTREAM_ERROR.getCode(), "离线更新任务繁忙，请稍后重试", error);
+            for (LocalDate date = start; date.isBefore(end) && date.atStartOfDay().isBefore(minuteCutoff); date = date.plusDays(1)) {
+                refreshDate(date, metricFrom, cutoff, batchFrom, minuteCutoff);
+            }
+        } catch (DataAccessException error) {
+            throw new BusinessException(ResponseEnum.MONITOR_UPSTREAM_ERROR.getCode(), "ClickHouse 监控离线更新失败", error);
         }
-    }
-
-    /** 停止接收新任务并清理进程内队列。 */
-    @PreDestroy
-    public void stopRefreshExecutor() {
-        refreshExecutor.shutdownNow();
     }
 
     private void refreshDate(LocalDate date, LocalDateTime metricFrom, LocalDateTime cutoff, LocalDateTime batchFrom, LocalDateTime minuteCutoff) {
