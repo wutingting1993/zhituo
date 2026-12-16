@@ -253,6 +253,7 @@
                     ) AS phase_row
                 FROM LQ13_DataGovernance.interface_monitor_event_all FINAL
                 WHERE occurred_date = toDate(#{statDate})
+                    AND metric_scope IN ('EXECUTION', 'UPSTREAM')
                     AND occurred_at >= toDateTime64(toDate(#{statDate}), 3, 'Asia/Shanghai')
                     AND occurred_at < toDateTime64(addDays(toDate(#{statDate}), 1), 3, 'Asia/Shanghai')
                     AND occurred_at < parseDateTime64BestEffort(#{coveredUntil}, 3, 'Asia/Shanghai')
@@ -449,11 +450,11 @@
                 WITH tuple(occurred_at, entrypoint, agent_id, event_id) AS event_order
                 SELECT occurred_date, occurred_at, entrypoint, event_phase, outcome, elapsed_millis, latency_scope,
                     row_number() OVER (
-                        PARTITION BY occurred_date, event_phase, batch_id
+                        PARTITION BY occurred_date, event_phase, batch_id, ifNull(attempt_id, '')
                         ORDER BY event_order
                     ) AS phase_row,
                     argMinIf(agent_id, tuple(event_phase != 'FINISH', event_order), agent_id != '')
-                        OVER (PARTITION BY batch_id) AS batch_agent_id
+                        OVER (PARTITION BY batch_id, ifNull(attempt_id, '')) AS batch_agent_id
                 FROM LQ13_DataGovernance.interface_monitor_batch_event_all FINAL
                 WHERE occurred_date BETWEEN subtractDays(toDate(#{statDate}), 2) AND addDays(toDate(#{statDate}), 2)
                     AND event_phase IN ('START', 'FINISH')

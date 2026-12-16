@@ -72,9 +72,9 @@
 
 `hour` 只接受省略或为 0 的 `offset`。`hours` 为可空正整数，省略或传 `null` 时默认 2，仅在 `hour` 模式可传非空值。接口执行统计使用 10 分钟桶，批量请求统计使用 1 分钟桶。小时模式分别向下对齐到各自的桶边界，再向前回看指定时长，只写对应窗口内的指标和覆盖记录。跨午夜按天处理，保留日内去重和批量专家归属规则。例如 14:37 请求 `{"periodType":"hour"}`，接口执行窗口为 [12:30, 14:30)，批量请求窗口为 [12:37, 14:37)。指定 4 小时可传 `{"periodType":"hour","hours":4}`。
 
-无闭合桶时直接成功。无效周期、偏移、小时数或早于 ClickHouse Date 起点的日期返回 `10000`。
+接口校验周期、偏移和小时数，参数不合法时返回 `10000`。校验通过并提交后台任务后立即响应。HTTP 状态沿用 `200`，响应中的 `code` 为整数，`message` 为字符串，`data` 为 `null`，`success` 为布尔值。成功响应只表示任务已接收，页面无需重查报表。后台开始执行时计算统计范围，早于 ClickHouse Date 起点的日期在后台记录失败。
 
-应用通过 MyBatis 和 ClickHouse JDBC 从 `interface_monitor_event_all` 生成指标，逐日通过 `INSERT INTO` 直接写入 `interface_monitor_offline_daily`。正式表使用 `ReplicatedReplacingMergeTree()`，以 `(stat_date, bucket_start, row_kind, interface_id, agent_id, metric_scope)` 为覆盖键，重算时整行替换计数、耗时聚合状态和桶内活跃秒计数。各分片及查询分布式表须包含 [秒级计数列](../database/clickhouse-monitor-second-counts.sql)，且事件分布式表须覆盖要重算范围内的完整事件。每个日期先写指标并把计算开始时间填入已有 `statistics_completed_at`，再写覆盖和实际完成时间。上线去重版本后需使用完整原始事件重算受影响日期。数据库操作失败返回 `10006`，已写入的数据保留，可重试同一周期。请求示例为 `{"periodType":"week","offset":1}`，成功响应为 `{"code":200,"message":"成功","data":null,"success":true}`。
+应用通过 MyBatis 和 ClickHouse JDBC 从 `interface_monitor_event_all` 生成指标，逐日通过 `INSERT INTO` 直接写入 `interface_monitor_offline_daily`。正式表使用 `ReplicatedReplacingMergeTree()`，以 `(stat_date, bucket_start, row_kind, interface_id, agent_id, metric_scope)` 为覆盖键，重算时整行替换计数、耗时聚合状态和桶内活跃秒计数。各分片及查询分布式表须包含 [秒级计数列](../database/clickhouse-monitor-second-counts.sql)，且事件分布式表须覆盖要重算范围内的完整事件。每个日期先写指标并把计算开始时间填入已有 `statistics_completed_at`，再写覆盖和实际完成时间。上线去重版本后需使用完整原始事件重算受影响日期。后台任务执行失败时记录服务端错误日志，已写入的数据保留，可重新提交同一周期。请求示例为 `{"periodType":"week","offset":1}`，接收成功响应为 `{"code":200,"message":"成功","data":null,"success":true}`。
 
 生产环境使用 `CLICKHOUSE_JDBC_URL`、`CLICKHOUSE_USER`、`CLICKHOUSE_PASSWORD` 配置读写账号。JDBC 需指向可写的 ClickHouse 节点，正式表须是查询表 `interface_monitor_offline_daily_all` 的数据来源。同一覆盖键的写入必须路由到相同分片。刷新在单个实例内串行执行，部署时须保证只有一个刷新执行方。当前表未配置版本列，按写入顺序替换。刷新同时读取各分片在重算范围内的旧指标键。新结果和旧键按原统计粒度合并，失去全部事件的旧键写入同批次的零指标，查询时先选最新整行，再排除零指标。时间或归属更正涉及多个统计日时，须覆盖所有受影响的日期并使用完整原始明细。刷新过程中可能读到新旧混合数据，失败后须重试。Mock 联调时设置 `APP_MONITOR_MOCK_ENABLED=true`。
 
@@ -382,7 +382,7 @@ data 中的 `batch` 结构同列表项，专家及终态遵循相同选择规则
 
 请求示例 `{"batchDate":"2026-12-02","batchId":"B001","nodeKind":"HTTP","attemptId":"B001"}`。
 
-工作流请求示例 `{"batchDate":"2026-12-14","batchId":"external-trace-qa-a","nodeKind":"WORKFLOW","attemptId":"qa-workflow"}`。
+工作流请求示例 `{"batchDate":"2026-12-14","batchId":"external-trace-qa-a","nodeKind":"WORKFLOW","attemptId":"qa-workflow"}`。联调数据见 [外部链路本地样例](../database/clickhouse-monitor-external-trace-local-seed.sql)。
 
 响应示例 `{"code":200,"message":"成功","success":true,"data":[{"direction":"REQUEST","bodyStatus":"CAPTURED","contentType":"application/json","byteCount":2,"body":"{}","requestUrl":"https://engine.example/batch-query?source=report","requestHeaders":{"Content-Type":["application/json"]},"responseHeaders":null},{"direction":"RESPONSE","bodyStatus":"INCOMPLETE","contentType":"application/json","byteCount":null,"body":null,"requestUrl":null,"requestHeaders":null,"responseHeaders":{"Content-Type":["application/json"],"X-Example":["a","b"]}}]}`。
 
