@@ -29,7 +29,7 @@
     SELECT k.skill_id AS id, MIN(NULLIF(k.skill_name, '')) AS name
     FROM swe_marketplace_skills k JOIN swe_cron_jobs j ON j.skill_ids = k.skill_id
     WHERE k.source_id = 'RMASSIST' AND k.skill_id IS NOT NULL AND k.skill_id != ''
-      AND j.source_id = 'RMASSIST' AND j.status != 'deleted' AND
+      AND j.source_id = 'RMASSIST' AND
     <foreach collection="rows" item="r" open="(" close=")" separator=" OR ">
       (j.plan_id = #{r.planId} AND j.skill_ids = #{r.skillId})
     </foreach>
@@ -42,7 +42,7 @@
       p.sap_id AS owner_id, p.creator_name AS owner_name, u.pst_lvl AS owner_level,
       p.period_start, p.period_end
     FROM swe_wealth_plans p LEFT JOIN rm_jkh_user_info u ON p.sap_id COLLATE utf8mb4_bin = u.user_id
-    WHERE p.deleted = 0 AND p.source_label IN ('我的关注', '分行中台', '行长关注') AND p.id IN
+    WHERE p.source_label IN ('我的关注', '分行中台', '行长关注') AND p.id IN
     <foreach collection="ids" item="id" open="(" close=")" separator=",">#{id}</foreach>
   </select>
   <select id="scheduledSkills" resultType="com.cmbchina.infrastructure.report.dao.po.ReportPlanSkillPo">
@@ -65,8 +65,8 @@
     SELECT DISTINCT u.first_bbk_id AS bbk_id, u.first_bbk_nm AS bbk_name,
       u.org_id, u.org_nm AS org_name, u.pst_lvl AS level, u.user_name, t.sap_id, p.id AS plan_id, p.created_at
     FROM rm_jkh_user_info u
-    JOIN swe_wealth_plan_targets t ON t.sap_id COLLATE utf8mb4_bin = u.user_id AND t.deleted = 0
-    JOIN swe_wealth_plans p ON p.id = t.plan_id AND p.deleted = 0
+    JOIN swe_wealth_plan_targets t ON t.sap_id COLLATE utf8mb4_bin = u.user_id
+    JOIN swe_wealth_plans p ON p.id = t.plan_id
     <where>
       AND p.id IN
       <foreach collection="planIds" item="id" open="(" close=")" separator=",">#{id}</foreach>
@@ -92,8 +92,8 @@
     FROM swe_wealth_plan_scenes s
     JOIN swe_marketplace_skills k ON k.skill_id = s.scene_id AND k.source_id = 'RMASSIST'
     JOIN swe_cron_jobs j ON j.plan_id = s.plan_id AND j.skill_ids = s.scene_id
-      AND j.source_id = 'RMASSIST' AND j.status != 'deleted'
-    WHERE s.deleted = 0 AND
+      AND j.source_id = 'RMASSIST'
+    WHERE
     <foreach collection="rows" item="r" open="(" close=")" separator=" OR ">
       (s.plan_id = #{r.planId} AND j.tenant_id = #{r.sapId})
     </foreach>
@@ -129,7 +129,7 @@
   </select>
   <select id="results" resultType="com.cmbchina.infrastructure.report.dao.po.ReportResultPo">
     SELECT DISTINCT job_id, skill_id, trace_id, custuid AS customer_id FROM swe_cron_result_index
-    WHERE result_type = 'plan' AND is_latest_success = 1 AND status = 'SUC' AND
+    WHERE result_type = 'plan' AND
     <foreach collection="rows" item="r" open="(" close=")" separator=" OR ">
       (job_id = #{r.relation.jobId} AND skill_id = #{r.relation.skillId} AND trace_id = #{r.traceId})
     </foreach>
@@ -214,7 +214,7 @@
       SELECT DISTINCT e.job_id, e.skill_id, e.trace_id, e.execution_day, e.is_read, CAST(r.custuid AS BINARY) AS custuid
       FROM executed e
       INNER JOIN swe_cron_result_index r ON r.job_id = e.job_id AND r.skill_id = e.skill_id AND r.trace_id = e.trace_id
-        AND r.result_type = 'plan' AND r.is_latest_success = 1 AND r.status = 'SUC'
+        AND r.result_type = 'plan'
     ), customer_stats AS (
       SELECT COUNT(DISTINCT CASE WHEN custuid != '' THEN custuid END) AS recommended_customer_count,
         COUNT(DISTINCT CASE WHEN custuid != '' AND is_read = 1 THEN custuid END) AS viewed_customer_count
@@ -236,15 +236,15 @@
         p.created_at, CAST(s.scene_id AS BINARY) AS skill_id, k.skill_name, CAST(j.id AS BINARY) AS job_id,
         CAST(c.execute_day AS DATE) AS execution_day
       FROM swe_wealth_plans p
-      INNER JOIN swe_wealth_plan_targets t ON t.plan_id = p.id AND t.deleted = 0
+      INNER JOIN swe_wealth_plan_targets t ON t.plan_id = p.id
       INNER JOIN rm_jkh_user_info u ON t.sap_id COLLATE utf8mb4_bin = u.user_id
-      INNER JOIN swe_wealth_plan_scenes s ON s.plan_id = p.id AND s.deleted = 0
+      INNER JOIN swe_wealth_plan_scenes s ON s.plan_id = p.id
       INNER JOIN swe_marketplace_skills k ON k.skill_id = s.scene_id AND k.source_id = 'RMASSIST'
       INNER JOIN swe_cron_jobs j ON j.plan_id = p.id AND j.tenant_id = t.sap_id
-        AND j.skill_ids = s.scene_id AND j.source_id = 'RMASSIST' AND j.status != 'deleted'
+        AND j.skill_ids = s.scene_id AND j.source_id = 'RMASSIST'
       INNER JOIN swe_plan_sence_cron c ON c.plan_id = CAST(p.id AS BINARY) AND c.sence_id = CAST(s.scene_id AS BINARY)
         AND c.execute_day &gt;= #{query.startDate} AND c.execute_day &lt;= #{query.endDate}
-      WHERE p.deleted = 0
+      <where>
       <if test="planOnly">AND p.source_label IN ('我的关注', '分行中台', '行长关注')</if>
       <if test="query.bbkId != null">AND u.first_bbk_id = #{query.bbkId}</if>
       <if test="query.orgId != null">AND u.org_id = #{query.orgId}</if>
@@ -253,6 +253,7 @@
         AND s.scene_id IN
         <foreach collection="query.skillIds" item="skill" open="(" close=")" separator=",">#{skill}</foreach>
       </if>
+      </where>
     ), candidates AS (
       SELECT DISTINCT s.job_id, s.execution_day, e.id, CAST(e.trace_id AS BINARY) AS trace_id, e.actual_time, e.status
       FROM scheduled s
@@ -351,7 +352,7 @@
       FROM group_executed e
       INNER JOIN swe_cron_result_index r ON r.job_id = e.job_id AND r.skill_id = e.skill_id AND r.trace_id = e.trace_id
         <if test="planOnly and dimension.name() != 'TOTAL' and dimension.name() != 'PLAN'">AND 1 = 0</if>
-        AND r.result_type = 'plan'  AND r.is_latest_success = 1 AND r.status = 'SUC'
+        AND r.result_type = 'plan'
     ), plan_rows AS (
       SELECT DISTINCT group_key, second_key, trace_id, custuid FROM recommendations WHERE custuid != ''
     ), plan_stats AS (

@@ -130,8 +130,8 @@
         AND r.execution_at &gt;= CAST(c.execute_day AS DATE)
         AND r.execution_at &lt; DATE_ADD(CAST(c.execute_day AS DATE), INTERVAL 1 DAY)
       WHERE c.execute_day &gt;= #{query.startDate} AND c.execute_day &lt;= #{query.endDate}
-        AND j.source_id = 'RMASSIST' AND j.status &lt;&gt; 'deleted'
-        AND r.result_type = 'plan' AND r.is_latest_success = 1
+        AND j.source_id = 'RMASSIST'
+        AND r.result_type = 'plan'
       <include refid="dimensionFilters"/>
     )
     SELECT `key`, second_key, MIN(day) AS day, MIN(bbk_id) AS bbk_id, MIN(bbk_name) AS bbk_name,
@@ -166,15 +166,14 @@
       JOIN swe_cron_executions e ON e.job_id = j.id
         AND e.actual_time &gt;= CAST(c.execute_day AS DATE)
         AND e.actual_time &lt; DATE_ADD(CAST(c.execute_day AS DATE), INTERVAL 1 DAY)
-      JOIN swe_html_preview_click_events a ON a.cron_task_id = j.id AND a.trace_id = e.trace_id
+      JOIN swe_html_preview_click_events a ON a.trace_id = e.trace_id
         AND a.clicked_at &gt;= CAST(c.execute_day AS DATE)
         AND a.clicked_at &lt; DATE_ADD(CAST(c.execute_day AS DATE), INTERVAL 1 DAY)
       LEFT JOIN swe_skill_contact_detail d ON d.click_id = a.id
       WHERE c.execute_day &gt;= #{query.startDate} AND c.execute_day &lt;= #{query.endDate}
-        AND j.source_id = 'RMASSIST' AND j.status &lt;&gt; 'deleted'
+        AND j.source_id = 'RMASSIST'
         AND ((a.event_type = 'preview_view' AND a.template_type = 'sub')
-          OR a.button_type = 'insight' OR a.button_type = 'phone'
-          OR (a.event_type = 'button_click' AND a.button_type IN ('insight', 'plan')))
+          OR (a.event_type = 'button_click' AND a.button_type IN ('insight', 'phone')))
       <include refid="dimensionFilters"/>
     )
     SELECT `key`, second_key, MIN(day) AS day, MIN(bbk_id) AS bbk_id, MIN(bbk_name) AS bbk_name,
@@ -183,8 +182,7 @@
       COUNT(DISTINCT CASE WHEN event_type = 'preview_view' AND template_type = 'sub' THEN customer_id END) AS viewed_customer_count,
       COUNT(DISTINCT CASE WHEN button_type = 'insight' THEN customer_id END) AS insight_customer_count,
       COUNT(DISTINCT CASE WHEN button_type = 'phone' THEN customer_id END) AS call_customer_count,
-      COUNT(DISTINCT CASE WHEN ((event_type = 'button_click' AND button_type IN ('insight', 'plan'))
-        OR (event_type = 'preview_view' AND template_type = 'sub')) THEN cust_uid END) AS contacted_customer_count
+      COUNT(DISTINCT cust_uid) AS contacted_customer_count
     FROM fact GROUP BY `key`, second_key ORDER BY `key`, second_key
   </sql>
   <select id="actionStats" resultType="com.cmbchina.infrastructure.report.dao.po.ReportStatisticsPo">
@@ -218,7 +216,7 @@
     SELECT k.skill_id AS id, MIN(NULLIF(k.cn_name, '')) AS name
     FROM swe_marketplace_skills k JOIN swe_cron_jobs j ON j.skill_ids = k.skill_id
     WHERE k.source_id = 'RMASSIST' AND k.skill_id IS NOT NULL AND k.skill_id != ''
-      AND j.source_id = 'RMASSIST' AND j.status != 'deleted' AND
+      AND j.source_id = 'RMASSIST' AND
     <foreach collection="rows" item="r" open="(" close=")" separator=" OR ">
       (j.plan_id = #{r.planId} AND j.skill_ids = #{r.skillId})
     </foreach>
