@@ -24,11 +24,13 @@
 
 ## 统计实现说明
 
-当前页面的顶部统计、执行走势、支行明细和两个支行查看率榜单使用新增 `ReportStatisticsMapper`，数据库按排程、成功推荐、行为/接触三类事实筛选和聚合，Java负责复用比例及人均的基础数、精确比较、排序、TOPN、响应组装和日期补零。旧查询保存在 `LegacyReportMapper`，规划视角及筛选选项仍走旧查询。各统计粒度独立去重，不累加分组客户数。
+当前页面的顶部统计、执行走势、支行明细和两个支行查看率榜单使用新增 `ReportStatisticsMapper`，数据库按排程、推荐结果、行为/接触三类事实筛选和聚合，Java负责复用比例及人均的基础数、精确比较、排序、TOPN、响应组装和日期补零。旧查询保存在 `LegacyReportMapper`，规划视角及筛选选项仍走旧查询。各统计粒度独立去重，不累加分组客户数。
 
-当前成功推荐任务数按 `COUNT(DISTINCT CONCAT(r.trace_id, r.custuid))`，推荐客户数按 `COUNT(DISTINCT r.custuid)`，经理数按 `COUNT(DISTINCT r.tenant_id)`；查看、洞察、电访按各自事件条件对 `a.customer_id` 去重，接触通过 `LEFT JOIN` 接触明细并按 `d.cust_uid` 去重。派生率、人均和流失指标由后端复用基础数计算。
+当前推荐结果任务数按 `COUNT(DISTINCT CONCAT(r.trace_id, r.custuid))`，推荐客户数按 `COUNT(DISTINCT r.custuid)`，经理数按 `COUNT(DISTINCT r.tenant_id)`；查看、洞察、电访按各自事件条件对 `a.customer_id` 去重，接触通过 `LEFT JOIN` 接触明细并按 `d.cust_uid` 去重。派生率、人均和流失指标由后端复用基础数计算。
 
 2026-12-14统一关联口径：当前活动指标的任务数、推荐客户数及客户经理数均由`j.id=r.job_id`关联结果，不限定结果技能等于排程技能。排程与任务的`j.plan_id=c.plan_id AND j.skill_ids=c.sence_id`保留。任务、推荐及人数按相同结果集合独立去重；人均任务、推荐和接触共用结果去重tenant_id人数。所有率复用更新后的推荐客户数作分母，不新增响应字段或查询。详见[关联排查](report-job-result-join-audit.md)。
+
+2026-12-16行为事件关联更新：当前页面各维度共用的 `actionStatsQuery` 中，`swe_html_preview_click_events a` 与 `swe_cron_executions e` 仅按 `a.trace_id = e.trace_id` 关联，移除 `a.cron_task_id = j.id`。事件公共筛选改为 `((a.event_type = 'preview_view' AND a.template_type = 'sub') OR (a.event_type = 'button_click' AND a.button_type IN ('insight', 'phone')))`。执行日期、点击日期及分行/支行/等级/技能条件保留；查看客户数仅按event_type=preview_view且template_type=sub对customer_id去重；其余条件聚合保持：洞察为button_type=insight，电访为button_type=phone，接触按LEFT JOIN得到的d.cust_uid直接去重，不额外限定事件/按钮；未匹配接触明细的事件不计入接触数。由于公共过滤仅保留子方案预览以及insight/phone按钮点击，因此实际能纳入接触的事件受此公共过滤范围限制。适用于summary、execution-overview、execution-branches（含榜单）、execution-trend及经理/技能下钻；请求响应字段、可空规则、校验和错误码保持原契约。
 
 当前新 Mapper 的静态核对和Java门禁状态见[SQL验证记录](report-sql-validation.md)。该记录区分本轮静态核对与历史版本的功能对照；新 Mapper 尚未完成数据库结果对照或执行计划验证。
 
@@ -126,20 +128,20 @@
 | --- | --- |
 | `branches`及`subBranches` | 人员表全量机构去重，不受bbkId、orgId、skillIds或日期影响；按分行编号分组嵌套支行 |
 | `skills`（未选分行、支行） | 技能表source_id=RMASSIST，排除空技能编号，按skill_id去重 |
-| `skills`（已选分行或支行） | 规划bbk_id=bbkId、bbk_org_id=orgId（仅应用已传条件）；规划、场景不限制deleted；场景scene_id=技能skill_id；任务plan_id=规划id且skill_ids整字段=scene_id，任务source_id=RMASSIST、status不为deleted；技能source_id=RMASSIST |
+| `skills`（已选分行或支行） | 规划bbk_id=bbkId、bbk_org_id=orgId（仅应用已传条件）；规划、场景不按删除标记过滤；场景scene_id=技能skill_id；任务plan_id=规划id且skill_ids整字段=scene_id，任务source_id=RMASSIST（不按任务status过滤）；技能source_id=RMASSIST |
 | `levels` | 人员表实际pst_lvl，排除NULL和空字符串，去重升序，不受机构/技能条件影响 |
 
 filters使用bbkId和orgId联动技能，两者同时传时取交集，支持仅选分行或仅选支行。skillIds不限制技能候选项；机构树和等级始终全量返回。初次加载传 `{}`，机构变更时传 `{"bbkId":"B01","orgId":"O01"}`。未选机构时可跨全部机构选择任意技能。
 
 人员表不关联目标、规划、场景、任务或执行表。分行按first_bbk_id去重，支行按first_bbk_id和org_id组合去重；排除空分行编号，空支行编号不生成子选项。名称为空不丢弃编号；同分支行组合的名称取非空名称最小值，分行展示取该分行按支行编号排序的首条机构记录名称。各层按编号升序排列。
 
-技能名称取 swe_marketplace_skills 同编号下非空 cn_name 最小值，下拉选项及选中项均展示该名称；id 仍取 skill_id，用于提交筛选条件。不限技能更新时间、删除状态、上下架状态及include_in_statistics，不限制规划及场景的deleted、规划发布状态和有效期；不要求有目标人员或执行；已选机构时必须匹配上述任务。机构条件使用规划表所属机构，非目标人员机构；无匹配规划场景或有效任务时skills返回 `[]`，不回退全部技能，不校验分支行归属。
+技能名称取 swe_marketplace_skills 同编号下非空 cn_name 最小值，下拉选项及选中项均展示该名称；id 仍取 skill_id，用于提交筛选条件。不限技能更新时间、删除状态、上下架状态及include_in_statistics，不按规划、场景或其他表的删除标记过滤，也不限制规划发布状态和有效期；不要求有目标人员或执行；已选机构时必须匹配上述任务。机构条件使用规划表所属机构，非目标人员机构；无匹配规划场景或有效任务时skills返回 `[]`，不回退全部技能，不校验分支行归属。
 
-统计接口仍以独立的bbkId、orgId、skillIds、level字段接收实际筛选值，统计口径不受本次候选项简化影响。
+统计接口仍以独立的bbkId、orgId、skillIds、level字段接收实际筛选值。报表 Mapper 的指标查询不再对任何表的 deleted 字段做过滤。
 
 ## 3.2 顶部统计指标
 
-实现说明：顶部统计使用 `ReportStatisticsMapper` 的排程、成功推荐、行为/接触和覆盖支行查询；比例、人均指标由后端复用基础计数计算。机构均值及均值差不再计算。新 Mapper 的数据库对照及执行计划尚未验证，见[SQL验证记录](report-sql-validation.md)。
+实现说明：顶部统计使用 `ReportStatisticsMapper` 的排程、推荐结果、行为/接触和覆盖支行查询；比例、人均指标由后端复用基础计数计算。机构均值及均值差不再计算。新 Mapper 的数据库对照及执行计划尚未验证，见[SQL验证记录](report-sql-validation.md)。
 
 **请求**：`POST /api/v1/reports/summary`
 
@@ -183,7 +185,7 @@ filters使用bbkId和orgId联动技能，两者同时传时取交集，支持仅
 | `data` | object | 是 | 成功时为下列业务对象，失败时为null |
 | `data.planCount` | integer(int64) | 否 | 规划数，按规划编号去重 |
 | `data.skillCount` | integer(int64) | 否 | 技能数，按技能编号去重 |
-| `data.taskCount` | integer(int64) | 否 | 任务数；成功推荐客户方案数，仅统计plan类型成功最新结果，排除空客户标识，按(trace_id,custuid)去重 |
+| `data.taskCount` | integer(int64) | 否 | 任务数；仅筛选result_type=plan，不按is_latest_success或status过滤，排除空客户标识，按(trace_id,custuid)去重 |
 | `data.recommendedCustomerCount` | integer(int64) | 否 | 推荐客户数，非空custuid在当前范围整体去重 |
 | `data.coveredSubBranchCount` | integer(int64) | 否 | 覆盖支行数，按(分行编号,支行编号)去重 |
 | `data.averageTaskCount` | integer(int64) | 是 | 人均任务数，四舍五入为整数，无人员为null |
@@ -353,7 +355,7 @@ filters使用bbkId和orgId联动技能，两者同时传时取交集，支持仅
 | `data.name` | string | 是 | 展示名称 |
 | `data.planCount` | integer(int64) | 否 | 规划数，按规划编号去重 |
 | `data.recommendedCustomerCount` | integer(int64) | 否 | 推荐客户数，非空custuid在当前范围整体去重 |
-| `data.taskCount` | integer(int64) | 否 | 任务数；成功推荐客户方案数，仅统计plan类型成功最新结果，排除空客户标识，按(trace_id,custuid)去重 |
+| `data.taskCount` | integer(int64) | 否 | 任务数；仅筛选result_type=plan，不按is_latest_success或status过滤，排除空客户标识，按(trace_id,custuid)去重 |
 | `data.scheduledTaskCount` | integer(int64) | 否 | 应执行任务数；按目标客户经理工号、规划编号、技能编号、排程日期、任务编号去重，包含未执行任务；无数据为0 |
 | `data.executedTaskCount` | integer(int64) | 否 | 已执行任务数；应执行任务中存在执行记录，失败也算已执行；无数据为0 |
 | `data.pendingTaskCount` | integer(int64) | 否 | 待执行任务数；应执行任务中无执行记录，不区分未来和已到期；无数据为0 |
@@ -375,7 +377,7 @@ filters使用bbkId和orgId联动技能，两者同时传时取交集，支持仅
 | `data.plans[].skills[].id` | string | 是 | 编号，按编号识别对象 |
 | `data.plans[].skills[].name` | string | 是 | 展示名称 |
 | `data.plans[].recommendedCustomerCount` | integer(int64) | 否 | 推荐客户数，非空custuid在当前范围整体去重 |
-| `data.plans[].taskCount` | integer(int64) | 否 | 任务数；成功推荐客户方案数，仅统计plan类型成功最新结果，排除空客户标识，按(trace_id,custuid)去重 |
+| `data.plans[].taskCount` | integer(int64) | 否 | 任务数；仅筛选result_type=plan，不按is_latest_success或status过滤，排除空客户标识，按(trace_id,custuid)去重 |
 | `data.plans[].scheduledTaskCount` | integer(int64) | 否 | 应执行任务数；按目标客户经理工号、规划编号、技能编号、排程日期、任务编号去重，包含未执行任务；无数据为0 |
 | `data.plans[].executedTaskCount` | integer(int64) | 否 | 已执行任务数；应执行任务中存在执行记录，失败也算已执行；无数据为0 |
 | `data.plans[].pendingTaskCount` | integer(int64) | 否 | 待执行任务数；应执行任务中无执行记录，不区分未来和已到期；无数据为0 |
@@ -452,7 +454,7 @@ filters使用bbkId和orgId联动技能，两者同时传时取交集，支持仅
 | `message` | string | 否 | 结果说明 |
 | `success` | boolean | 否 | 成功为true |
 | `data` | object | 是 | 成功时为下列业务对象，失败时为null |
-| `data.taskCount` | integer(int64) | 否 | 任务数；成功推荐客户方案数，仅统计plan类型成功最新结果，排除空客户标识，按(trace_id,custuid)去重 |
+| `data.taskCount` | integer(int64) | 否 | 任务数；仅筛选result_type=plan，不按is_latest_success或status过滤，排除空客户标识，按(trace_id,custuid)去重 |
 | `data.recommendedCustomerCount` | integer(int64) | 否 | 推荐客户数，非空custuid在当前范围整体去重 |
 | `data.viewCustomerCount` | integer(int64) | 否 | 方案被查看客户数 |
 | `data.insightCustomerCount` | integer(int64) | 否 | 点击洞察按钮的推荐客户数，button_type=insight |
@@ -569,7 +571,7 @@ filters使用bbkId和orgId联动技能，两者同时传时取交集，支持仅
 | `data.rows[].orgId` | string | 是 | 支行编号；规划分行下钻可为null |
 | `data.rows[].orgName` | string | 是 | 支行名称 |
 | `data.rows[].skillCount` | integer(int64) | 否 | 技能数，按技能编号去重 |
-| `data.rows[].taskCount` | integer(int64) | 否 | 任务数；成功推荐客户方案数，仅统计plan类型成功最新结果，排除空客户标识，按(trace_id,custuid)去重 |
+| `data.rows[].taskCount` | integer(int64) | 否 | 任务数；仅筛选result_type=plan，不按is_latest_success或status过滤，排除空客户标识，按(trace_id,custuid)去重 |
 | `data.rows[].recommendedCustomerCount` | integer(int64) | 否 | 推荐客户数，非空custuid在当前范围整体去重 |
 | `data.rows[].viewCustomerCount` | integer(int64) | 否 | 方案被查看客户数 |
 | `data.rows[].insightCustomerCount` | integer(int64) | 否 | 点击洞察按钮的推荐客户数，button_type=insight |
@@ -687,7 +689,7 @@ filters使用bbkId和orgId联动技能，两者同时传时取交集，支持仅
 | `data.orgName` | string | 是 | 支行名称 |
 | `data.summary` | object | 否 | 当前点击支行整体重新去重的汇总 |
 | `data.summary.managerCount` | integer(int64) | 否 | 执行客户经理人数，按工号去重 |
-| `data.summary.taskCount` | integer(int64) | 否 | 任务数；成功推荐客户方案数，仅统计plan类型成功最新结果，排除空客户标识，按(trace_id,custuid)去重 |
+| `data.summary.taskCount` | integer(int64) | 否 | 任务数；仅筛选result_type=plan，不按is_latest_success或status过滤，排除空客户标识，按(trace_id,custuid)去重 |
 | `data.summary.recommendedCustomerCount` | integer(int64) | 否 | 推荐客户数，非空custuid在当前范围整体去重 |
 | `data.summary.contactRate` | number | 是 | 接触率，百分比数值，可能超过100 |
 | `data.rows` | `array<object>` | 否 | 明细数组；无数据为空数组 |
@@ -697,7 +699,7 @@ filters使用bbkId和orgId联动技能，两者同时传时取交集，支持仅
 | `data.rows[].skills` | `array<object>` | 否 | 技能数组 |
 | `data.rows[].skills[].skillId` | string | 是 | 技能编号 |
 | `data.rows[].skills[].skillName` | string | 是 | 技能名称 |
-| `data.rows[].taskCount` | integer(int64) | 否 | 任务数；成功推荐客户方案数，仅统计plan类型成功最新结果，排除空客户标识，按(trace_id,custuid)去重 |
+| `data.rows[].taskCount` | integer(int64) | 否 | 任务数；仅筛选result_type=plan，不按is_latest_success或status过滤，排除空客户标识，按(trace_id,custuid)去重 |
 | `data.rows[].recommendedCustomerCount` | integer(int64) | 否 | 推荐客户数，非空custuid在当前范围整体去重 |
 | `data.rows[].viewRate` | number | 是 | 方案被查看率，百分比数值 |
 | `data.rows[].insightRate` | number | 是 | 洞察率，百分比数值 |
@@ -785,13 +787,13 @@ filters使用bbkId和orgId联动技能，两者同时传时取交集，支持仅
 | `data.summary` | object | 否 | 当前点击支行整体重新去重的汇总 |
 | `data.summary.skillCount` | integer(int64) | 否 | 技能数，按技能编号去重 |
 | `data.summary.managerCount` | integer(int64) | 否 | 执行客户经理人数，按工号去重 |
-| `data.summary.taskCount` | integer(int64) | 否 | 任务数；成功推荐客户方案数，仅统计plan类型成功最新结果，排除空客户标识，按(trace_id,custuid)去重 |
+| `data.summary.taskCount` | integer(int64) | 否 | 任务数；仅筛选result_type=plan，不按is_latest_success或status过滤，排除空客户标识，按(trace_id,custuid)去重 |
 | `data.summary.planCount` | integer(int64) | 否 | 规划数，按规划编号去重 |
 | `data.rows` | `array<object>` | 否 | 明细数组；无数据为空数组 |
 | `data.rows[].skillId` | string | 是 | 技能编号 |
 | `data.rows[].skillName` | string | 是 | 技能名称 |
 | `data.rows[].managerCount` | integer(int64) | 否 | 执行客户经理人数，按工号去重 |
-| `data.rows[].taskCount` | integer(int64) | 否 | 任务数；成功推荐客户方案数，仅统计plan类型成功最新结果，排除空客户标识，按(trace_id,custuid)去重 |
+| `data.rows[].taskCount` | integer(int64) | 否 | 任务数；仅筛选result_type=plan，不按is_latest_success或status过滤，排除空客户标识，按(trace_id,custuid)去重 |
 | `data.rows[].recommendedCustomerCount` | integer(int64) | 否 | 推荐客户数，非空custuid在当前范围整体去重 |
 | `data.rows[].viewRate` | number | 是 | 方案被查看率，百分比数值 |
 | `data.rows[].contactRate` | number | 是 | 接触率，百分比数值，可能超过100 |
@@ -946,9 +948,9 @@ filters使用bbkId和orgId联动技能，两者同时传时取交集，支持仅
 | `data` | object | 是 | 成功时为下列业务对象，失败时为null |
 | `data.dailyPoints` | `array<object>` | 否 | 按日期升序排列，完整覆盖所选区间；无数据日期仍返回一项 |
 | `data.dailyPoints[].date` | string(date) | 否 | 排程日期，yyyy-MM-dd |
-| `data.dailyPoints[].taskCount` | integer(int64) | 否 | 当日任务数；成功推荐客户方案数，仅统计plan类型成功最新结果，排除空客户标识，按(trace_id,custuid)去重 |
+| `data.dailyPoints[].taskCount` | integer(int64) | 否 | 当日任务数；仅筛选result_type=plan，不按is_latest_success或status过滤，排除空客户标识，按(trace_id,custuid)去重 |
 | `data.dailyPoints[].recommendedCustomerCount` | integer(int64) | 否 | 当日推荐客户数，非空custuid去重 |
-| `data.dailyPoints[].viewCustomerCount` | integer(int64) | 否 | 当日方案被查看客户数，is_read=1执行对应的推荐客户去重 |
+| `data.dailyPoints[].viewCustomerCount` | integer(int64) | 否 | 当日方案被查看客户数，子方案预览对应customer_id去重 |
 | `data.dailyPoints[].insightCustomerCount` | integer(int64) | 否 | 当日洞察点击客户数，button_click且button_type=insight |
 | `data.dailyPoints[].callCustomerCount` | integer(int64) | 否 | 当日电访点击客户数，button_click且button_type=phone |
 | `data.dailyPoints[].contactCustomerCount` | integer(int64) | 否 | 当日接触客户数，关联接触明细cust_uid去重，NULL不计、空字符串计一个值 |
@@ -1127,7 +1129,7 @@ filters使用bbkId和orgId联动技能，两者同时传时取交集，支持仅
 | `data.rows[].orgId` | string | 否 | 支行编号，不同分行相同编号不合并 |
 | `data.rows[].orgName` | string | 是 | 支行名称，缺失不剔除统计数据 |
 | `data.rows[].recommendedCustomerCount` | integer(int64) | 否 | 支行范围推荐客户数，非空custuid整体去重 |
-| `data.rows[].viewCustomerCount` | integer(int64) | 否 | 支行范围方案被查看客户数，preview_view 且 template_type=sub 对应 customer_id 整体去重 |
+| `data.rows[].viewCustomerCount` | integer(int64) | 否 | 支行范围方案被查看客户数，子方案预览对应customer_id整体去重 |
 | `data.rows[].contactCustomerCount` | integer(int64) | 否 | 支行范围接触客户数，沿用点击关联接触明细cust_uid整体去重 |
 | `data.rows[].viewRate` | number | 是 | 支行查看客户数÷推荐客户数×100，分母为0时为null |
 | `data.rows[].contactRate` | number | 是 | 支行接触客户数÷推荐客户数×100，可超过100，分母为0时为null |
@@ -1210,9 +1212,9 @@ curl -X POST 'http://localhost:8080/api/v1/reports/execution-branches/skills' \
 
 ## 2026-11-12 任务指标及执行链路口径更新（已被2026-12-14活动统计口径取代）
 
-适用接口：POST /api/v1/reports/summary、/execution-trend、/execution-overview、/execution-branches、/execution-branches/managers、/execution-branches/skills、/plan-coverage/details。原taskCount字段名保留，表示成功推荐客户方案数；原返回taskCount的指标对象、汇总和行对象均追加上述四个非空int64字段，无数据为0。请求参数、校验、错误码不变，不新增排序键；人均任务数、户/任务及任务数排序继续使用taskCount。
+适用接口：POST /api/v1/reports/summary、/execution-trend、/execution-overview、/execution-branches、/execution-branches/managers、/execution-branches/skills、/plan-coverage/details。原taskCount字段名保留，表示plan类型推荐客户方案数；原返回taskCount的指标对象、汇总和行对象均追加上述四个非空int64字段，无数据为0。请求参数、校验、错误码不变，不新增排序键；人均任务数、户/任务及任务数排序继续使用taskCount。
 
-应执行任务数＝已执行任务数＋待执行任务数，失败任务数≤已执行任务数。任务最新执行以actual_time确定；status仅success为成功，其余状态（error、cancelled、timeout、skipped）均失败，不使用async_status。成功推荐客户方案数仅筛选result_type=plan、is_latest_success=1、status=SUC且客户标识非空，按trace_id和custuid去重，与执行成功任务数独立。
+应执行任务数＝已执行任务数＋待执行任务数，失败任务数≤已执行任务数。任务最新执行以actual_time确定；status仅success为成功，其余状态（error、cancelled、timeout、skipped）均失败，不使用async_status。plan类型推荐客户方案数仅筛选result_type=plan且客户标识非空；当前页面新统计SQL不再按is_latest_success、结果status或任务status过滤，按trace_id和custuid去重，与执行成功任务数独立。
 
 按任务和排程日期选定最新执行后，链路回查仅取相同任务编号、相同排程日期且actual_time不早于规划创建时间的记录。技能参与度和需关注支行的响应字段不变，但查看状态、客户行为及比率受此范围修正影响。filters、plan-coverage、plan-sources保持原响应及统计范围。
 
