@@ -16,7 +16,14 @@ HTTP 调用和异步任务传递 `traceId`、`batchId` 和 `parentAttemptId`。�
 
 调用引擎的 `POST /api/engine/v1/rule-data/batch-query` 或 `POST /api/engine/v1/rule-data/batch-query/details` 时，可分别传入 `X-Trace-Id`、`X-Batch-Id` 和 `X-Attempt-Id`。引擎逐项判断请求头是否为空白，非空白的值原样采用。请求头缺失、为空字符串或仅含空白字符时使用默认值，`traceId` 依次取活跃 Span 的 Trace ID、MDC 的 `traceId` 或新生成的 ID，`batchId` 由引擎生成，`parentAttemptId` 为 null。`X-Attempt-Id` 是调用方当前节点 ID，用作批量接口的 `parentAttemptId`。入站 `X-Parent-Attempt-Id` 表示调用方的父节点，批量接口入口忽略该头。每次批量 HTTP 请求的 `attemptId` 均由引擎生成。
 
-引擎出站只在 `app.interface-monitor.trace-propagation-hosts` 配置的可信目标主机上传递 `X-Trace-Id`、`X-Batch-Id` 和 `X-Parent-Attempt-Id`。
+引擎在批量执行中实际发出目标接口 HTTP 请求时自动携带以下请求头，无需配置目标主机名单。重试生成新的 `X-Attempt-Id`，其余三个值沿用。
+
+| 出站请求头 | 来源 | 样例 |
+| --- | --- | --- |
+| `X-Trace-Id` | 当前链路的 `traceId` | `demo-trace-01` |
+| `X-Batch-Id` | 当前执行所属的 `batchId` | `demo-batch-101` |
+| `X-Attempt-Id` | 本次外部 HTTP 请求的尝试 ID | `demo-upstream-02` |
+| `X-Parent-Attempt-Id` | 所属内部接口的 `executionId` | `demo-exec-02` |
 
 ```text
 demo-batch-101
