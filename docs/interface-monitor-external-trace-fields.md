@@ -14,7 +14,9 @@
 
 HTTP 调用和异步任务传递 `traceId`、`batchId` 和 `parentAttemptId`。下游拿到的是自己的直接父节点 ID，并生成自己的 `attemptId`。同一 `batchId` 内的节点 ID 必须唯一。无父节点的旧事件保留平铺展示。父事件晚到时，子节点先展示为待关联，父事件到达后按 ID 归位。
 
-引擎内部 HTTP 头使用 `X-Trace-Id`、`X-Batch-Id`、`X-Parent-Attempt-Id`。部署时只在外部传入的同名头已由网关清除的环境启用 `app.interface-monitor.accept-internal-trace-headers`。引擎出站只在 `app.interface-monitor.trace-propagation-hosts` 配置的可信目标主机上传递这组头。
+调用引擎的 `POST /api/engine/v1/rule-data/batch-query` 或 `POST /api/engine/v1/rule-data/batch-query/details` 时，可分别传入 `X-Trace-Id`、`X-Batch-Id` 和 `X-Attempt-Id`。引擎逐项判断请求头是否为空白，非空白的值原样采用。请求头缺失、为空字符串或仅含空白字符时使用默认值，`traceId` 依次取活跃 Span 的 Trace ID、MDC 的 `traceId` 或新生成的 ID，`batchId` 由引擎生成，`parentAttemptId` 为 null。`X-Attempt-Id` 是调用方当前节点 ID，用作批量接口的 `parentAttemptId`。入站 `X-Parent-Attempt-Id` 表示调用方的父节点，批量接口入口忽略该头。每次批量 HTTP 请求的 `attemptId` 均由引擎生成。
+
+引擎出站只在 `app.interface-monitor.trace-propagation-hosts` 配置的可信目标主机上传递 `X-Trace-Id`、`X-Batch-Id` 和 `X-Parent-Attempt-Id`。
 
 ```text
 demo-batch-101
@@ -258,7 +260,7 @@ Kafka 消息使用现有驼峰命名，例如 `batchId`、`traceId`、`attemptId
 
 **子工作流调用批量 HTTP 接口**
 
-子工作流调用引擎时传 `batchId=demo-batch-101`、`traceId=demo-trace-01`、`parentAttemptId=demo-wf-child-01`。引擎为这次 HTTP 调用生成自己的 `attemptId`，该批次中另一条 HTTP 调用使用不同的 ID。
+子工作流调用引擎时传 `X-Batch-Id: demo-batch-101`、`X-Trace-Id: demo-trace-01`、`X-Attempt-Id: demo-wf-child-01`。如同时传入 `X-Parent-Attempt-Id: demo-wf-attempt-01`，批量 HTTP 事件的父 ID 仍为 `demo-wf-child-01`。引擎为这次 HTTP 调用生成自己的 `attemptId`，该批次中另一条 HTTP 调用使用不同的 ID。
 
 ```json
 {
@@ -301,7 +303,7 @@ Kafka 消息使用现有驼峰命名，例如 `batchId`、`traceId`、`attemptId
 | 顺序 | 责任方 | 要做什么 | 验收 |
 | --- | --- | --- | --- |
 | 1 | **外部服务 · 专家技能发起方** | 在第一次调用前为每次客户级执行生成 `batchId`，继承 `traceId`。HTTP 调用、任务和回调都传这两个 ID。没有客户字段时仍按独立执行分配。如果目前一次引擎请求混合多个客户，先确认并按客户级执行拆批。 | 同一 `traceId` 下的两次独立执行有两个 `batchId`，最早的工作流已带自己的 `batchId`。 |
-| 2 | **本服务 · 接口引擎** | 接收可信调用方传入的 `batchId`、`traceId`、`parentAttemptId`，为每次批量 HTTP 请求生成独立 `attemptId`。在 HTTP 生命周期、规则失败和快照上使用该 ID。给内部接口和上游尝试写各自的父 ID，调用下游时传播当前调用者 ID。 | 同一 `batchId` 下两个 HTTP 请求能独立关联事件、内部执行和正文。 |
+| 2 | **本服务 · 接口引擎** | 接收调用方传入的 `X-Batch-Id`、`X-Trace-Id`、`X-Attempt-Id`，用调用方的 `X-Attempt-Id` 作为父 ID，为每次批量 HTTP 请求生成独立 `attemptId`。在 HTTP 生命周期、规则失败和快照上使用该 ID。给内部接口和上游尝试写各自的父 ID，调用下游时传播当前调用者 ID。 | 同一 `batchId` 下两个 HTTP 请求能独立关联事件、内部执行和正文。 |
 | 3 | **本服务 · 监控采集** | 执行 [SQL 脚本](../database/clickhouse-monitor-external-trace.sql) 第 1 节。事件表及 `_all` 表新增 `parent_attempt_id`，批次事件表及 `_all` 表新增 `attempt_id`、`parent_attempt_id`。同步 Flink 源表和两个事件 Sink。 | 父 ID 正确落库。新批量 HTTP 请求各自独立计算开始和终态。 |
 | 4 | **外部服务 · 工作流平台、业务服务** | 每次执行生成 `attemptId`，继承传入的 `parentAttemptId`。`START` 带请求，`FINISH` 携带同一对 ID，响应 `PAYLOAD` 保持现有格式。调用下游时把自身 `attemptId` 作为下游的 `parentAttemptId`。异步任务从元数据恢复。 | 子工作流、外部服务及其调用都能找到直接父节点。重试产生新的当前 ID，父 ID 沿用。 |
 | 5 | **本服务 · `zhituo` 查询后端** | 按批次返回各节点的 `attemptId`、`parentAttemptId` 和快照日期。用 HTTP 调用 ID 配对 HTTP 起止及规则事件，放行新 HTTP 调用 ID 查询正文，兼容历史请求。实施时同步更新 [接口文档](interface-monitor-api.md)。 | 同批多次 HTTP 调用的终态、内部接口和正文不会互串。 |
