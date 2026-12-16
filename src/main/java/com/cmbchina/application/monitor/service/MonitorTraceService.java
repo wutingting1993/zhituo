@@ -11,6 +11,8 @@ import com.cmbchina.domain.monitor.model.MonitorTrace.Payload;
 import com.cmbchina.domain.monitor.model.MonitorTrace.PayloadQuery;
 import com.cmbchina.domain.monitor.model.MonitorTrace.Query;
 import com.cmbchina.domain.monitor.model.MonitorTrace.SuggestionQuery;
+import com.cmbchina.domain.monitor.model.MonitorTrace.TimeRange;
+import com.cmbchina.domain.monitor.model.MonitorTrace.TimelineWindow;
 import com.cmbchina.domain.monitor.support.MonitorTraceSupport;
 import com.cmbchina.infrastructure.common.ResponseEnum;
 import com.cmbchina.infrastructure.common.exception.BusinessException;
@@ -28,6 +30,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -41,7 +44,9 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
     private static final int DEFAULT_SIZE = 10;
     private static final int MAX_SIZE = 100;
     private static final int FINISH_DAYS = 2;
+    private static final int EXTERNAL_LOOKBACK_DAYS = 2;
     private static final int TERM_LIMIT = 256;
+    private static final Set<String> PAYLOAD_KINDS = ImmutableSet.of("HTTP", "UPSTREAM", "WORKFLOW", "SERVICE");
     private static final Set<String> CACHE_STATUSES = ImmutableSet.of("ALL_HIT", "PARTIAL_HIT", "ALL_MISS", "READ_ERROR", "NOT_QUERIED");
     private static final Set<String> STATUSES = ImmutableSet.of("SUCCESS", "PARTIAL_FAILURE", "FAILURE", "CANCELLED", "PENDING");
     private static final Comparator<Event> HTTP_EVENT_ORDER = Comparator.comparing(Event::getOccurredAt)
@@ -79,7 +84,7 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
             Map<String, NamedId> interfaces = interfaces(events);
             List<Batch> result = page.stream().map(start -> summarize(start, byBatch.getOrDefault(start.getBatchId(), Collections.emptyList()),
                     start.getAttributedAgentId(), experts, interfaces, query)).collect(Collectors.toList());
-            return new Page(result, total, pageNumber);
+            return new Page(withTimeRanges(result), total, pageNumber);
         } catch (DataAccessException error) {
             throw new BusinessException(ResponseEnum.MONITOR_UPSTREAM_ERROR, error);
         }
@@ -117,13 +122,11 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
         try {
             List<Event> events = support.findEvents(Collections.singleton(batchId), TIME.format(start), TIME.format(start.plusDays(FINISH_DAYS)),
                     true);
-            Event entry = events.stream().filter(event -> isHttpPhase(event, "START") && start.equals(parse(event.getOccurredAt())))
-                    .min(HTTP_EVENT_ORDER).orElse(null);
+            Event entry = findEntry(events, start, term(locator.getAttemptId()));
             if (entry == null) {
                 return new Detail(null, Collections.emptyList());
             }
-            String expertId = events.stream()
-                    .filter(event -> (isHttpPhase(event, "FINISH") || isHttpPhase(event, "START")) && hasValue(event.getAgentId()))
+            String expertId = events.stream().filter(event -> belongsToHttpAttempt(entry, event) && hasValue(event.getAgentId()))
                     .min(Comparator.comparing((Event event) -> !"FINISH".equals(event.getPhase())).thenComparing(HTTP_EVENT_ORDER))
                     .map(Event::getAgentId).orElse(null);
             Map<String, NamedId> experts = expertId == null ? Collections.emptyMap() : support.findExperts(Collections.singleton(expertId));
@@ -138,10 +141,49 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
                 NamedId name = interfaceNames.getOrDefault(event.getInterfaceId(), new NamedId(event.getInterfaceId(), null));
                 event.setRuleInterfaceName(name.getName());
             });
-            return new Detail(summarize(entry, callEvents, expertId, experts, interfaceNames, null), events);
+            Batch batch = summarize(entry, callEvents, expertId, experts, interfaceNames, null);
+            TimelineWindow window = timelineWindow(entry);
+            Batch withRange = batch.toBuilder().timeRange(support.findTimeRanges(Collections.singletonList(window)).stream().findFirst().orElse(null))
+                    .build();
+            return new Detail(withRange, detailTimeline(window, events));
         } catch (DataAccessException error) {
             throw new BusinessException(ResponseEnum.MONITOR_UPSTREAM_ERROR, error);
         }
+    }
+
+    private Event findEntry(List<Event> events, LocalDateTime start, String attemptId) {
+        return events.stream().filter(event -> isHttpPhase(event, "START") && start.equals(parse(event.getOccurredAt())))
+                .filter(event -> attemptId == null || attemptId.equals(event.getAttemptId())).min(HTTP_EVENT_ORDER).orElse(null);
+    }
+
+    private boolean belongsToHttpAttempt(Event start, Event event) {
+        return "HTTP".equals(event.getKind()) && Objects.equals(start.getAttemptId(), event.getAttemptId());
+    }
+
+    /** 以同一批量入口为锚点，避免筛选区间截断链路时间。 */
+    private TimelineWindow timelineWindow(Event entry) {
+        LocalDateTime anchor = parse(entry.getOccurredAt());
+        return TimelineWindow.builder().batchId(entry.getBatchId()).traceId(hasValue(entry.getTraceId()) ? entry.getTraceId() : null)
+                .engineFrom(entry.getOccurredAt()).externalFrom(TIME.format(anchor.minusDays(EXTERNAL_LOOKBACK_DAYS)))
+                .to(TIME.format(anchor.plusDays(FINISH_DAYS))).build();
+    }
+
+    /** 按当前页批量查询阶段的时间边界。 */
+    private List<Batch> withTimeRanges(List<Batch> batches) {
+        List<TimelineWindow> windows = batches.stream().map(batch -> timelineWindow(batch.getStart())).collect(Collectors.toList());
+        Map<String, TimeRange> ranges = support.findTimeRanges(windows).stream().collect(Collectors.toMap(TimeRange::getBatchId, range -> range));
+        return batches.stream().map(batch -> batch.toBuilder().timeRange(ranges.get(batch.getStart().getBatchId())).build())
+                .collect(Collectors.toList());
+    }
+
+    private List<Event> detailTimeline(TimelineWindow window, List<Event> events) {
+        if (window.getTraceId() == null) {
+            return events;
+        }
+        List<Event> timeline = new ArrayList<>(events);
+        timeline.addAll(support.findExternalEvents(window.getBatchId(), window.getTraceId(), window.getExternalFrom(), window.getTo()));
+        timeline.sort(Comparator.comparing(Event::getOccurredAt).thenComparing(Event::getEventId));
+        return timeline;
     }
 
     /** 按批次日期精确定位同一节点的请求和响应正文。 */
@@ -151,13 +193,10 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
         String batchId = term(query.getBatchId());
         String nodeKind = term(query.getNodeKind());
         String attemptId = term(query.getAttemptId());
-        if (batchDate == null || batchId == null || attemptId == null || !("HTTP".equals(nodeKind) || "UPSTREAM".equals(nodeKind))) {
+        if (batchDate == null || batchId == null || attemptId == null || !PAYLOAD_KINDS.contains(nodeKind)) {
             throw invalid("批次日期、批次 ID、节点类型和尝试 ID 必填");
         }
         validateBatchDate(batchDate);
-        if ("HTTP".equals(nodeKind) && !batchId.equals(attemptId)) {
-            throw invalid("HTTP 的尝试 ID 必须等于批次 ID");
-        }
         if (support == null) {
             return Collections.emptyList();
         }
@@ -251,7 +290,8 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
 
     private Batch summarize(Event start, List<Event> events, String expertId, Map<String, NamedId> experts, Map<String, NamedId> interfaces,
             Query query) {
-        Event finish = events.stream().filter(event -> isHttpPhase(event, "FINISH")).min(HTTP_EVENT_ORDER).orElse(null);
+        Event finish = events.stream().filter(event -> isHttpPhase(event, "FINISH") && belongsToHttpAttempt(start, event)).min(HTTP_EVENT_ORDER)
+                .orElse(null);
         if (!hasValue(start.getTraceId())) {
             events.stream().map(Event::getTraceId).filter(this::hasValue).findFirst().ifPresent(start::setTraceId);
         }

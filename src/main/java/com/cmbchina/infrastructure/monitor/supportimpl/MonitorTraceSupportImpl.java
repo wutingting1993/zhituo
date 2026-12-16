@@ -5,6 +5,8 @@ import com.cmbchina.domain.monitor.model.MonitorTrace.NamedId;
 import com.cmbchina.domain.monitor.model.MonitorTrace.Payload;
 import com.cmbchina.domain.monitor.model.MonitorTrace.PayloadQuery;
 import com.cmbchina.domain.monitor.model.MonitorTrace.Query;
+import com.cmbchina.domain.monitor.model.MonitorTrace.TimeRange;
+import com.cmbchina.domain.monitor.model.MonitorTrace.TimelineWindow;
 import com.cmbchina.domain.monitor.support.MonitorTraceSupport;
 import com.cmbchina.infrastructure.monitor.dao.mapper.MonitorNameMapper;
 import com.cmbchina.infrastructure.monitor.dao.mapper.MonitorNameRecord;
@@ -44,6 +46,16 @@ public class MonitorTraceSupportImpl implements MonitorTraceSupport {
     @Override
     public List<Event> findEvents(Set<String> ids, String from, String to, boolean includeRuleFailures) {
         return traceMapper.findEvents(ids, from, to, includeRuleFailures);
+    }
+
+    @Override
+    public List<Event> findExternalEvents(String batchId, String traceId, String from, String to) {
+        return traceMapper.findExternalEvents(batchId, traceId, from, to);
+    }
+
+    @Override
+    public List<TimeRange> findTimeRanges(List<TimelineWindow> windows) {
+        return traceMapper.findTimeRanges(windows);
     }
 
     @Override

@@ -4,6 +4,8 @@ import com.cmbchina.domain.monitor.model.MonitorTrace.Event;
 import com.cmbchina.domain.monitor.model.MonitorTrace.Payload;
 import com.cmbchina.domain.monitor.model.MonitorTrace.PayloadQuery;
 import com.cmbchina.domain.monitor.model.MonitorTrace.Query;
+import com.cmbchina.domain.monitor.model.MonitorTrace.TimeRange;
+import com.cmbchina.domain.monitor.model.MonitorTrace.TimelineWindow;
 import java.util.List;
 import java.util.Set;
 import org.apache.ibatis.annotations.Param;
@@ -16,6 +18,11 @@ public interface MonitorTraceMapper {
 
     List<Event> findEvents(@Param("ids") Set<String> batchIds, @Param("from") String from, @Param("to") String to,
             @Param("includeRuleFailures") boolean includeRuleFailures);
+
+    List<Event> findExternalEvents(@Param("batchId") String batchId, @Param("traceId") String traceId, @Param("from") String from,
+            @Param("to") String to);
+
+    List<TimeRange> findTimeRanges(@Param("windows") List<TimelineWindow> windows);
 
     List<Payload> findPayloads(PayloadQuery query);
 }
