@@ -56,6 +56,7 @@ public final class MonitorTrace {
     public static class Cursor {
         private String startedAt;
         private String batchId;
+        private String attemptId;
     }
 
     @Getter
@@ -88,6 +89,16 @@ public final class MonitorTrace {
         private String interfaceAddress;
         private String executionId;
         private String attemptId;
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        private String parentAttemptId;
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        private String nodeId;
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        private String nodeName;
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        private String startedAt;
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        private String snapshotDate;
         private String cacheResult;
         private String errorCode;
         private String errorMessage;
@@ -128,11 +139,34 @@ public final class MonitorTrace {
         }
     }
 
+    /** 以列表选中的批量入口为锚点定位链路事件。 */
     @Value
     @Builder
+    public static class TimelineWindow {
+        String batchId;
+        String traceId;
+        String engineFrom;
+        String externalFrom;
+        String to;
+    }
+
+    /** 链路中可查询到的阶段时间范围。 */
+    @Getter
+    @Setter
+    public static class TimeRange {
+        @JsonIgnore
+        private String batchId;
+        private String startedAt;
+        private String endedAt;
+        private long elapsedMillis;
+    }
+
+    @Value
+    @Builder(toBuilder = true)
     public static class Batch {
         Event start;
         Event finish;
+        TimeRange timeRange;
         NamedId expert;
         List<NamedId> interfaces;
         List<String> cacheStatuses;

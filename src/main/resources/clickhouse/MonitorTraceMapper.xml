@@ -44,6 +44,7 @@
             FROM LQ13_DataGovernance.interface_monitor_payload_all FINAL
             WHERE batch_date BETWEEN toDate(substring(#{startTime}, 1, 10))
                 AND toDate(fromUnixTimestamp64Milli(toUnixTimestamp64Milli(toDateTime64(#{endTime}, 3, 'Asia/Shanghai')) - 1, 'Asia/Shanghai'))
+                AND node_kind IN ('HTTP', 'UPSTREAM')
             <if test="batchId != null">AND batch_id = #{batchId}</if>
                 AND (positionCaseInsensitiveUTF8(ifNull(<include refid="decodedPayloadBody"/>, ''), #{keyword}) &gt; 0
                     OR <include refid="payloadHeaderMatch"><property name="headerColumn" value="request_headers"/></include>
@@ -56,12 +57,14 @@
         (
             WITH tuple(occurred_at, entrypoint, agent_id, event_id) AS event_order
             SELECT batch_id,
-                argMinIf(tuple(event_id, occurred_at, trace_id, entrypoint, agent_id, agent_version),
+                argMinIf(tuple(event_id, occurred_at, trace_id, entrypoint, agent_id, agent_version, attempt_id),
                     event_order, event_phase = 'START') AS start_event,
-                argMinIf(agent_id, tuple(event_phase != 'FINISH', event_order), agent_id != '') AS attributed_agent_id
+                if(empty(ifNull(start_event.7, '')), argMinIf(agent_id, tuple(event_phase != 'FINISH', event_order), agent_id != ''),
+                    start_event.5) AS attributed_agent_id
                 <if test="statuses != null and !statuses.isEmpty()">
-                    , if(countIf(event_phase = 'FINISH') = 0, 'PENDING',
-                        argMinIf(outcome, event_order, event_phase = 'FINISH')) AS batch_status
+                    , arrayFilter(item -&gt; item.3 = ifNull(start_event.7, ''),
+                        groupArrayIf(tuple(event_order, outcome, ifNull(attempt_id, '')), event_phase = 'FINISH')) AS attempt_finishes
+                    , if(empty(attempt_finishes), 'PENDING', tupleElement(arraySort(attempt_finishes)[1], 2)) AS batch_status
                 </if>
             FROM LQ13_DataGovernance.interface_monitor_batch_event_all FINAL
             WHERE <include refid="searchPeriod"/>
@@ -73,6 +76,7 @@
                 (
                     SELECT batch_id FROM LQ13_DataGovernance.interface_monitor_event_all FINAL
                     WHERE <include refid="searchPeriod"/>
+                        AND metric_scope IN ('EXECUTION', 'UPSTREAM')
                     <include refid="interfaceMatch"/>
                     <include refid="errorMatch"/>
                     <if test="interfaceIds == null">
@@ -134,7 +138,7 @@
     <select id="findStarts" resultType="com.cmbchina.domain.monitor.model.MonitorTrace$Event">
         SELECT start_event.1 AS event_id, batch_id, CAST(start_event.2 AS String) AS occurred_at,
             start_event.3 AS trace_id, start_event.4 AS entrypoint, start_event.5 AS agent_id,
-            start_event.6 AS agent_version, attributed_agent_id
+            start_event.6 AS agent_version, start_event.7 AS attempt_id, attributed_agent_id
         <include refid="filteredStarts"/>
         ORDER BY start_event.2 DESC, batch_id DESC
         LIMIT #{pageSize} OFFSET #{offset}
@@ -143,7 +147,7 @@
         SELECT DISTINCT event_id, batch_id, CAST(events.occurred_at AS String) AS occurred_at, trace_id, entrypoint,
             agent_id, agent_version, kind, phase, outcome, business_outcome, write_outcome,
             elapsed_millis, http_status, interface_id, execution_id, attempt_id, cache_result,
-            error_code, error_message, rule_id, query_index
+            error_code, error_message, rule_id, query_index, parent_attempt_id
         FROM
         (
             SELECT event_id, batch_id, occurred_at, trace_id, entrypoint, agent_id, agent_version,
@@ -152,18 +156,72 @@
                 outcome, business_outcome, write_outcome,
                 if(latency_scope = 'HTTP', elapsed_millis, NULL) AS elapsed_millis, http_status,
                 interface_id, NULL AS execution_id,
-                NULL AS attempt_id, NULL AS cache_result, error_code, error_message, rule_id, query_index
+                attempt_id, NULL AS cache_result, error_code, error_message, rule_id, query_index, parent_attempt_id
             FROM LQ13_DataGovernance.interface_monitor_batch_event_all FINAL
             WHERE <include refid="detailPeriod"/>
             <if test="!includeRuleFailures">AND event_phase IN ('START', 'FINISH')</if>
             UNION ALL
             SELECT event_id, batch_id, occurred_at, trace_id, NULL, agent_id, agent_version,
                 toString(metric_scope), toString(event_phase), toString(outcome), NULL, NULL, elapsed_millis, http_status,
-                interface_id, execution_id, attempt_id, toString(cache_result), error_code, error_message, NULL, NULL
+                interface_id, execution_id, if(metric_scope = 'EXECUTION', nullIf(execution_id, ''), attempt_id),
+                toString(cache_result), error_code, error_message, NULL, NULL, parent_attempt_id
             FROM LQ13_DataGovernance.interface_monitor_event_all FINAL
             WHERE <include refid="detailPeriod"/>
+                AND metric_scope IN ('EXECUTION', 'UPSTREAM')
         ) AS events
         ORDER BY events.occurred_at, event_id
+    </select>
+    <select id="findExternalEvents" resultType="com.cmbchina.domain.monitor.model.MonitorTrace$Event">
+        SELECT DISTINCT event_id, batch_id, toString(external_events.occurred_at) AS occurred_at, trace_id,
+            metric_scope AS kind, event_phase AS phase, outcome, elapsed_millis, http_status,
+            attempt_id, parent_attempt_id, node_id, node_name, toString(external_events.started_at) AS started_at,
+            toString(toDate(external_events.started_at, 'Asia/Shanghai')) AS snapshot_date, error_code, error_message
+        FROM LQ13_DataGovernance.interface_monitor_event_all AS external_events FINAL
+        WHERE occurred_date BETWEEN toDate(substring(#{from}, 1, 10)) AND toDate(substring(#{to}, 1, 10))
+            AND external_events.occurred_at &gt;= toDateTime64(#{from}, 3, 'Asia/Shanghai')
+            AND external_events.occurred_at &lt; toDateTime64(#{to}, 3, 'Asia/Shanghai')
+            AND batch_id = #{batchId}
+            AND trace_id = #{traceId}
+            AND metric_scope IN ('WORKFLOW', 'SERVICE')
+    </select>
+    <sql id="timelineEnginePeriods">
+        <foreach collection="windows" item="window" open="(" separator=" OR " close=")">
+            (batch_id = #{window.batchId}
+                AND occurred_date BETWEEN toDate(substring(#{window.engineFrom}, 1, 10)) AND toDate(substring(#{window.to}, 1, 10))
+                AND occurred_at &gt;= toDateTime64(#{window.engineFrom}, 3, 'Asia/Shanghai')
+                AND occurred_at &lt; toDateTime64(#{window.to}, 3, 'Asia/Shanghai'))
+        </foreach>
+    </sql>
+    <select id="findTimeRanges" resultType="com.cmbchina.domain.monitor.model.MonitorTrace$TimeRange">
+        SELECT batch_id, toString(min(node_start)) AS started_at, toString(max(node_end)) AS ended_at,
+            toUnixTimestamp64Milli(max(node_end)) - toUnixTimestamp64Milli(min(node_start)) AS elapsed_millis
+        FROM
+        (
+            SELECT batch_id, occurred_at AS node_start, occurred_at AS node_end
+            FROM LQ13_DataGovernance.interface_monitor_batch_event_all FINAL
+            WHERE <include refid="timelineEnginePeriods"/>
+            UNION ALL
+            SELECT batch_id, occurred_at AS node_start, occurred_at AS node_end
+            FROM LQ13_DataGovernance.interface_monitor_event_all FINAL
+            WHERE metric_scope IN ('EXECUTION', 'UPSTREAM') AND <include refid="timelineEnginePeriods"/>
+            UNION ALL
+            SELECT batch_id, least(occurred_at, ifNull(started_at, occurred_at)) AS node_start,
+                greatest(occurred_at, ifNull(started_at, occurred_at)) AS node_end
+            FROM LQ13_DataGovernance.interface_monitor_event_all FINAL
+            WHERE metric_scope IN ('WORKFLOW', 'SERVICE') AND
+            <foreach collection="windows" item="window" open="(" separator=" OR " close=")">
+                <choose>
+                    <when test="window.traceId != null">
+                        (batch_id = #{window.batchId} AND trace_id = #{window.traceId}
+                            AND occurred_date BETWEEN toDate(substring(#{window.externalFrom}, 1, 10)) AND toDate(substring(#{window.to}, 1, 10))
+                            AND occurred_at &gt;= toDateTime64(#{window.externalFrom}, 3, 'Asia/Shanghai')
+                            AND occurred_at &lt; toDateTime64(#{window.to}, 3, 'Asia/Shanghai'))
+                    </when>
+                    <otherwise>0</otherwise>
+                </choose>
+            </foreach>
+        ) AS timeline
+        GROUP BY batch_id
     </select>
     <resultMap id="payloadResult" type="com.cmbchina.domain.monitor.model.MonitorTrace$Payload" autoMapping="true">
         <result property="body" column="decoded_body"/>

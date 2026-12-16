@@ -290,7 +290,15 @@ summary 和 points 的每项均返回下表字段，计数为非负 int64。buck
 
 关键字命中同一批次内任一批量 HTTP 或上游调用快照即可，与其他筛选条件按且组合。正文使用与快照详情一致的文本及历史 Base64 解码规则。匹配按批次开始日期查询快照，涵盖归在该日期下的跨日响应。只搜索仍可查询的已采集内容。关键字条件同时应用于总条数与分页，响应结构不变。字符串超长返回 `10000`，快照表查询失败返回 `10006`。
 
-成功响应的 data 含数组 `items`、筛选后的整数总条数 `total` 及实际返回的整数页码 `pageNumber`，三者均非空。每项为批次对象，含 `start`、可空的 `finish`、可空的 `expert`、去重的 `interfaces` 和 `cacheStatuses` 数组，以及可空的字符串 `matchedEventId` 和 `errorMessage`。`expert` 和 `interfaces[]` 名称对象的 `id`、`name` 均为字符串，缺少配置名称时 `name` 使用 ID。可空字符串 `ownerName`、`ownerId` 的取值同统计列表，例如 `{"id":"local-expert-1","name":"财富顾问","ownerName":"示例人员","ownerId":"local-user-1"}`。无终态时 finish 为 null，历史采集口径的 finish.elapsedMillis 为 null。`cacheStatuses` 最多返回一个汇总状态和一个读取异常标记，未查询缓存时返回空数组。例如，一个接口命中且另一个读取异常时返回 `["ALL_HIT","READ_ERROR"]`。
+成功响应的 data 含数组 `items`、筛选后的整数总条数 `total` 及实际返回的整数页码 `pageNumber`，三者均非空。每项为批次对象，含 `start`、可空的 `finish`、可空的 `timeRange`、可空的 `expert`、去重的 `interfaces` 和 `cacheStatuses` 数组，以及可空的字符串 `matchedEventId` 和 `errorMessage`。`expert` 和 `interfaces[]` 名称对象的 `id`、`name` 均为字符串，缺少配置名称时 `name` 使用 ID。可空字符串 `ownerName`、`ownerId` 的取值同统计列表，例如 `{"id":"local-expert-1","name":"财富顾问","ownerName":"示例人员","ownerId":"local-user-1"}`。无终态时 finish 为 null，历史采集口径的 finish.elapsedMillis 为 null。`cacheStatuses` 最多返回一个汇总状态和一个读取异常标记，未查询缓存时返回空数组。例如，一个接口命中且另一个读取异常时返回 `["ALL_HIT","READ_ERROR"]`。
+
+| 时间字段 | 类型 | 口径 |
+| --- | --- | --- |
+| timeRange.startedAt、timeRange.endedAt | string | `timeRange` 非空时必填。北京时间 `yyyy-MM-dd HH:mm:ss.SSS`，取详情范围内全部可查询阶段的最早和最晚时间。阶段时间包括引擎事件发生时间，以及同一 `batchId`、`traceId` 的工作流和服务事件记录的实际开始时间与发生时间。 |
+| timeRange.elapsedMillis | integer | `timeRange` 非空时必填，最大时间减最小时间，单位毫秒。仅有一个时间点时为 0。时间范围与链路详情一致。 |
+| finish.elapsedMillis | integer 或 null | 所选批次入口对应的批量接口执行耗时，单位毫秒。若链路内另有批量 HTTP 调用，列中仍展示入口对应的这一次。未采集该口径时显示为空。 |
+
+有数据的批次响应字段示例 `{"timeRange":{"startedAt":"2026-12-15 16:54:57.000","endedAt":"2026-12-15 16:55:09.000","elapsedMillis":12000},"finish":{"elapsedMillis":4850}}`，这里只展示时间相关字段。链路时间范围以批量入口为锚点，读取窗口同详情接口。查询筛选和批量入口排序保持原有口径。
 
 请求示例 `{"startTime":"2026-12-02 00:00:00.000","endTime":"2026-12-03 00:00:00.000","expert":"财富","interface":"客户资产查询","errorMessage":"超时","statuses":["FAILURE","PARTIAL_FAILURE"],"cacheStatuses":["PARTIAL_HIT"],"pageNumber":1,"pageSize":10}`。
 
@@ -315,7 +323,9 @@ summary 和 points 的每项均返回下表字段，计数为非负 int64。buck
 
 ## POST /api/v1/interface-monitor/traces/detail
 
-必填 `batchId` 和 `startedAt`，均为字符串。使用列表返回的 `start.batchId`、`start.occurredAt`。开始时间格式同列表，向后读取最多两天以覆盖跨日终态。请求示例 `{"batchId":"B-7F31A9","startedAt":"2026-12-02 10:42:16.208"}`。
+上线前按目标集群流程在事件表及查询分布式表应用[链路字段迁移](../database/clickhouse-monitor-trace-columns.sql)。
+
+必填 `batchId` 和 `startedAt`，均为字符串。使用列表返回的 `start.batchId`、`start.occurredAt`。列表返回 `start.attemptId` 时一并传入，用于定位同一时间开始的不同 HTTP 调用。开始时间格式同列表，引擎事件从该时间向后读取最多两天。工作流和外部服务按同一 `batchId`、`traceId` 读取引擎入口前后各两天内的事件。请求示例 `{"batchId":"B-7F31A9","startedAt":"2026-12-02 10:42:16.208","attemptId":"HTTP-001"}`。
 
 data 中的 `batch` 结构同列表项，专家及终态遵循相同选择规则，专家与接口名称对象携带同样的负责人字段。`events` 为必填的阶段数组，按事件时间和事件 ID 升序。批次未找到时返回 `{"code":200,"message":"成功","success":true,"data":{"batch":null,"events":[]}}`。
 
@@ -323,16 +333,20 @@ data 中的 `batch` 结构同列表项，专家及终态遵循相同选择规则
 | --- | --- | --- |
 | eventId、batchId、occurredAt | string | 非空，分别为事件 ID、批次 ID 和阶段时间 |
 | traceId、entrypoint、agentId、agentVersion | string 或 null | 跟踪标识、入口路径、专家归属及版本。专家空字符串表示未归属 |
-| kind、phase | string 或 null | kind 为 HTTP、EXECUTION、UPSTREAM、RULE_LOOKUP 或 RULE_PARSE。phase 为 START 或 FINISH。规则失败事件仅在详情返回，phase 为 FINISH，outcome 为 FAILURE。列表 start 只填入口元数据 |
+| kind、phase | string 或 null | kind 为 HTTP、EXECUTION、UPSTREAM、RULE_LOOKUP、RULE_PARSE、WORKFLOW 或 SERVICE。phase 为 START 或 FINISH。规则失败事件仅在详情返回，phase 为 FINISH，outcome 为 FAILURE。列表 start 只填入口元数据 |
 | outcome、businessOutcome、writeOutcome | string 或 null | 阶段结果、批次业务结果、HTTP 写出结果。writeOutcome 为 WRITTEN、WRITE_ERROR、TIMEOUT、FAILED、CANCELLED 或 UNKNOWN |
 | elapsedMillis、httpStatus | integer 或 null | 耗时和容器观察到的状态码。HTTP 阶段仅返回新口径耗时 |
-| interfaceId、executionId、attemptId | string 或 null | 配置接口、批内共享执行和单次上游尝试标识 |
+| interfaceId、executionId、attemptId | string 或 null | 配置接口、批内共享执行和当前节点执行标识。规则失败阶段的 `attemptId` 标识所属 HTTP 请求。内部接口使用 `executionId` 作为节点执行标识。 |
+| parentAttemptId | string，可省略 | 当前节点的直接父节点执行 ID。入口及没有关联数据的历史节点可省略。 |
+| nodeId、nodeName、startedAt、snapshotDate | string，可省略 | 工作流或服务节点标识、执行时名称、实际开始时间和正文分区日期。外部节点的 `attemptId` 为本次调用 ID，`FINISH` 的 `occurredAt` 为结束时间。 |
 | ruleId、ruleInterfaceName | string，可省略 | 调用前失败的规则 ID 与接口显示名称。无法识别所属接口时 interfaceId 为 null。没有名称时可用接口 ID |
 | queryIndex | integer，可省略 | 失败查询项在原请求中的序号，从 1 开始。相同规则 ID 可以对应多个不同的查询项 |
 | interfaceAddress | string，可省略 | 兼容字段。仅上游事件在存在有效发布配置时返回，值为当前发布地址的协议、主机、端口和路径。报表展示的实际调用地址从快照接口读取 |
 | cacheResult、errorCode、errorMessage | string 或 null | 缓存结果、错误码、采集到的错误信息。上游响应中配置的错误信息字段原样保存和返回，字段缺失时使用引擎生成的提示 |
 
 上游事件地址示例为 `{"kind":"UPSTREAM","phase":"FINISH","interfaceAddress":"https://upstream.example/api/query"}`，这里只展示相关字段。
+
+外部节点示例 `{"kind":"WORKFLOW","phase":"FINISH","nodeId":"customer-review","nodeName":"前置核验工作流","attemptId":"qa-workflow","startedAt":"2026-12-14 23:59:58.100","occurredAt":"2026-12-15 00:00:00.100","snapshotDate":"2026-12-14","httpStatus":200}`。
 
 规则失败示例为 `{"kind":"RULE_LOOKUP","phase":"FINISH","outcome":"FAILURE","interfaceId":"customer_assets","ruleId":"customer_assets_0001","queryIndex":1,"errorMessage":"规则不存在于已启用的发布版本"}`。RULE_LOOKUP 对应调用前的规则查找，RULE_PARSE 对应准备规则字段或请求参数时的失败。规则事件的 occurredAt 为实际记录的失败时间，上游调用和响应转换错误沿用现有事件口径。历史批次缺少规则失败事件时，仍可通过已有的 HTTP 响应快照查看可用的原始原因。
 
@@ -342,14 +356,14 @@ data 中的 `batch` 结构同列表项，专家及终态遵循相同选择规则
 
 ## POST /api/v1/interface-monitor/traces/payload
 
-复用接口监控访问权限，按日分区按需读取指定节点的两个方向。批次开始日期必须随请求传入，跨日写出的响应仍使用列表开始时间对应的日期。
+复用接口监控访问权限，按日分区按需读取指定节点的两个方向。引擎节点使用批次开始日，工作流或服务使用详情返回的 `snapshotDate`。跨日响应仍使用对应节点请求快照所在的日期。
 
 | 参数 | 类型 | 必填及校验 |
 | --- | --- | --- |
-| `batchDate` | string | 必填，批次开始日期，格式 `yyyy-MM-dd` |
+| `batchDate` | string | 必填，快照分区日期，格式 `yyyy-MM-dd` |
 | `batchId` | string | 必填，批次 ID，最多 256 字符 |
-| `nodeKind` | string | 必填，`HTTP` 或 `UPSTREAM` |
-| `attemptId` | string | 必填，最多 256 字符。`HTTP` 必须等于 `batchId`，`UPSTREAM` 填实际上游尝试 ID |
+| `nodeKind` | string | 必填，`HTTP`、`UPSTREAM`、`WORKFLOW` 或 `SERVICE` |
+| `attemptId` | string | 必填，最多 256 字符。使用详情事件的 `attemptId`。历史 `HTTP` 事件缺少独立 ID 时传 `batchId`。 |
 
 `data` 为 HTTP 快照数组，按 `direction` 排序，暂无快照记录时返回空数组。请求行和响应行独立发布，可先后到达。HTTP 请求节点展示批次请求头、响应头和正文，上游调用节点另展示该次尝试的实际请求地址。HTTP 入口、HTTP 响应、配置接口及缓存节点不读取快照。
 
@@ -367,6 +381,8 @@ data 中的 `batch` 结构同列表项，专家及终态遵循相同选择规则
 报表在只改变空白时向正文添加 JSON 缩进，其他情况展示原文。请求头、响应头、请求体和响应体分别提供复制入口。头部按每行一个 `名称: 值` 复制，保留同名头部的多个值。正文复制接口返回的完整文本。
 
 请求示例 `{"batchDate":"2026-12-02","batchId":"B001","nodeKind":"HTTP","attemptId":"B001"}`。
+
+工作流请求示例 `{"batchDate":"2026-12-14","batchId":"external-trace-qa-a","nodeKind":"WORKFLOW","attemptId":"qa-workflow"}`。
 
 响应示例 `{"code":200,"message":"成功","success":true,"data":[{"direction":"REQUEST","bodyStatus":"CAPTURED","contentType":"application/json","byteCount":2,"body":"{}","requestUrl":"https://engine.example/batch-query?source=report","requestHeaders":{"Content-Type":["application/json"]},"responseHeaders":null},{"direction":"RESPONSE","bodyStatus":"INCOMPLETE","contentType":"application/json","byteCount":null,"body":null,"requestUrl":null,"requestHeaders":null,"responseHeaders":{"Content-Type":["application/json"],"X-Example":["a","b"]}}]}`。
 
