@@ -20,6 +20,7 @@ import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.time.format.ResolverStyle;
@@ -59,6 +60,7 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
     /** 检索批次并为当前页批量补齐专家和接口名称。 */
     @Override
     public Page query(Query query) {
+        resolveTime(query);
         validate(query);
         if (support == null) {
             return new Page(Collections.emptyList(), 0, 1);
@@ -217,6 +219,40 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
         } catch (DateTimeParseException error) {
             throw invalid("批次日期格式为 yyyy-MM-dd");
         }
+    }
+
+    private void resolveTime(Query query) {
+        String mode = query.getTimeMode();
+        if (mode == null || "CUSTOM".equals(mode)) {
+            return;
+        }
+        LocalDateTime end = LocalDateTime.now(ZoneId.of("Asia/Shanghai"));
+        LocalDateTime start;
+        if ("MINUTES".equals(mode) || "HOURS".equals(mode)) {
+            int amount = parseDuration(query.getDuration());
+            start = "MINUTES".equals(mode) ? end.minusMinutes(amount) : end.minusHours(amount);
+        } else if ("TODAY".equals(mode)) {
+            start = end.toLocalDate().atStartOfDay();
+        } else if ("DAY_BEFORE_YESTERDAY".equals(mode)) {
+            end = end.toLocalDate().minusDays(1).atStartOfDay();
+            start = end.minusDays(1);
+        } else if ("YESTERDAY".equals(mode)) {
+            end = end.toLocalDate().atStartOfDay();
+            start = end.minusDays(1);
+        } else if ("DAY".equals(mode)) {
+            start = end.minusDays(1);
+        } else {
+            throw invalid("时间范围类型无效");
+        }
+        query.setStartTime(TIME.format(start));
+        query.setEndTime(TIME.format(end));
+    }
+
+    private int parseDuration(String duration) {
+        if (duration == null || !duration.matches("[1-9][0-9]{0,3}")) {
+            throw invalid("时间长度必须为正整数且不超过 24 小时");
+        }
+        return Integer.parseInt(duration);
     }
 
     private void validate(Query query) {

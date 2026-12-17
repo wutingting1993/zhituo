@@ -19,6 +19,8 @@ public final class MonitorTrace {
     @Getter
     @Setter
     public static class Query {
+        private String timeMode;
+        private String duration;
         private String startTime;
         private String endTime;
         private String traceId;

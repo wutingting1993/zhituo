@@ -275,7 +275,9 @@ summary 和 points 的每项均返回下表字段，计数为非负 int64。buck
 
 | 请求字段 | 类型 | 要求与匹配口径 |
 | --- | --- | --- |
-| startTime、endTime | string | 必填，`yyyy-MM-dd HH:mm:ss.SSS`，北京时间，左闭右开，开始时间必须早于结束时间，跨度最多 24 小时。超出返回 `10000` |
+| timeMode | string | 可选，省略或 null 按 CUSTOM 处理。MINUTES、HOURS 分别为过去指定分钟、小时，DAY 为过去 24 小时，TODAY 为今日零点至当前，YESTERDAY 为昨日零点至今日零点，DAY_BEFORE_YESTERDAY 为前日零点至昨日零点，均不含结束时间。快捷模式每次请求按北京时间重新计算，忽略传入的起止时间。未知模式返回 10000 |
+| duration | integer | MINUTES 必填 1–1440，HOURS 必填 1–24，缺失、null 或非法返回 10000。其他模式忽略 |
+| startTime、endTime | string | CUSTOM 必填且非空，快捷模式可省略或为 null，`yyyy-MM-dd HH:mm:ss.SSS`，北京时间，左闭右开，开始时间必须早于结束时间，跨度最多 24 小时。超出返回 `10000` |
 | traceId、batchId | string | 可选，精确匹配 |
 | errorMessage | string | 可选，按已采集的错误信息字面子串匹配，忽略英文大小写 |
 | expert、interface | string | 可选，精确匹配 ID 或包含当前配置名称。配置缺失时可直接查询历史 ID |
@@ -285,6 +287,8 @@ summary 和 points 的每项均返回下表字段，计数为非负 int64。buck
 | cacheStatuses | string[] | 可选，取值为 `ALL_HIT`（全部命中）、`PARTIAL_HIT`（部分命中）、`ALL_MISS`（全部未命中）、`READ_ERROR`（缓存读取异常）、`NOT_QUERIED`（未查询缓存），最多 5 项。空数组或 null 查询全部。 |
 | pageNumber | integer | 可选，默认 1，最小 1。超出末页时返回最后一页 |
 | pageSize | integer | 可选，默认 10，范围 1–100 |
+
+快捷查询示例 `{"timeMode":"HOURS","duration":2}`，`{"timeMode":"YESTERDAY"}`，`{"timeMode":"DAY_BEFORE_YESTERDAY"}`。响应与下方自定义查询示例相同。
 
 筛选字符串首尾去空白，空值表示未指定该条件，单项最多 256 字符。组合查询时，同时指定接口和错误时，两个条件必须命中同一个接口执行或上游事件。专家匹配和展示优先使用带专家的最早 `FINISH`，其次使用带专家的最早 `START`。查询可读取结束时间后两日内的事件以覆盖跨日终态。批次摘要及状态筛选均使用最早 `FINISH` 的 `outcome`，没有终态时按 `PENDING` 匹配。同一开始时间按批次 ID 倒序分页。缓存状态按批次匹配。三档汇总仅统计上报 `HIT` 或 `MISS` 的接口执行终态。两者均有为部分命中，仅有 `HIT` 为全部命中，仅有 `MISS` 为全部未命中。读取异常单独标记，不计入三档汇总。没有命中、未命中或读取异常记录的批次可按未查询缓存筛选。多个缓存选项之间为或关系，缓存筛选与其他条件按且组合。非法缓存状态返回业务错误 10000。
 
