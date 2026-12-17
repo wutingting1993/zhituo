@@ -398,7 +398,15 @@ data 中的 `batch` 结构同列表项，专家及终态遵循相同选择规则
 
 部署时先应用 api-config 的 `sql/clickhouse/interface_monitor_request_trace.sql`，同步本地表及 `_all` 查询表，再应用对应 Flink 映射并核对 Kafka 源表、各 sink 字段。阶段事件表须包含 `schema_version`、`bbk_id`、`source` 和 `started_at`。旧记录缺少开始时间时，开始事件取自身时间，终态按事件时间减去已知耗时估算。依次发布引擎和查询端，刷新受影响的分钟。旧分钟记录保留计数，其耗时分布通过 `http_latency_only` 排除。
 
-规则失败采集要求 Flink Kafka 源定义增加可空的 `ruleId STRING`、`queryIndex INT`，批次事件 sink 对应增加 `interface_id`、`rule_id`、`query_index`。批次事件的 `RULE_LOOKUP_FAILED`、`RULE_PARSE_FAILED` 仅用于详情，批次统计继续按 START 和 FINISH 计算。
+同一 HTTP 请求（按 attemptId 区分）结束时，查找失败和解析失败各自有明细才发布一次，最多两条。每类首个失败时间作为汇总事件的 occurredAt，errorCode 为 `RULE_FAILURE_ITEMS`，errorMessage 为 JSON 数组字符串。每项保存 interfaceId（可空）、ruleId、queryIndex（从 1 开始）、occurredAt（北京时间，毫秒）和 errorMessage。重复规则按查询项保留。例：
+
+```json
+{"eventType":"RULE_LOOKUP_FAILED","errorCode":"RULE_FAILURE_ITEMS","errorMessage":"[{\"interfaceId\":\"customer_assets\",\"ruleId\":\"customer_assets_0001\",\"queryIndex\":1,\"occurredAt\":\"2026-12-17 10:00:00.001\",\"errorMessage\":\"规则不存在于已启用的发布版本\"}]"}
+```
+
+示例仅列出汇总相关字段。沿用已有 Flink 映射和表结构。先部署智拓详情读取端，再切换引擎。详情按项返回，eventId 为汇总事件 ID 拼接 `-` 和从 1 开始的数组序号，单项失败原因仍在 errorMessage，历史单条事件保持原样。汇总标记不作为单项错误码返回。
+
+历史单条规则失败采集要求 Flink Kafka 源定义增加可空的 `ruleId STRING`、`queryIndex INT`，批次事件 sink 对应增加 `interface_id`、`rule_id`、`query_index`。批次事件的 `RULE_LOOKUP_FAILED`、`RULE_PARSE_FAILED` 仅用于详情，批次统计继续按 START 和 FINISH 计算。
 
 首次初始化执行 [正文建表脚本](../database/clickhouse-monitor-payload.sql)。已使用纯文本正文表的环境，先暂停 Flink 正文作业并记录恢复位点，确认分布式表无待发送数据，再替换集群名并在相关 ClickHouse 节点执行 [移除正文摘要的迁移脚本](../database/clickhouse-monitor-payload-remove-sha256.sql)。迁移保留本地表的正文，重建分布式查询表时正文查询会短暂中断。`CAPTURED` 行仍须满足 UTF-8 正文的字节数等于 `byte_count`。
 
