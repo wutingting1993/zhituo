@@ -83,7 +83,7 @@
         (
             WITH tuple(occurred_at, entrypoint, agent_id, event_id) AS event_order
             SELECT batch_id,
-                argMinIf(tuple(event_id, occurred_at, trace_id, entrypoint, agent_id, agent_version, attempt_id),
+                argMinIf(tuple(event_id, occurred_at, trace_id, entrypoint, agent_id, agent_version, attempt_id, bbk_id, sap_id),
                     event_order, event_phase = 'START') AS start_event,
                 if(empty(ifNull(start_event.7, '')), argMinIf(agent_id, tuple(event_phase != 'FINISH', event_order), agent_id != ''),
                     start_event.5) AS attributed_agent_id
@@ -129,6 +129,10 @@
             <if test="expertIds != null">
                 AND attributed_agent_id IN <foreach collection="expertIds" item="id" open="(" separator="," close=")">#{id}</foreach>
             </if>
+            <if test="bbkIds != null and !bbkIds.isEmpty()">
+                AND ifNull(start_event.8, '') IN <foreach collection="bbkIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+            </if>
+            <if test="sapId != null">AND ifNull(start_event.9, '') = #{sapId}</if>
             <if test="statuses != null and !statuses.isEmpty()">
                 AND batch_status IN <foreach collection="statuses" item="status" open="(" separator="," close=")">#{status}</foreach>
             </if>
@@ -142,6 +146,10 @@
             <if test="expertIds != null">
                 AND agent_id IN <foreach collection="expertIds" item="id" open="(" separator="," close=")">#{id}</foreach>
             </if>
+            <if test="bbkIds != null and !bbkIds.isEmpty()">
+                AND ifNull(root_bbk_id, '') IN <foreach collection="bbkIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+            </if>
+            <if test="sapId != null">AND ifNull(root_sap_id, '') = #{sapId}</if>
             <if test="interfaceIds != null">
                 AND hasAny(interface_ids, <foreach collection="interfaceIds" item="id" open="[" separator="," close="]">#{id}</foreach>)
             </if>
@@ -174,6 +182,7 @@
             <when test="chainMode">
                 SELECT root_event_id AS event_id, batch_id, toString(root_start) AS occurred_at, trace_id,
                        agent_id, agent_id AS attributed_agent_id, root_attempt_id AS attempt_id, root_kind AS kind,
+                       root_bbk_id AS bbk_id, root_sap_id AS sap_id,
                        'START' AS phase, root_status, toString(root_end) AS root_end_text, root_finish_id,
                        root_error_message, elapsed_ms AS root_elapsed
                 <include refid="filteredChains"/>
@@ -182,7 +191,8 @@
             <otherwise>
                 SELECT start_event.1 AS event_id, batch_id, CAST(start_event.2 AS String) AS occurred_at,
                     start_event.3 AS trace_id, start_event.4 AS entrypoint, start_event.5 AS agent_id,
-                    start_event.6 AS agent_version, start_event.7 AS attempt_id, attributed_agent_id
+                    start_event.6 AS agent_version, start_event.7 AS attempt_id,
+                    start_event.8 AS bbk_id, start_event.9 AS sap_id, attributed_agent_id
                 <include refid="filteredStarts"/>
                 ORDER BY start_event.2 DESC, batch_id DESC
             </otherwise>
@@ -191,12 +201,12 @@
     </select>
     <select id="findEvents" resultType="com.cmbchina.domain.monitor.model.MonitorTrace$Event">
         SELECT DISTINCT event_id, batch_id, CAST(events.occurred_at AS String) AS occurred_at, trace_id, entrypoint,
-            agent_id, agent_version, kind, phase, outcome, business_outcome, write_outcome,
+            agent_id, agent_version, bbk_id, sap_id, kind, phase, outcome, business_outcome, write_outcome,
             elapsed_millis, http_status, interface_id, execution_id, attempt_id, cache_result,
             error_code, error_message, rule_id, query_index, parent_attempt_id
         FROM
         (
-            SELECT event_id, batch_id, occurred_at, trace_id, entrypoint, agent_id, agent_version,
+            SELECT event_id, batch_id, occurred_at, trace_id, entrypoint, agent_id, agent_version, bbk_id, sap_id,
                 multiIf(event_phase = 'RULE_LOOKUP_FAILED', 'RULE_LOOKUP', event_phase = 'RULE_PARSE_FAILED', 'RULE_PARSE', 'HTTP') AS kind,
                 if(event_phase IN ('RULE_LOOKUP_FAILED', 'RULE_PARSE_FAILED'), 'FINISH', event_phase) AS phase,
                 outcome, business_outcome, write_outcome,
@@ -207,7 +217,7 @@
             WHERE <include refid="detailPeriod"/>
             <if test="!includeRuleFailures">AND event_phase IN ('START', 'FINISH')</if>
             UNION ALL
-            SELECT event_id, batch_id, occurred_at, trace_id, NULL, agent_id, agent_version,
+            SELECT event_id, batch_id, occurred_at, trace_id, NULL, agent_id, agent_version, bbk_id, sap_id,
                 toString(metric_scope), toString(event_phase), toString(outcome), NULL, NULL, elapsed_millis, http_status,
                 interface_id, execution_id, if(metric_scope = 'EXECUTION', nullIf(execution_id, ''), attempt_id),
                 toString(cache_result), error_code, error_message, NULL, NULL, parent_attempt_id
@@ -219,7 +229,7 @@
     </select>
     <select id="findExternalEvents" resultType="com.cmbchina.domain.monitor.model.MonitorTrace$Event">
         SELECT DISTINCT event_id, batch_id, toString(external_events.occurred_at) AS occurred_at, trace_id,
-            metric_scope AS kind, event_phase AS phase, outcome, elapsed_millis, http_status,
+            bbk_id, sap_id, metric_scope AS kind, event_phase AS phase, outcome, elapsed_millis, http_status,
             attempt_id, parent_attempt_id, node_id, node_name, toString(external_events.started_at) AS started_at,
             toString(toDate(external_events.started_at, 'Asia/Shanghai')) AS snapshot_date, error_code, error_message
         FROM LQ13_DataGovernance.interface_monitor_event_all AS external_events FINAL

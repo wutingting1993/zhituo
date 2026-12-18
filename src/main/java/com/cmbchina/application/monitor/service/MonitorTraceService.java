@@ -16,6 +16,7 @@ import com.cmbchina.domain.monitor.model.MonitorTrace.TimelineWindow;
 import com.cmbchina.domain.monitor.support.MonitorTraceSupport;
 import com.cmbchina.infrastructure.common.ResponseEnum;
 import com.cmbchina.infrastructure.common.exception.BusinessException;
+import com.cmbchina.infrastructure.common.util.BbkUtil;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
 import java.time.LocalDate;
@@ -47,6 +48,7 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
     private static final int FINISH_DAYS = 2;
     private static final int EXTERNAL_LOOKBACK_DAYS = 2;
     private static final int TERM_LIMIT = 256;
+    private static final int MAX_BRANCHES = 45;
     private static final Set<String> PAYLOAD_KINDS = ImmutableSet.of("HTTP", "UPSTREAM", "WORKFLOW", "SERVICE");
     private static final Set<String> CACHE_STATUSES = ImmutableSet.of("ALL_HIT", "PARTIAL_HIT", "ALL_MISS", "READ_ERROR", "NOT_QUERIED");
     private static final Set<String> CHAIN_STATUSES = ImmutableSet.of("SUCCESS", "UNKNOWN", "FAILURE", "CANCELLED", "PENDING");
@@ -87,6 +89,7 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
             Map<String, NamedId> interfaces = interfaces(events);
             List<Batch> result = page.stream().map(start -> summarize(start, byBatch.getOrDefault(start.getBatchId(), Collections.emptyList()),
                     start.getAttributedAgentId(), experts, interfaces, query)).collect(Collectors.toList());
+            result.forEach(batch -> decorate(batch.getStart()));
             return new Page(query.isChainMode() ? result : withTimeRanges(result), total, pageNumber);
         } catch (DataAccessException error) {
             throw new BusinessException(ResponseEnum.MONITOR_UPSTREAM_ERROR, error);
@@ -126,10 +129,12 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
         try {
             List<Event> events = support.findEvents(Collections.singleton(batchId), TIME.format(start), TIME.format(start.plusDays(FINISH_DAYS)),
                     true);
+            events.forEach(this::decorate);
             Event entry = locator.isChainMode() ? findRoot(locator, start, batchId) : findEntry(events, start, term(locator.getAttemptId()));
             if (entry == null) {
                 return new Detail(null, Collections.emptyList());
             }
+            decorate(entry);
             if (locator.isChainMode()) {
                 events = chainEvents(entry, events);
             }
@@ -152,7 +157,9 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
                     ? batch
                     : batch.toBuilder().timeRange(support.findTimeRanges(Collections.singletonList(window)).stream().findFirst().orElse(null))
                             .build();
-            return new Detail(withRange, detailTimeline(window, events));
+            List<Event> timeline = detailTimeline(window, events);
+            timeline.forEach(this::decorate);
+            return new Detail(withRange, timeline);
         } catch (DataAccessException error) {
             throw new BusinessException(ResponseEnum.MONITOR_UPSTREAM_ERROR, error);
         }
@@ -330,6 +337,8 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
         query.setExpertId(term(query.getExpertId()));
         query.setInterfaceText(term(query.getInterfaceText()));
         query.setInterfaceId(term(query.getInterfaceId()));
+        query.setBbkIds(resolveBbkIds(query.getBbkIds()));
+        query.setSapId(term(query.getSapId()));
     }
 
     private void validateSelections(List<String> selections, Set<String> allowed, String message) {
@@ -349,6 +358,28 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
         } else if (query.getInterfaceText() != null) {
             query.setInterfaceIds(withExactId(query.getInterfaceText(), support.findInterfaceIds(query.getInterfaceText())));
         }
+    }
+
+    private List<String> resolveBbkIds(List<String> values) {
+        if (values == null || values.isEmpty()) {
+            return null;
+        }
+        if (values.size() > MAX_BRANCHES) {
+            throw invalid("分行最多选择 45 项");
+        }
+        Set<String> ids = new LinkedHashSet<>();
+        for (String value : values) {
+            String normalized = term(value);
+            if (normalized != null) {
+                String id = BbkUtil.getBbkId(normalized);
+                ids.add(id.isEmpty() ? normalized : id);
+            }
+        }
+        return ids.isEmpty() ? null : new ArrayList<>(ids);
+    }
+
+    private void decorate(Event event) {
+        event.setBbkName(BbkUtil.getBbkName(event.getBbkId()));
     }
 
     private List<String> withExactId(String term, List<String> names) {
