@@ -167,19 +167,18 @@
         AND e.actual_time &gt;= CAST(c.execute_day AS DATE)
         AND e.actual_time &lt; DATE_ADD(CAST(c.execute_day AS DATE), INTERVAL 1 DAY)
       JOIN swe_html_preview_click_events a ON a.trace_id = e.trace_id
-        AND a.clicked_at &gt;= CAST(c.execute_day AS DATE)
-        AND a.clicked_at &lt; DATE_ADD(CAST(c.execute_day AS DATE), INTERVAL 1 DAY)
       LEFT JOIN swe_skill_contact_detail d ON d.click_id = a.id
       WHERE c.execute_day &gt;= #{query.startDate} AND c.execute_day &lt;= #{query.endDate}
         AND j.source_id = 'RMASSIST'
         AND ((a.event_type = 'preview_view' AND a.template_type = 'sub')
-          OR (a.event_type = 'button_click' AND a.button_type IN ('insight', 'phone')))
+          OR (a.event_type = 'button_click' AND a.button_type IN ('insight', 'phone', 'plan')))
       <include refid="dimensionFilters"/>
     )
     SELECT `key`, second_key, MIN(day) AS day, MIN(bbk_id) AS bbk_id, MIN(bbk_name) AS bbk_name,
       MIN(org_id) AS org_id, MIN(org_name) AS org_name, MIN(sap_id) AS sap_id,
       MIN(user_name) AS user_name, MIN(level) AS level, MIN(plan_id) AS plan_id, MIN(skill_id) AS skill_id,
-      COUNT(DISTINCT CASE WHEN event_type = 'preview_view' AND template_type = 'sub' THEN customer_id END) AS viewed_customer_count,
+      COUNT(DISTINCT CASE WHEN ((event_type = 'preview_view' AND template_type = 'sub')
+        OR (event_type = 'button_click' AND button_type = 'plan')) THEN customer_id END) AS viewed_customer_count,
       COUNT(DISTINCT CASE WHEN button_type = 'insight' THEN customer_id END) AS insight_customer_count,
       COUNT(DISTINCT CASE WHEN button_type = 'phone' THEN customer_id END) AS call_customer_count,
       COUNT(DISTINCT cust_uid) AS contacted_customer_count

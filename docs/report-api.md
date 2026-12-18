@@ -30,7 +30,7 @@
 
 2026-12-14统一关联口径：当前活动指标的任务数、推荐客户数及客户经理数均由`j.id=r.job_id`关联结果，不限定结果技能等于排程技能。排程与任务的`j.plan_id=c.plan_id AND j.skill_ids=c.sence_id`保留。任务、推荐及人数按相同结果集合独立去重；人均任务、推荐和接触共用结果去重tenant_id人数。所有率复用更新后的推荐客户数作分母，不新增响应字段或查询。详见[关联排查](report-job-result-join-audit.md)。
 
-2026-12-16行为事件关联更新：当前页面各维度共用的 `actionStatsQuery` 中，`swe_html_preview_click_events a` 与 `swe_cron_executions e` 仅按 `a.trace_id = e.trace_id` 关联，移除 `a.cron_task_id = j.id`。事件公共筛选改为 `((a.event_type = 'preview_view' AND a.template_type = 'sub') OR (a.event_type = 'button_click' AND a.button_type IN ('insight', 'phone')))`。执行日期、点击日期及分行/支行/等级/技能条件保留；查看客户数仅按event_type=preview_view且template_type=sub对customer_id去重；其余条件聚合保持：洞察为button_type=insight，电访为button_type=phone，接触按LEFT JOIN得到的d.cust_uid直接去重，不额外限定事件/按钮；未匹配接触明细的事件不计入接触数。由于公共过滤仅保留子方案预览以及insight/phone按钮点击，因此实际能纳入接触的事件受此公共过滤范围限制。适用于summary、execution-overview、execution-branches（含榜单）、execution-trend及经理/技能下钻；请求响应字段、可空规则、校验和错误码保持原契约。
+2026-12-16行为事件关联更新：当前页面各维度共用的 `actionStatsQuery` 中，`swe_html_preview_click_events a` 与 `swe_cron_executions e` 仅按 `a.trace_id = e.trace_id` 关联，移除 `a.cron_task_id = j.id`。事件公共筛选改为 `((a.event_type = 'preview_view' AND a.template_type = 'sub') OR (a.event_type = 'button_click' AND a.button_type IN ('insight', 'phone', 'plan')))`。执行日期及分行/支行/等级/技能条件保留；事件表不再附加clicked_at日期范围；2026-12-17更新：查看客户数按子方案预览（event_type=preview_view且template_type=sub）或plan按钮点击（event_type=button_click且button_type=plan）对customer_id取并集去重；其余条件聚合保持：洞察为button_type=insight，电访为button_type=phone，接触按LEFT JOIN得到的d.cust_uid直接去重，不额外限定事件/按钮；未匹配接触明细的事件不计入接触数。由于公共过滤仅保留子方案预览以及insight/phone/plan按钮点击，因此实际能纳入接触的事件受此公共过滤范围限制。适用于summary、execution-overview、execution-branches（含榜单）、execution-trend及经理/技能下钻；请求响应字段、可空规则、校验和错误码保持原契约。
 
 当前新 Mapper 的静态核对和Java门禁状态见[SQL验证记录](report-sql-validation.md)。该记录区分本轮静态核对与历史版本的功能对照；新 Mapper 尚未完成数据库结果对照或执行计划验证。
 
@@ -950,7 +950,7 @@ filters使用bbkId和orgId联动技能，两者同时传时取交集，支持仅
 | `data.dailyPoints[].date` | string(date) | 否 | 排程日期，yyyy-MM-dd |
 | `data.dailyPoints[].taskCount` | integer(int64) | 否 | 当日任务数；仅筛选result_type=plan，不按is_latest_success或status过滤，排除空客户标识，按(trace_id,custuid)去重 |
 | `data.dailyPoints[].recommendedCustomerCount` | integer(int64) | 否 | 当日推荐客户数，非空custuid去重 |
-| `data.dailyPoints[].viewCustomerCount` | integer(int64) | 否 | 当日方案被查看客户数，子方案预览对应customer_id去重 |
+| `data.dailyPoints[].viewCustomerCount` | integer(int64) | 否 | 当日方案被查看客户数，子方案预览或plan按钮点击对应customer_id去重 |
 | `data.dailyPoints[].insightCustomerCount` | integer(int64) | 否 | 当日洞察点击客户数，button_click且button_type=insight |
 | `data.dailyPoints[].callCustomerCount` | integer(int64) | 否 | 当日电访点击客户数，button_click且button_type=phone |
 | `data.dailyPoints[].contactCustomerCount` | integer(int64) | 否 | 当日接触客户数，关联接触明细cust_uid去重，NULL不计、空字符串计一个值 |
@@ -1129,7 +1129,7 @@ filters使用bbkId和orgId联动技能，两者同时传时取交集，支持仅
 | `data.rows[].orgId` | string | 否 | 支行编号，不同分行相同编号不合并 |
 | `data.rows[].orgName` | string | 是 | 支行名称，缺失不剔除统计数据 |
 | `data.rows[].recommendedCustomerCount` | integer(int64) | 否 | 支行范围推荐客户数，非空custuid整体去重 |
-| `data.rows[].viewCustomerCount` | integer(int64) | 否 | 支行范围方案被查看客户数，子方案预览对应customer_id整体去重 |
+| `data.rows[].viewCustomerCount` | integer(int64) | 否 | 支行范围方案被查看客户数，子方案预览或plan按钮点击对应customer_id整体去重 |
 | `data.rows[].contactCustomerCount` | integer(int64) | 否 | 支行范围接触客户数，沿用点击关联接触明细cust_uid整体去重 |
 | `data.rows[].viewRate` | number | 是 | 支行查看客户数÷推荐客户数×100，分母为0时为null |
 | `data.rows[].contactRate` | number | 是 | 支行接触客户数÷推荐客户数×100，可超过100，分母为0时为null |
