@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.cmbchina.infrastructure.monitor.dao.mapper.ChainStatisticsMapper">
+    <sql id="period">
+        occurred_date BETWEEN toDate(substring(#{startTime}, 1, 10)) AND addDays(toDate(substring(#{endTime}, 1, 10)), 2)
+        AND occurred_at &gt;= toDateTime64(#{startTime}, 3, 'Asia/Shanghai')
+        AND occurred_at &lt; addDays(toDateTime64(#{endTime}, 3, 'Asia/Shanghai'), 2)
+        AND notEmpty(ifNull(trace_id, '')) AND notEmpty(batch_id)
+    </sql>
+
+    <!-- 外部入口决定链路生命周期，HTTP 只补充专家归属。多个根或冲突终态不推断成功。 -->
+    <sql id="chains">
+        SELECT trace_id, batch_id, attributed_agent AS agent_id, entry.1 AS root_start,
+            entry.2 AS root_event_id, entry.3 AS root_attempt_id, entry.4 AS root_kind,
+            if(has_finish, terminal.1, NULL) AS root_end,
+            if(has_finish, terminal.2, NULL) AS root_finish_id,
+            if(has_finish, terminal.3, NULL) AS root_error_message,
+            multiIf(roots != 1 OR outcomes &gt; 1, 'UNKNOWN', NOT has_finish, 'PENDING',
+                terminal.4 IN ('SUCCESS','FAILURE','CANCELLED'), terminal.4, 'UNKNOWN') AS root_status,
+            if(root_end &gt;= root_start, toUnixTimestamp64Milli(root_end) - toUnixTimestamp64Milli(root_start), NULL) AS elapsed_ms,
+            interface_ids
+        FROM
+        (
+            WITH kind IN ('WORKFLOW','SERVICE') AS is_root,
+                is_root AND phase = 'START' AS is_start, is_root AND phase = 'FINISH' AS is_finish
+            SELECT trace_key AS trace_id, batch_id,
+                argMinIf(tuple(start_at, event_id, attempt, kind), tuple(start_at, event_id), is_start) AS entry,
+                argMaxIf(tuple(occurred_at, event_id, error_text, result), tuple(occurred_at, event_id), is_finish) AS terminal,
+                uniqExactIf(attempt, is_root) AS roots, uniqExactIf(result, is_finish) AS outcomes,
+                countIf(is_finish) &gt; 0 AS has_finish,
+                argMinIf(expert, tuple(NOT is_root, occurred_at, event_id), expert != '' AND kind != 'EXECUTION') AS attributed_agent,
+                groupUniqArrayIf(api, kind = 'EXECUTION' AND api != '') AS interface_ids
+            FROM
+            (
+                SELECT assumeNotNull(trace_id) AS trace_key, batch_id, event_id, occurred_at, ifNull(started_at, occurred_at) AS start_at,
+                    metric_scope AS kind, event_phase AS phase, ifNull(attempt_id, '') AS attempt,
+                    agent_id AS expert, ifNull(interface_id, '') AS api, error_message AS error_text, outcome AS result
+                FROM LQ13_DataGovernance.interface_monitor_event_all FINAL
+                WHERE <include refid="com.cmbchina.infrastructure.monitor.dao.mapper.ChainStatisticsMapper.period"/>
+                    AND ((metric_scope IN ('WORKFLOW','SERVICE') AND empty(ifNull(parent_attempt_id, ''))
+                        AND notEmpty(ifNull(attempt_id, '')) AND notEmpty(ifNull(node_id, '')))
+                        OR (metric_scope = 'EXECUTION' AND event_phase = 'START'))
+                UNION ALL
+                SELECT assumeNotNull(trace_id) AS trace_key, batch_id, event_id, occurred_at, occurred_at AS start_at,
+                    'HTTP' AS kind, event_phase AS phase, '' AS attempt, agent_id AS expert, '' AS api,
+                    NULL AS error_text, '' AS result
+                FROM LQ13_DataGovernance.interface_monitor_batch_event_all FINAL
+                WHERE <include refid="com.cmbchina.infrastructure.monitor.dao.mapper.ChainStatisticsMapper.period"/> AND agent_id != '' AND event_phase IN ('START', 'FINISH')
+            )
+            GROUP BY trace_key, batch_id
+            HAVING countIf(is_start) &gt; 0 AND entry.1 &gt;= toDateTime64(#{startTime}, 3, 'Asia/Shanghai')
+                AND entry.1 &lt; toDateTime64(#{endTime}, 3, 'Asia/Shanghai')
+        )
+    </sql>
+
+    <select id="aggregate" resultType="com.cmbchina.domain.monitor.model.ChainAggregate">
+        WITH root_status IN ('SUCCESS', 'FAILURE') AND isNotNull(elapsed_ms)
+            AND dimension.1 IN ('summary','minute','expert') AS sampled
+        SELECT dimension.1 AS category, dimension.2 AS group_key, dimension.3 AS interface_id,
+            count() AS total, countIf(root_status = 'SUCCESS') AS success,
+            countIf(root_status = 'FAILURE') AS failure, countIf(root_status = 'CANCELLED') AS cancelled,
+            countIf(root_status = 'PENDING') AS pending, countIf(root_status = 'UNKNOWN') AS unknown_count,
+            countIf(sampled) AS elapsed_samples,
+            if(elapsed_samples = 0, NULL, avgIf(assumeNotNull(elapsed_ms), sampled)) AS avg_millis,
+            if(dimension.1 != 'minute' OR elapsed_samples = 0, NULL,
+                quantileExactIf(0.90)(assumeNotNull(elapsed_ms), sampled AND dimension.1 = 'minute')) AS p90_millis,
+            if(elapsed_samples = 0, NULL, quantileExactIf(0.95)(assumeNotNull(elapsed_ms), sampled)) AS p95_millis
+        FROM
+        (
+            SELECT root_status, elapsed_ms,
+                arrayJoin(arrayConcat(
+                    [('summary', '', ''), ('minute', formatDateTime(
+                        if(toDateTime64(#{endTime}, 3, 'Asia/Shanghai') &gt; addDays(toDateTime64(#{startTime}, 3, 'Asia/Shanghai'), 1),
+                            toStartOfDay(root_start, 'Asia/Shanghai'), toStartOfMinute(root_start)),
+                        '%Y-%m-%d %H:%M:00.000', 'Asia/Shanghai'), ''),
+                        ('expert', agent_id, '')],
+                    arrayMap(id -&gt; ('interface', '', id), interface_ids),
+                    arrayMap(id -&gt; ('expertInterface', agent_id, id), interface_ids)
+                )) AS dimension
+            FROM (<include refid="chains"/>)
+            <if test="expertId != null and expertId != ''">WHERE agent_id = #{expertId}</if>
+        )
+        GROUP BY dimension
+        ORDER BY category, total DESC, group_key, interface_id
+    </select>
+</mapper>

@@ -49,6 +49,7 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
     private static final int TERM_LIMIT = 256;
     private static final Set<String> PAYLOAD_KINDS = ImmutableSet.of("HTTP", "UPSTREAM", "WORKFLOW", "SERVICE");
     private static final Set<String> CACHE_STATUSES = ImmutableSet.of("ALL_HIT", "PARTIAL_HIT", "ALL_MISS", "READ_ERROR", "NOT_QUERIED");
+    private static final Set<String> CHAIN_STATUSES = ImmutableSet.of("SUCCESS", "UNKNOWN", "FAILURE", "CANCELLED", "PENDING");
     private static final Set<String> STATUSES = ImmutableSet.of("SUCCESS", "PARTIAL_FAILURE", "FAILURE", "CANCELLED", "PENDING");
     private static final Comparator<Event> HTTP_EVENT_ORDER = Comparator.comparing(Event::getOccurredAt)
             .thenComparing(Event::getEntrypoint, Comparator.nullsLast(Comparator.naturalOrder()))
@@ -86,7 +87,7 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
             Map<String, NamedId> interfaces = interfaces(events);
             List<Batch> result = page.stream().map(start -> summarize(start, byBatch.getOrDefault(start.getBatchId(), Collections.emptyList()),
                     start.getAttributedAgentId(), experts, interfaces, query)).collect(Collectors.toList());
-            return new Page(withTimeRanges(result), total, pageNumber);
+            return new Page(query.isChainMode() ? result : withTimeRanges(result), total, pageNumber);
         } catch (DataAccessException error) {
             throw new BusinessException(ResponseEnum.MONITOR_UPSTREAM_ERROR, error);
         }
@@ -118,20 +119,22 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
         if (batchId == null) {
             throw invalid("批次 ID 必填");
         }
+        validateRoot(locator);
         if (support == null) {
             return new Detail(null, Collections.emptyList());
         }
         try {
             List<Event> events = support.findEvents(Collections.singleton(batchId), TIME.format(start), TIME.format(start.plusDays(FINISH_DAYS)),
                     true);
-            Event entry = findEntry(events, start, term(locator.getAttemptId()));
+            Event entry = locator.isChainMode() ? findRoot(locator, start, batchId) : findEntry(events, start, term(locator.getAttemptId()));
             if (entry == null) {
                 return new Detail(null, Collections.emptyList());
             }
-            String expertId = events.stream().filter(event -> belongsToHttpAttempt(entry, event) && hasValue(event.getAgentId()))
-                    .min(Comparator.comparing((Event event) -> !"FINISH".equals(event.getPhase())).thenComparing(HTTP_EVENT_ORDER))
-                    .map(Event::getAgentId).orElse(null);
-            Map<String, NamedId> experts = expertId == null ? Collections.emptyMap() : support.findExperts(Collections.singleton(expertId));
+            if (locator.isChainMode()) {
+                events = chainEvents(entry, events);
+            }
+            String expertId = detailExpert(entry, events);
+            Map<String, NamedId> experts = !hasValue(expertId) ? Collections.emptyMap() : support.findExperts(Collections.singleton(expertId));
             List<Event> upstream = events.stream().filter(event -> "UPSTREAM".equals(event.getKind()) && hasValue(event.getInterfaceId()))
                     .collect(Collectors.toList());
             Set<String> interfaceIds = upstream.stream().map(Event::getInterfaceId).collect(Collectors.toSet());
@@ -145,12 +148,47 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
             });
             Batch batch = summarize(entry, callEvents, expertId, experts, interfaceNames, null);
             TimelineWindow window = timelineWindow(entry);
-            Batch withRange = batch.toBuilder().timeRange(support.findTimeRanges(Collections.singletonList(window)).stream().findFirst().orElse(null))
-                    .build();
+            Batch withRange = locator.isChainMode()
+                    ? batch
+                    : batch.toBuilder().timeRange(support.findTimeRanges(Collections.singletonList(window)).stream().findFirst().orElse(null))
+                            .build();
             return new Detail(withRange, detailTimeline(window, events));
         } catch (DataAccessException error) {
             throw new BusinessException(ResponseEnum.MONITOR_UPSTREAM_ERROR, error);
         }
+    }
+
+    private String detailExpert(Event entry, List<Event> events) {
+        if (entry.getRootStatus() != null) {
+            return entry.getAgentId();
+        }
+        return events.stream().filter(event -> belongsToHttpAttempt(entry, event) && hasValue(event.getAgentId()))
+                .min(Comparator.comparing((Event event) -> !"FINISH".equals(event.getPhase())).thenComparing(HTTP_EVENT_ORDER)).map(Event::getAgentId)
+                .orElse(null);
+    }
+
+    private void validateRoot(Cursor locator) {
+        if (locator.isChainMode() && (term(locator.getTraceId()) == null || term(locator.getAttemptId()) == null)) {
+            throw invalid("链路详情需要跟踪 ID 和入口调用 ID");
+        }
+    }
+
+    private Event findRoot(Cursor locator, LocalDateTime start, String batchId) {
+        String traceId = term(locator.getTraceId());
+        String attemptId = term(locator.getAttemptId());
+        Query query = new Query();
+        query.setChainMode(true);
+        query.setBatchId(batchId);
+        query.setTraceId(traceId);
+        query.setStartTime(TIME.format(start));
+        query.setEndTime(TIME.format(start.plusNanos(1000000)));
+        query.setPageSize(1);
+        return support.findStarts(query).stream().filter(event -> attemptId.equals(event.getAttemptId())).findFirst().orElse(null);
+    }
+
+    private List<Event> chainEvents(Event entry, List<Event> events) {
+        return events.stream().filter(event -> Objects.equals(entry.getTraceId(), event.getTraceId()))
+                .filter(event -> event.getOccurredAt().compareTo(entry.getOccurredAt()) >= 0).collect(Collectors.toList());
     }
 
     private Event findEntry(List<Event> events, LocalDateTime start, String attemptId) {
@@ -255,16 +293,23 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
         return Integer.parseInt(duration);
     }
 
+    private void validateTimeRange(Query query, LocalDateTime start, LocalDateTime end) {
+        if (!start.isBefore(end)) {
+            throw invalid("开始时间必须早于结束时间");
+        }
+        if (query.isChainMode() && !ChainStatisticsService.withinMonitorDates(start, end)) {
+            throw invalid("请选择最近六个月内的有效日期范围");
+        }
+        if (!query.isChainMode() && end.isAfter(start.plusDays(1))) {
+            throw invalid("时间范围不能超过 24 小时");
+        }
+    }
+
     private void validate(Query query) {
         LocalDateTime start = parse(query.getStartTime());
         LocalDateTime end = parse(query.getEndTime());
         int limit = query.getPageSize() == null ? DEFAULT_SIZE : query.getPageSize();
-        if (!start.isBefore(end)) {
-            throw invalid("开始时间必须早于结束时间");
-        }
-        if (end.isAfter(start.plusDays(1))) {
-            throw invalid("时间范围不能超过 24 小时");
-        }
+        validateTimeRange(query, start, end);
         if (limit < 1 || limit > MAX_SIZE) {
             throw invalid("每页应为 1 至 100 条");
         }
@@ -272,7 +317,7 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
         if (pageNumber < 1) {
             throw invalid("页码必须大于等于 1");
         }
-        validateSelections(query.getStatuses(), STATUSES, "请求状态无效");
+        validateSelections(query.getStatuses(), query.isChainMode() ? CHAIN_STATUSES : STATUSES, "请求状态无效");
         validateSelections(query.getCacheStatuses(), CACHE_STATUSES, "缓存结果无效");
         query.setPageNumber(pageNumber);
         query.setPageSize(limit);
@@ -324,24 +369,73 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
         return identity.getName() == null ? new NamedId(id, id, identity.getOwnerId(), identity.getOwnerName()) : identity;
     }
 
-    private Batch summarize(Event start, List<Event> events, String expertId, Map<String, NamedId> experts, Map<String, NamedId> interfaces,
+    private Batch summarize(Event start, List<Event> source, String expertId, Map<String, NamedId> experts, Map<String, NamedId> interfaces,
             Query query) {
-        Event finish = events.stream().filter(event -> isHttpPhase(event, "FINISH") && belongsToHttpAttempt(start, event)).min(HTTP_EVENT_ORDER)
-                .orElse(null);
+        List<Event> events = start.getRootStatus() == null ? source : chainEvents(start, source);
         if (!hasValue(start.getTraceId())) {
             events.stream().map(Event::getTraceId).filter(this::hasValue).findFirst().ifPresent(start::setTraceId);
         }
         Event match = findMatch(events, query);
+        List<NamedId> names = summaryInterfaces(start, events, match, interfaces);
+        NamedId expert = hasValue(expertId) ? traceName(expertId, experts.get(expertId)) : null;
+        String error = match == null ? firstError(events) : match.getErrorMessage();
+        Batch.BatchBuilder builder = Batch.builder().start(start).expert(expert).interfaces(names).cacheStatuses(cacheStatuses(events))
+                .matchedEventId(match == null ? null : match.getEventId()).errorMessage(error);
+        return finishSummary(start, events, builder);
+    }
+
+    private List<NamedId> summaryInterfaces(Event start, List<Event> events, Event match, Map<String, NamedId> interfaces) {
+        if (start.getRootStatus() != null) {
+            return events.stream().filter(event -> "EXECUTION".equals(event.getKind()) && "START".equals(event.getPhase())).map(Event::getInterfaceId)
+                    .filter(this::hasValue).distinct().map(id -> traceName(id, interfaces.get(id))).collect(Collectors.toList());
+        }
         Set<String> interfaceIds = new LinkedHashSet<>();
         if (match != null && hasValue(match.getInterfaceId())) {
             interfaceIds.add(match.getInterfaceId());
         }
         events.stream().map(Event::getInterfaceId).filter(this::hasValue).forEach(interfaceIds::add);
-        List<NamedId> names = interfaceIds.stream().map(id -> traceName(id, interfaces.get(id))).collect(Collectors.toList());
-        NamedId expert = hasValue(expertId) ? traceName(expertId, experts.get(expertId)) : null;
-        String error = match == null ? firstError(events) : match.getErrorMessage();
-        return Batch.builder().start(start).finish(finish).expert(expert).interfaces(names).cacheStatuses(cacheStatuses(events))
-                .matchedEventId(match == null ? null : match.getEventId()).errorMessage(error).build();
+        return interfaceIds.stream().map(id -> traceName(id, interfaces.get(id))).collect(Collectors.toList());
+    }
+
+    private Batch finishSummary(Event start, List<Event> events, Batch.BatchBuilder builder) {
+        if (start.getRootStatus() == null) {
+            Event finish = events.stream().filter(event -> isHttpPhase(event, "FINISH") && belongsToHttpAttempt(start, event)).min(HTTP_EVENT_ORDER)
+                    .orElse(null);
+            return builder.finish(finish).build();
+        }
+        if (hasValue(start.getRootErrorMessage())) {
+            builder.errorMessage(start.getRootErrorMessage());
+        }
+        return builder.finish(rootFinish(start)).timeRange(rootTimeRange(start)).build();
+    }
+
+    private Event rootFinish(Event start) {
+        if (start.getRootFinishId() == null) {
+            return null;
+        }
+        Event finish = new Event();
+        finish.setEventId(start.getRootFinishId());
+        finish.setBatchId(start.getBatchId());
+        finish.setTraceId(start.getTraceId());
+        finish.setKind(start.getKind());
+        finish.setAttemptId(start.getAttemptId());
+        finish.setOccurredAt(start.getRootEndText());
+        finish.setPhase("FINISH");
+        finish.setOutcome(start.getRootStatus());
+        finish.setErrorMessage(start.getRootErrorMessage());
+        return finish;
+    }
+
+    private TimeRange rootTimeRange(Event start) {
+        if (start.getRootEndText() == null || start.getRootElapsed() == null) {
+            return null;
+        }
+        TimeRange range = new TimeRange();
+        range.setBatchId(start.getBatchId());
+        range.setStartedAt(start.getOccurredAt());
+        range.setEndedAt(start.getRootEndText());
+        range.setElapsedMillis(start.getRootElapsed());
+        return range;
     }
 
     private List<String> cacheStatuses(List<Event> events) {
