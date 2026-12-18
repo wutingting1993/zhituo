@@ -11,16 +11,21 @@ import com.cmbchina.domain.monitor.support.MonitorTraceSupport;
 import com.cmbchina.infrastructure.monitor.dao.mapper.MonitorNameMapper;
 import com.cmbchina.infrastructure.monitor.dao.mapper.MonitorNameRecord;
 import com.cmbchina.infrastructure.monitor.dao.mapper.MonitorTraceMapper;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.google.common.collect.Lists;
 import com.google.common.collect.Maps;
 import java.net.MalformedURLException;
 import java.net.URL;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.dao.DataRetrievalFailureException;
 import org.springframework.stereotype.Component;
 
 /** 从明细表及配置库读取链路数据。 */
@@ -29,6 +34,9 @@ import org.springframework.stereotype.Component;
 public class MonitorTraceSupportImpl implements MonitorTraceSupport {
     @Autowired
     private MonitorTraceMapper traceMapper;
+
+    @Autowired
+    private ObjectMapper mapper;
 
     @Autowired
     private MonitorNameMapper nameMapper;
@@ -45,7 +53,45 @@ public class MonitorTraceSupportImpl implements MonitorTraceSupport {
 
     @Override
     public List<Event> findEvents(Set<String> ids, String from, String to, boolean includeRuleFailures) {
-        return traceMapper.findEvents(ids, from, to, includeRuleFailures);
+        List<Event> events = traceMapper.findEvents(ids, from, to, includeRuleFailures);
+        if (!includeRuleFailures) {
+            return events;
+        }
+        List<Event> details = Lists.newArrayList();
+        for (Event event : events) {
+            if ("RULE_FAILURE_ITEMS".equals(event.getErrorCode())
+                    && ("RULE_LOOKUP".equals(event.getKind()) || "RULE_PARSE".equals(event.getKind()))) {
+                expandRuleFailures(event, details);
+            } else {
+                details.add(event);
+            }
+        }
+        details.sort(Comparator.comparing(Event::getOccurredAt).thenComparing(Event::getEventId));
+        return details;
+    }
+
+    /** 还原每个失败项的时间和请求归属，保持历史链路详情的单项事件结构。 */
+    private void expandRuleFailures(Event group, List<Event> details) {
+        try {
+            Event[] items = mapper.readValue(group.getErrorMessage(), Event[].class);
+            for (int index = 0; index < items.length; index++) {
+                Event item = items[index];
+                item.setEventId(group.getEventId() + "-" + (index + 1));
+                item.setBatchId(group.getBatchId());
+                item.setTraceId(group.getTraceId());
+                item.setEntrypoint(group.getEntrypoint());
+                item.setAgentId(group.getAgentId());
+                item.setAgentVersion(group.getAgentVersion());
+                item.setAttemptId(group.getAttemptId());
+                item.setParentAttemptId(group.getParentAttemptId());
+                item.setKind(group.getKind());
+                item.setPhase(group.getPhase());
+                item.setOutcome(group.getOutcome());
+                details.add(item);
+            }
+        } catch (JsonProcessingException error) {
+            throw new DataRetrievalFailureException("规则失败明细解析失败", error);
+        }
     }
 
     @Override

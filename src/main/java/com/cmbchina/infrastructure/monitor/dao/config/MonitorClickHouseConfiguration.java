@@ -1,5 +1,6 @@
 package com.cmbchina.infrastructure.monitor.dao.config;
 
+import com.cmbchina.infrastructure.monitor.dao.mapper.ChainStatisticsMapper;
 import com.cmbchina.infrastructure.monitor.dao.mapper.MonitorStatisticsMapper;
 import com.cmbchina.infrastructure.monitor.dao.mapper.MonitorTraceMapper;
 import java.io.IOException;
@@ -33,6 +34,7 @@ public class MonitorClickHouseConfiguration {
         org.apache.ibatis.session.Configuration configuration = new org.apache.ibatis.session.Configuration(environment);
         configuration.setMapUnderscoreToCamelCase(true);
         parseMapper(configuration, "clickhouse/MonitorStatisticsMapper.xml");
+        parseMapper(configuration, "clickhouse/ChainStatisticsMapper.xml");
         parseMapper(configuration, "clickhouse/MonitorTraceMapper.xml");
         return new MonitorClickHouseSession(new SqlSessionTemplate(new SqlSessionFactoryBuilder().build(configuration)));
     }
@@ -47,6 +49,11 @@ public class MonitorClickHouseConfiguration {
     @Bean
     public MonitorStatisticsMapper monitorStatisticsMapper(MonitorClickHouseSession session) {
         return session.template.getMapper(MonitorStatisticsMapper.class);
+    }
+
+    @Bean
+    public ChainStatisticsMapper chainStatisticsMapper(MonitorClickHouseSession session) {
+        return session.template.getMapper(ChainStatisticsMapper.class);
     }
 
     @Bean

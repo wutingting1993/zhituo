@@ -19,6 +19,9 @@ public final class MonitorTrace {
     @Getter
     @Setter
     public static class Query {
+        private boolean chainMode;
+        private String timeMode;
+        private String duration;
         private String startTime;
         private String endTime;
         private String traceId;
@@ -54,6 +57,8 @@ public final class MonitorTrace {
     @Getter
     @Setter
     public static class Cursor {
+        private boolean chainMode;
+        private String traceId;
         private String startedAt;
         private String batchId;
         private String attemptId;
@@ -71,6 +76,16 @@ public final class MonitorTrace {
         private String agentVersion;
         @JsonIgnore
         private String attributedAgentId;
+        @JsonIgnore
+        private String rootEndText;
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        private String rootStatus;
+        @JsonIgnore
+        private String rootFinishId;
+        @JsonIgnore
+        private String rootErrorMessage;
+        @JsonIgnore
+        private Long rootElapsed;
         private String kind;
         private String phase;
         private String outcome;

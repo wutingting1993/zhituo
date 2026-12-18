@@ -269,13 +269,60 @@ summary 和 points 的每项均返回下表字段，计数为非负 int64。buck
 | 专家三个 Top 10 | 排除未归属，分别按接收数、部分失败加失败数、HTTP P95 耗时降序。失败批次率提示以完成数为分母。计数榜要求指标大于零，耗时榜要求有效样本。 |
 | 请求链路 | 按批次展示原始阶段和关联事件。链路列表及详情使用下列明细接口。 |
 
+## POST /api/v1/interface-monitor/chain-statistics
+
+链路视图按专家请求统计。批量视图保留原有接口和专家统计。链路追踪承接明细。浏览器请求使用本文开头的代理前缀。
+
+| 请求字段 | JSON 类型 | 约束 |
+| --- | --- | --- |
+| startTime、endTime | string | 必填且非空，北京时间 `yyyy-MM-dd HH:mm:ss.SSS`，开始早于结束，最早为今日往前六个月的零点，结束最晚为明日零点。按入口开始时间左闭右开 |
+| expertId | string | 可选，最长 256 字符，缺省、null 或空串查全部，否则按专家 ID 精确筛选 |
+
+请求示例
+
+```json
+{"startTime":"2026-12-17 14:00:00.000","endTime":"2026-12-17 15:00:00.000","expertId":"agent-01"}
+```
+
+成功信封中的 data 为对象，下列字段除特别说明外均必返、非空。数组无数据时返回空数组。
+
+| 字段 | JSON 类型 | 含义 |
+| --- | --- | --- |
+| summary | object | 整个筛选范围的链路指标 |
+| trend | object[] | 只返回有请求的时段。跨度不超过 24 小时按分钟，否则按北京时间自然日聚合。每项含链路指标及 minute（string，与请求时间格式一致，取时段起点） |
+| trend[].p90Millis | integer 或 null | 必返，仅趋势点提供。与 P95 使用同一时段内已完成且耗时有效的链路样本，取端到端耗时第 90 百分位数，单位毫秒。无有效样本时为 null |
+| experts | object[] | 每项含链路指标、expertId 和 expertName（string）、interfaces（覆盖率对象数组）。未归属的 ID 为空串，名称为“未归属”，不计入专家个数 |
+| interfaces | object[] | 整个筛选范围的配置接口覆盖率数据 |
+| 链路指标 total、success、failure、cancelled、pending、unknown | integer | 依次为发起、成功、失败、取消、未结束、待核实数量。完成数为成功加失败。成功率为成功数除以完成数，无分母显示“—” |
+| 链路指标 elapsedSamples、avgMillis、p95Millis | integer、number 或 null、number 或 null | 已完成且有有效耗时的链路样本数、平均及 P95 毫秒耗时。无有效样本时两项耗时为空 |
+| 覆盖率对象 interfaceId、interfaceName、chainCount | string、string、integer | 配置接口 ID、名称、使用该接口的去重链路数。除以同层 total 得覆盖率。每位专家的使用接口数取其 interfaces 的长度 |
+
+按[既有事件关联规则](interface-monitor-external-trace-fields.md)区分同一 traceId 下的不同客户级执行。按 traceId 和 batchId 组合分组，要求二者非空。外部节点中有 attemptId 和 nodeId、无父节点且存在 START 的记录作为入口，缺少入口的历史批次不计入。优先取入口的非空专家 ID，其次使用批量 HTTP 事件。统计及下钻列表读取至窗口结束后两日，多入口或终态结果冲突归入待核实。没有符合条件的入口时，summary 数量均为零、耗时为空，不能据此推断历史已覆盖。一次执行内多次批量 HTTP 请求只计一条链路，未进入引擎也计入。使用入口终态判定最终结果。只统计 EXECUTION 开始事件中非空的配置接口 ID，同链路去重，含缓存命中和执行失败。上游重试不重复计数。各接口覆盖率可重叠。参数错误返回 10000，监控数据源错误返回 10006。
+
+响应示例
+
+```json
+{"code":200,"message":"成功","success":true,"data":{
+  "summary":{"total":1,"success":1,"failure":0,"cancelled":0,"pending":0,"unknown":0,"elapsedSamples":1,"avgMillis":820,"p95Millis":820},
+  "trend":[{"minute":"2026-12-17 14:03:00.000","p90Millis":820,"total":1,"success":1,"failure":0,"cancelled":0,"pending":0,"unknown":0,"elapsedSamples":1,"avgMillis":820,"p95Millis":820}],
+  "interfaces":[{"interfaceId":"i-01","interfaceName":"资产查询","chainCount":1}],
+  "experts":[{"expertId":"agent-01","expertName":"财富专家","total":1,"success":1,"failure":0,"cancelled":0,"pending":0,"unknown":0,"elapsedSamples":1,"avgMillis":820,"p95Millis":820,"interfaces":[{"interfaceId":"i-01","interfaceName":"资产查询","chainCount":1}]}]
+}}
+```
+
 ## POST /api/v1/interface-monitor/traces/query
 
-按批量入口时间倒序查询。查询范围内先按 `batch_id` 选取最早的 `START`，再执行筛选和分页，每个批次一行。同一时刻按入口、专家、`event_id` 顺序选择。同一跟踪 ID 下的多个批次分别返回。
+新增可选布尔字段 `chainMode`，省略或 false 沿用批量入口查询。链路视图下钻传 true，按链路统计的入口开始时间、专家归属、配置接口执行集合及最终结果筛选，不要求存在批量 HTTP 入口。专家行传 expertId，失败数另传 statuses 为 ["FAILURE"]，接口覆盖率下钻传 interfaceId。沿用原分页和信封。链路模式下 start.rootStatus 为必返非空 string，与本模式 statuses 的可选值一致，分别为 SUCCESS、FAILURE、CANCELLED、PENDING、UNKNOWN，其中 UNKNOWN 代表待核实，本模式不接受 PARTIAL_FAILURE。timeRange 取根节点起止时间及差值，无有效终态时为空。入口 start.kind 为 WORKFLOW 或 SERVICE 标签，finish.outcome 表示入口结果，finish.elapsedMillis 不作为批量耗时，未结束时 finish 为空。参数校验及数据源错误码同本文开头。
+
+下钻示例 `{"chainMode":true,"timeMode":"CUSTOM","startTime":"2026-12-17 14:00:00.000","endTime":"2026-12-17 15:00:00.000","expertId":"agent-01","statuses":["FAILURE"],"pageNumber":1,"pageSize":10}`。响应项关键字段示例 `{"start":{"kind":"SERVICE","rootStatus":"FAILURE","batchId":"B1","traceId":"T1","attemptId":"R1","occurredAt":"2026-12-17 14:03:00.000"},"finish":{"outcome":"FAILURE","elapsedMillis":null},"interfaces":[]}`。
+
+默认模式按批量入口时间倒序查询。查询范围内先按 `batch_id` 选取最早的 `START`，再执行筛选和分页，每个批次一行。同一时刻按入口、专家、`event_id` 顺序选择。同一跟踪 ID 下的多个批次分别返回。
 
 | 请求字段 | 类型 | 要求与匹配口径 |
 | --- | --- | --- |
-| startTime、endTime | string | 必填，`yyyy-MM-dd HH:mm:ss.SSS`，北京时间，左闭右开，开始时间必须早于结束时间，跨度最多 24 小时。超出返回 `10000` |
+| timeMode | string | 可选，省略或 null 按 CUSTOM 处理。MINUTES、HOURS 分别为过去指定分钟、小时，DAY 为过去 24 小时，TODAY 为今日零点至当前，YESTERDAY 为昨日零点至今日零点，DAY_BEFORE_YESTERDAY 为前日零点至昨日零点，均不含结束时间。快捷模式每次请求按北京时间重新计算，忽略传入的起止时间。未知模式返回 10000 |
+| duration | integer | MINUTES 必填 1–1440，HOURS 必填 1–24，缺失、null 或非法返回 10000。其他模式忽略 |
+| startTime、endTime | string | CUSTOM 必填且非空，快捷模式可省略或为 null，`yyyy-MM-dd HH:mm:ss.SSS`，北京时间，左闭右开，开始时间必须早于结束时间，普通模式跨度最多 24 小时。chainMode 为 true 时与链路统计共用最近六个月的日期窗口，结束最晚为明日零点。超出返回 `10000` |
 | traceId、batchId | string | 可选，精确匹配 |
 | errorMessage | string | 可选，按已采集的错误信息字面子串匹配，忽略英文大小写 |
 | expert、interface | string | 可选，精确匹配 ID 或包含当前配置名称。配置缺失时可直接查询历史 ID |
@@ -285,6 +332,8 @@ summary 和 points 的每项均返回下表字段，计数为非负 int64。buck
 | cacheStatuses | string[] | 可选，取值为 `ALL_HIT`（全部命中）、`PARTIAL_HIT`（部分命中）、`ALL_MISS`（全部未命中）、`READ_ERROR`（缓存读取异常）、`NOT_QUERIED`（未查询缓存），最多 5 项。空数组或 null 查询全部。 |
 | pageNumber | integer | 可选，默认 1，最小 1。超出末页时返回最后一页 |
 | pageSize | integer | 可选，默认 10，范围 1–100 |
+
+快捷查询示例 `{"timeMode":"HOURS","duration":2}`，`{"timeMode":"YESTERDAY"}`，`{"timeMode":"DAY_BEFORE_YESTERDAY"}`。响应与下方自定义查询示例相同。
 
 筛选字符串首尾去空白，空值表示未指定该条件，单项最多 256 字符。组合查询时，同时指定接口和错误时，两个条件必须命中同一个接口执行或上游事件。专家匹配和展示优先使用带专家的最早 `FINISH`，其次使用带专家的最早 `START`。查询可读取结束时间后两日内的事件以覆盖跨日终态。批次摘要及状态筛选均使用最早 `FINISH` 的 `outcome`，没有终态时按 `PENDING` 匹配。同一开始时间按批次 ID 倒序分页。缓存状态按批次匹配。三档汇总仅统计上报 `HIT` 或 `MISS` 的接口执行终态。两者均有为部分命中，仅有 `HIT` 为全部命中，仅有 `MISS` 为全部未命中。读取异常单独标记，不计入三档汇总。没有命中、未命中或读取异常记录的批次可按未查询缓存筛选。多个缓存选项之间为或关系，缓存筛选与其他条件按且组合。非法缓存状态返回业务错误 10000。
 
@@ -325,7 +374,9 @@ summary 和 points 的每项均返回下表字段，计数为非负 int64。buck
 
 上线前按目标集群流程在事件表及查询分布式表应用[链路字段迁移](../database/clickhouse-monitor-trace-columns.sql)。
 
-必填 `batchId` 和 `startedAt`，均为字符串。使用列表返回的 `start.batchId`、`start.occurredAt`。列表返回 `start.attemptId` 时一并传入，用于定位同一时间开始的不同 HTTP 调用。开始时间格式同列表，引擎事件从该时间向后读取最多两天。工作流和外部服务按同一 `batchId`、`traceId` 读取引擎入口前后各两天内的事件。请求示例 `{"batchId":"B-7F31A9","startedAt":"2026-12-02 10:42:16.208","attemptId":"HTTP-001"}`。
+链路视图下钻详情传 `chainMode`（可选 boolean，默认 false）为 true，并将列表 start 的 traceId、attemptId、batchId 和 occurredAt 分别传给同名字符串字段及 startedAt，四个字段均必填且非空。即使无批量调用也可定位入口。请求示例 `{"chainMode":true,"batchId":"B1","traceId":"T1","attemptId":"R1","startedAt":"2026-12-17 14:03:00.000"}`。响应沿用下方 batch 和 events 结构，batch 口径同链路模式列表。校验失败返回 10000，数据源错误返回 10006。
+
+默认模式必填 `batchId` 和 `startedAt`，均为字符串。使用列表返回的 `start.batchId`、`start.occurredAt`。列表返回 `start.attemptId` 时一并传入，用于定位同一时间开始的不同 HTTP 调用。开始时间格式同列表，引擎事件从该时间向后读取最多两天。工作流和外部服务按同一 `batchId`、`traceId` 读取引擎入口前后各两天内的事件。请求示例 `{"batchId":"B-7F31A9","startedAt":"2026-12-02 10:42:16.208","attemptId":"HTTP-001"}`。
 
 data 中的 `batch` 结构同列表项，专家及终态遵循相同选择规则，专家与接口名称对象携带同样的负责人字段。`events` 为必填的阶段数组，按事件时间和事件 ID 升序。批次未找到时返回 `{"code":200,"message":"成功","success":true,"data":{"batch":null,"events":[]}}`。
 
@@ -394,7 +445,15 @@ data 中的 `batch` 结构同列表项，专家及终态遵循相同选择规则
 
 部署时先应用 api-config 的 `sql/clickhouse/interface_monitor_request_trace.sql`，同步本地表及 `_all` 查询表，再应用对应 Flink 映射并核对 Kafka 源表、各 sink 字段。阶段事件表须包含 `schema_version`、`bbk_id`、`source` 和 `started_at`。旧记录缺少开始时间时，开始事件取自身时间，终态按事件时间减去已知耗时估算。依次发布引擎和查询端，刷新受影响的分钟。旧分钟记录保留计数，其耗时分布通过 `http_latency_only` 排除。
 
-规则失败采集要求 Flink Kafka 源定义增加可空的 `ruleId STRING`、`queryIndex INT`，批次事件 sink 对应增加 `interface_id`、`rule_id`、`query_index`。批次事件的 `RULE_LOOKUP_FAILED`、`RULE_PARSE_FAILED` 仅用于详情，批次统计继续按 START 和 FINISH 计算。
+同一 HTTP 请求（按 attemptId 区分）结束时，查找失败和解析失败各自有明细才发布一次，最多两条。每类首个失败时间作为汇总事件的 occurredAt，errorCode 为 `RULE_FAILURE_ITEMS`，errorMessage 为 JSON 数组字符串。每项保存 interfaceId（可空）、ruleId、queryIndex（从 1 开始）、occurredAt（北京时间，毫秒）和 errorMessage。重复规则按查询项保留。例：
+
+```json
+{"eventType":"RULE_LOOKUP_FAILED","errorCode":"RULE_FAILURE_ITEMS","errorMessage":"[{\"interfaceId\":\"customer_assets\",\"ruleId\":\"customer_assets_0001\",\"queryIndex\":1,\"occurredAt\":\"2026-12-17 10:00:00.001\",\"errorMessage\":\"规则不存在于已启用的发布版本\"}]"}
+```
+
+示例仅列出汇总相关字段。沿用已有 Flink 映射和表结构。先部署智拓详情读取端，再切换引擎。详情按项返回，eventId 为汇总事件 ID 拼接 `-` 和从 1 开始的数组序号，单项失败原因仍在 errorMessage，历史单条事件保持原样。汇总标记不作为单项错误码返回。
+
+历史单条规则失败采集要求 Flink Kafka 源定义增加可空的 `ruleId STRING`、`queryIndex INT`，批次事件 sink 对应增加 `interface_id`、`rule_id`、`query_index`。批次事件的 `RULE_LOOKUP_FAILED`、`RULE_PARSE_FAILED` 仅用于详情，批次统计继续按 START 和 FINISH 计算。
 
 首次初始化执行 [正文建表脚本](../database/clickhouse-monitor-payload.sql)。已使用纯文本正文表的环境，先暂停 Flink 正文作业并记录恢复位点，确认分布式表无待发送数据，再替换集群名并在相关 ClickHouse 节点执行 [移除正文摘要的迁移脚本](../database/clickhouse-monitor-payload-remove-sha256.sql)。迁移保留本地表的正文，重建分布式查询表时正文查询会短暂中断。`CAPTURED` 行仍须满足 UTF-8 正文的字节数等于 `byte_count`。
 
