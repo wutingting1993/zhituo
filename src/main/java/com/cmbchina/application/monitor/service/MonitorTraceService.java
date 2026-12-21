@@ -2,6 +2,7 @@ package com.cmbchina.application.monitor.service;
 
 import com.cmbchina.application.monitor.api.MonitorTraceApplicationService;
 import com.cmbchina.domain.monitor.model.MonitorTrace.Batch;
+import com.cmbchina.domain.monitor.model.MonitorTrace.BatchCall;
 import com.cmbchina.domain.monitor.model.MonitorTrace.Cursor;
 import com.cmbchina.domain.monitor.model.MonitorTrace.Detail;
 import com.cmbchina.domain.monitor.model.MonitorTrace.Event;
@@ -19,6 +20,7 @@ import com.cmbchina.infrastructure.common.exception.BusinessException;
 import com.cmbchina.infrastructure.common.util.BbkUtil;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
+import com.google.common.collect.Maps;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -440,7 +442,42 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
         if (hasValue(start.getRootErrorMessage())) {
             builder.errorMessage(start.getRootErrorMessage());
         }
-        return builder.finish(rootFinish(start)).timeRange(rootTimeRange(start)).build();
+        return builder.finish(rootFinish(start)).timeRange(rootTimeRange(start)).batchCalls(batchCalls(events)).build();
+    }
+
+    /** 同一客户链路内按调用标识归并；事件已按发生时间、事件 ID 排序。 */
+    private List<BatchCall> batchCalls(List<Event> events) {
+        Map<String, Set<String>> interfaces = events.stream().filter(event -> "EXECUTION".equals(event.getKind()))
+                .filter(event -> hasValue(event.getParentAttemptId())).filter(event -> hasValue(event.getInterfaceId()))
+                .collect(Collectors.groupingBy(Event::getParentAttemptId, Collectors.mapping(Event::getInterfaceId, Collectors.toSet())));
+        List<Event> http = events.stream().filter(event -> "HTTP".equals(event.getKind())).collect(Collectors.toList());
+        List<Event> legacy = http.stream().filter(event -> !hasValue(event.getAttemptId())).collect(Collectors.toList());
+        boolean singlePair = legacy.size() == 2 && "START".equals(legacy.get(0).getPhase()) && "FINISH".equals(legacy.get(1).getPhase());
+        boolean hasFinish = legacy.stream().anyMatch(event -> "FINISH".equals(event.getPhase()));
+        // 无调用标识且不能唯一配对时，按终态逐条展示，避免起止事件重复计次。
+        Map<String, List<Event>> attempts = http.stream()
+                .filter(event -> hasValue(event.getAttemptId()) || singlePair || !hasFinish || "FINISH".equals(event.getPhase()))
+                .collect(Collectors.groupingBy(event -> batchCallKey(event, singlePair), Maps::newLinkedHashMap, Collectors.toList()));
+        return attempts.values().stream().map(group -> batchCall(group, interfaces)).collect(Collectors.toList());
+    }
+
+    private String batchCallKey(Event event, boolean singlePair) {
+        if (hasValue(event.getAttemptId())) {
+            return "attempt:" + event.getAttemptId();
+        }
+        return singlePair ? "legacy" : "event:" + event.getEventId();
+    }
+
+    private BatchCall batchCall(List<Event> group, Map<String, Set<String>> interfaces) {
+        Event first = group.get(0);
+        String id = first.getAttemptId();
+        Integer count = hasValue(id) ? interfaces.getOrDefault(id, Collections.emptySet()).size() : null;
+        String startedAt = group.stream().filter(event -> "START".equals(event.getPhase())).map(Event::getOccurredAt).findFirst().orElse(null);
+        Event finish = group.stream().filter(event -> "FINISH".equals(event.getPhase()))
+                .min(Comparator.comparing(event -> event.getElapsedMillis() == null)).orElse(null);
+        return BatchCall.builder().eventId(first.getEventId()).attemptId(id).interfaceCount(count).startedAt(startedAt)
+                .endedAt(finish == null ? null : finish.getOccurredAt()).status(finish == null ? "PENDING" : finish.getOutcome())
+                .elapsedMillis(finish == null ? null : finish.getElapsedMillis()).build();
     }
 
     private Event rootFinish(Event start) {

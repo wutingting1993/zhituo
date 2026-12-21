@@ -182,11 +182,26 @@ public final class MonitorTrace {
         private long elapsedMillis;
     }
 
+    /** 单次批量 HTTP 调用，缺失的耗时不按零计算。 */
+    @Value
+    @Builder
+    public static class BatchCall {
+        String eventId;
+        String attemptId;
+        Integer interfaceCount;
+        String startedAt;
+        String endedAt;
+        String status;
+        Long elapsedMillis;
+    }
+
     @Value
     @Builder(toBuilder = true)
     public static class Batch {
         Event start;
         Event finish;
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        List<BatchCall> batchCalls;
         TimeRange timeRange;
         NamedId expert;
         List<NamedId> interfaces;

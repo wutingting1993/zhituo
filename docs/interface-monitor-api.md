@@ -316,6 +316,23 @@ summary 和 points 的每项均返回下表字段，计数为非负 int64。buck
 
 下钻示例 `{"chainMode":true,"timeMode":"CUSTOM","startTime":"2026-12-17 14:00:00.000","endTime":"2026-12-17 15:00:00.000","expertId":"agent-01","statuses":["FAILURE","PARTIAL_FAILURE"],"pageNumber":1,"pageSize":10}`。响应项关键字段示例 `{"start":{"kind":"SERVICE","rootStatus":"PARTIAL_FAILURE","batchId":"B1","traceId":"T1","attemptId":"R1","occurredAt":"2026-12-17 14:03:00.000"},"finish":{"outcome":"PARTIAL_FAILURE","elapsedMillis":null},"interfaces":[]}`。
 
+链路模式下，`POST /api/v1/interface-monitor/traces/query` 的 `data.items[]` 和 `POST /api/v1/interface-monitor/traces/detail` 的非空 `data.batch` 均返回 `batchCalls`（必返非空数组，无调用为 `[]`，默认批量模式省略）。请求参数、校验和错误码不变。每项字段如下：
+
+| 字段 | JSON 类型 | 口径 |
+| --- | --- | --- |
+| eventId | string | 必返非空，该次调用首条可用 HTTP 事件 ID |
+| attemptId | string 或 null | 批量 HTTP 调用 ID，历史记录可能为空或缺失 |
+| interfaceCount | integer 或 null | 本次调用内，`parent_attempt_id` 指向该调用的 EXECUTION 事件中非空 `interface_id` 去重数，含缓存命中和失败；无调用 ID 时为 null |
+| startedAt、endedAt | string 或 null | 必返，分别为本次 HTTP START 和 FINISH 的发生时间，北京时间 `yyyy-MM-dd HH:mm:ss.SSS`，未采集的一端为 null |
+| status | string 或 null | 必返，取本次 HTTP FINISH 的 outcome（SUCCESS、PARTIAL_FAILURE、FAILURE、CANCELLED），不是链路聚合结果。无 FINISH 为 PENDING，已结束但结果缺失时为空 |
+| elapsedMillis | integer 或 null | 本次 HTTP FINISH 首个有效 `latency_scope=HTTP` 耗时（毫秒），未采集为 null，0 为有效值 |
+
+同一 `trace_id + batch_id` 内按 `attempt_id` 合并起止事件，按首次出现时间、事件 ID 排序。只有 START 或只有 FINISH 也各保留一次。无调用 ID 的历史事件仅在恰好一条 START 后跟一条 FINISH 时配对，否则按每条无 ID 的 FINISH 展示；完全没有无 ID 的 FINISH 时按无 ID 的 START 展示。列表批量调用次数为数组长度；批量耗时累加所有非空耗时，全部缺失时显示“—”，并行时可超过链路总耗时。弹框序号从 1 开始，涉及接口数逐次相加，不跨调用去重，存在未知接口数时合计显示“—”。以上述链路下钻请求为例，响应项中的调用明细示例：
+
+```json
+{"batchCalls":[{"eventId":"http-start-1","attemptId":"H1","interfaceCount":3,"startedAt":"2026-12-17 14:03:00.000","endedAt":"2026-12-17 14:03:00.400","status":"SUCCESS","elapsedMillis":400},{"eventId":"http-start-2","attemptId":"H2","interfaceCount":1,"startedAt":"2026-12-17 14:03:00.420","endedAt":"2026-12-17 14:03:00.780","status":"FAILURE","elapsedMillis":360}]}
+```
+
 默认模式按批量入口时间倒序查询。查询范围内先按 `batch_id` 选取最早的 `START`，再执行筛选和分页，每个批次一行。同一时刻按入口、专家、`event_id` 顺序选择。同一跟踪 ID 下的多个批次分别返回。
 
 | 请求字段 | 类型 | 要求与匹配口径 |
@@ -350,7 +367,7 @@ summary 和 points 的每项均返回下表字段，计数为非负 int64。buck
 | --- | --- | --- |
 | timeRange.startedAt、timeRange.endedAt | string | `timeRange` 非空时必填。北京时间 `yyyy-MM-dd HH:mm:ss.SSS`，取详情范围内全部可查询阶段的最早和最晚时间。阶段时间包括引擎事件发生时间，以及同一 `batchId`、`traceId` 的工作流和服务事件记录的实际开始时间与发生时间。 |
 | timeRange.elapsedMillis | integer | `timeRange` 非空时必填，最大时间减最小时间，单位毫秒。仅有一个时间点时为 0。时间范围与链路详情一致。 |
-| finish.elapsedMillis | integer 或 null | 所选批次入口对应的批量接口执行耗时，单位毫秒。若链路内另有批量 HTTP 调用，列中仍展示入口对应的这一次。未采集该口径时显示为空。 |
+| finish.elapsedMillis | integer 或 null | 仅默认批量模式表示所选入口的 HTTP 耗时（毫秒）。链路模式使用 `batchCalls` 计算批量耗时，`timeRange.elapsedMillis` 仍为链路总耗时。 |
 
 有数据的批次响应字段示例 `{"timeRange":{"startedAt":"2026-12-15 16:54:57.000","endedAt":"2026-12-15 16:55:09.000","elapsedMillis":12000},"finish":{"elapsedMillis":4850}}`，这里只展示时间相关字段。链路时间范围以批量入口为锚点，读取窗口同详情接口。查询筛选和批量入口排序保持原有口径。
 
