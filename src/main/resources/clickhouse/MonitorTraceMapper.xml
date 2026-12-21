@@ -129,6 +129,9 @@
             <if test="expertIds != null">
                 AND attributed_agent_id IN <foreach collection="expertIds" item="id" open="(" separator="," close=")">#{id}</foreach>
             </if>
+            <if test="unattributedOnly">
+                AND ifNull(attributed_agent_id, '') = ''
+            </if>
             <if test="bbkIds != null and !bbkIds.isEmpty()">
                 AND ifNull(start_event.8, '') IN <foreach collection="bbkIds" item="id" open="(" separator="," close=")">#{id}</foreach>
             </if>
@@ -145,6 +148,9 @@
             <if test="traceId != null">AND trace_id = #{traceId}</if>
             <if test="expertIds != null">
                 AND agent_id IN <foreach collection="expertIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+            </if>
+            <if test="unattributedOnly">
+                AND ifNull(agent_id, '') = ''
             </if>
             <if test="bbkIds != null and !bbkIds.isEmpty()">
                 AND ifNull(root_bbk_id, '') IN <foreach collection="bbkIds" item="id" open="(" separator="," close=")">#{id}</foreach>
