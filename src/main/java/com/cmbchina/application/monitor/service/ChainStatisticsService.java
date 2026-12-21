@@ -99,8 +99,8 @@ public class ChainStatisticsService implements ChainStatisticsApplicationService
         ImmutableList.Builder<Expert> result = ImmutableList.builder();
         for (ChainAggregate row : rows) {
             String id = row.getGroupKey();
-            result.add(Expert.builder().expertId(id).expertName(id.isEmpty() ? "未归属" : label(id, labels)).metrics(metrics(row))
-                    .interfaces(ImmutableList.copyOf(perExpert.getOrDefault(id, Collections.emptyList()))).build());
+            result.add(Expert.builder().expertId(id).expertName(id.isEmpty() ? "未归属" : label(id, labels)).p90Millis(row.getP90Millis())
+                    .metrics(metrics(row)).interfaces(ImmutableList.copyOf(perExpert.getOrDefault(id, Collections.emptyList()))).build());
         }
         return result.build();
     }

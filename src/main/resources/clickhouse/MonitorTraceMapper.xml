@@ -205,6 +205,74 @@
         </choose>
         LIMIT #{pageSize} OFFSET #{offset}
     </select>
+    <sql id="pageWindows">
+        <foreach collection="windows" item="w" open="(" separator=" OR " close=")">
+            (batch_id = #{w.batchId} AND trace_id = #{w.traceId}
+             AND occurred_date BETWEEN toDate(substring(#{w.engineFrom}, 1, 10)) AND toDate(substring(#{w.to}, 1, 10))
+             AND occurred_at &gt;= toDateTime64(#{w.engineFrom}, 3, 'Asia/Shanghai')
+             AND occurred_at &lt; toDateTime64(#{w.to}, 3, 'Asia/Shanghai'))
+        </foreach>
+    </sql>
+    <!-- 只汇总当前页。带标识的调用按 attempt 去重，历史记录优先按 FINISH 计数。 -->
+    <select id="findChainSummaries" resultType="com.cmbchina.domain.monitor.model.MonitorTrace$ChainSummary">
+        SELECT batch_id, trace_id,
+            countIf(call_key != '') + if(sum(old_ends) &gt; 0, sum(old_ends), sum(old_starts)) AS batch_call_count,
+            if(sum(samples) = 0, NULL, sum(duration)) AS batch_elapsed_millis,
+            max(api_count) AS interface_count, max(has_hit) AS hit, max(has_miss) AS miss, max(has_error) AS read_error,
+            nullIf(tupleElement(minIf(matched, matched.3 != ''), 3), '') AS matched_event_id,
+            nullIf(tupleElement(minIf(first_error, first_error.3 != ''), 3), '') AS error_message
+        FROM (
+            SELECT batch_id, trace_id, call_key,
+                countIf(kind = 'HTTP' AND call_key = '' AND phase = 'START') AS old_starts,
+                countIf(kind = 'HTTP' AND call_key = '' AND phase = 'FINISH') AS old_ends,
+                count(millis) AS samples,
+                if(call_key = '', sum(ifNull(millis, 0)), argMinIf(ifNull(millis, 0), tuple(occurred_at, event_id), isNotNull(millis))) AS duration,
+                uniqExactIf(api, kind = 'EXECUTION' AND phase = 'START' AND api != '') AS api_count,
+                max(cache = 'HIT') AS has_hit, max(cache = 'MISS') AS has_miss, max(cache = 'READ_ERROR') AS has_error,
+                minIf(tuple(occurred_at, event_id, message), message != '') AS first_error,
+                minIf(tuple(<choose><when test="query.interfaceIds != null">kind != 'EXECUTION'</when><otherwise>0</otherwise></choose>,
+                    occurred_at, event_id),
+                    <choose><when test="query.interfaceIds != null or query.errorMessage != null">1</when><otherwise>0</otherwise></choose>
+                    <if test="query.interfaceIds != null">AND api IN <foreach collection="query.interfaceIds" item="id" open="(" separator="," close=")">#{id}</foreach></if>
+                    <if test="query.errorMessage != null">AND positionCaseInsensitiveUTF8(message, #{query.errorMessage}) &gt; 0</if>
+                ) AS matched
+            FROM (
+                SELECT batch_id, trace_id, event_id, occurred_at, 'HTTP' AS kind, event_phase AS phase,
+                    ifNull(attempt_id, '') AS call_key, '' AS api, '' AS cache, ifNull(error_message, '') AS message,
+                    if(event_phase = 'FINISH' AND latency_scope = 'HTTP', elapsed_millis, NULL) AS millis
+                FROM LQ13_DataGovernance.interface_monitor_batch_event_all FINAL
+                WHERE <include refid="pageWindows"/> AND event_phase IN ('START','FINISH')
+                UNION ALL
+                SELECT batch_id, trace_id, event_id, occurred_at, metric_scope, event_phase, '', ifNull(interface_id, ''),
+                    if(metric_scope = 'EXECUTION' AND event_phase = 'FINISH', ifNull(cache_result, ''), ''), ifNull(error_message, ''), NULL
+                FROM LQ13_DataGovernance.interface_monitor_event_all FINAL
+                WHERE <include refid="pageWindows"/> AND metric_scope IN ('EXECUTION','UPSTREAM')
+            )
+            GROUP BY batch_id, trace_id, call_key
+        ) GROUP BY batch_id, trace_id
+    </select>
+    <sql id="batchCallWindow">
+        batch_id = #{batchId} AND trace_id = #{traceId}
+        AND occurred_date BETWEEN toDate(substring(#{engineFrom}, 1, 10)) AND toDate(substring(#{to}, 1, 10))
+        AND occurred_at &gt;= toDateTime64(#{engineFrom}, 3, 'Asia/Shanghai')
+        AND occurred_at &lt; toDateTime64(#{to}, 3, 'Asia/Shanghai')
+    </sql>
+    <select id="findBatchCallEvents" resultType="com.cmbchina.domain.monitor.model.MonitorTrace$Event">
+        SELECT event_id, toString(events.occurred_at) AS occurred_at, kind, phase, attempt_id, parent_attempt_id,
+            interface_id, execution_id, started_at, outcome, elapsed_millis
+        FROM (
+            SELECT event_id, occurred_at, 'HTTP' AS kind, event_phase AS phase, attempt_id, NULL AS parent_attempt_id,
+                NULL AS interface_id, NULL AS execution_id, NULL AS started_at, outcome,
+                if(latency_scope = 'HTTP', elapsed_millis, NULL) AS elapsed_millis
+            FROM LQ13_DataGovernance.interface_monitor_batch_event_all FINAL
+            WHERE <include refid="batchCallWindow"/> AND event_phase IN ('START','FINISH')
+            UNION ALL
+            SELECT event_id, occurred_at, 'EXECUTION', event_phase, NULL, parent_attempt_id, interface_id, execution_id,
+                toString(started_at), NULL, NULL
+            FROM LQ13_DataGovernance.interface_monitor_event_all FINAL
+            WHERE <include refid="batchCallWindow"/> AND metric_scope = 'EXECUTION' AND notEmpty(ifNull(interface_id,''))
+        ) AS events ORDER BY events.occurred_at, event_id
+    </select>
     <select id="findEvents" resultType="com.cmbchina.domain.monitor.model.MonitorTrace$Event">
         SELECT DISTINCT event_id, batch_id, CAST(events.occurred_at AS String) AS occurred_at, trace_id, entrypoint,
             agent_id, agent_version, bbk_id, sap_id, kind, phase, outcome, business_outcome, write_outcome,

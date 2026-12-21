@@ -1,5 +1,6 @@
 package com.cmbchina.domain.monitor.support;
 
+import com.cmbchina.domain.monitor.model.MonitorTrace.ChainSummary;
 import com.cmbchina.domain.monitor.model.MonitorTrace.Event;
 import com.cmbchina.domain.monitor.model.MonitorTrace.NamedId;
 import com.cmbchina.domain.monitor.model.MonitorTrace.Payload;
@@ -16,6 +17,10 @@ public interface MonitorTraceSupport {
     long countStarts(Query query);
 
     List<Event> findStarts(Query query);
+
+    List<ChainSummary> findChainSummaries(List<TimelineWindow> windows, Query query);
+
+    List<Event> findBatchCallEvents(TimelineWindow window);
 
     List<Event> findEvents(Set<String> batchIds, String from, String to, boolean includeRuleFailures);
 

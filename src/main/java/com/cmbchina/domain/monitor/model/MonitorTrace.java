@@ -182,9 +182,25 @@ public final class MonitorTrace {
         private long elapsedMillis;
     }
 
+    /** 当前页每条链路的汇总，不包含调用明细。 */
+    @Getter
+    @Setter
+    public static class ChainSummary {
+        private String batchId;
+        private String traceId;
+        private long batchCallCount;
+        private Long batchElapsedMillis;
+        private long interfaceCount;
+        private boolean hit;
+        private boolean miss;
+        private boolean readError;
+        private String matchedEventId;
+        private String errorMessage;
+    }
+
     /** 单次批量 HTTP 调用，缺失的耗时不按零计算。 */
     @Value
-    @Builder
+    @Builder(toBuilder = true)
     public static class BatchCall {
         String eventId;
         String attemptId;
@@ -201,7 +217,10 @@ public final class MonitorTrace {
         Event start;
         Event finish;
         @JsonInclude(JsonInclude.Include.NON_NULL)
-        List<BatchCall> batchCalls;
+        Long batchCallCount;
+        Long batchElapsedMillis;
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        Long interfaceCount;
         TimeRange timeRange;
         NamedId expert;
         List<NamedId> interfaces;

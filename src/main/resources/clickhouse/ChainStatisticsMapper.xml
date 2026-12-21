@@ -67,8 +67,8 @@
             countIf(root_status = 'PENDING') AS pending, toUInt64(0) AS unknown_count,
             countIf(sampled) AS elapsed_samples,
             if(elapsed_samples = 0, NULL, avgIf(assumeNotNull(elapsed_ms), sampled)) AS avg_millis,
-            if(dimension.1 != 'minute' OR elapsed_samples = 0, NULL,
-                quantileExactIf(0.90)(assumeNotNull(elapsed_ms), sampled AND dimension.1 = 'minute')) AS p90_millis,
+            if(dimension.1 NOT IN ('minute', 'expert') OR elapsed_samples = 0, NULL,
+                quantileExactIf(0.90)(assumeNotNull(elapsed_ms), sampled AND dimension.1 IN ('minute', 'expert'))) AS p90_millis,
             if(elapsed_samples = 0, NULL, quantileExactIf(0.95)(assumeNotNull(elapsed_ms), sampled)) AS p95_millis
         FROM
         (
