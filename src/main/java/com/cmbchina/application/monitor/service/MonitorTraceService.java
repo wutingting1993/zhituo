@@ -335,6 +335,9 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
         query.setKeyword(term(query.getKeyword()));
         query.setExpert(term(query.getExpert()));
         query.setExpertId(term(query.getExpertId()));
+        if (query.isUnattributedOnly() && (query.getExpert() != null || query.getExpertId() != null)) {
+            throw invalid("未归属筛选不能同时选择领域专家");
+        }
         query.setInterfaceText(term(query.getInterfaceText()));
         query.setInterfaceId(term(query.getInterfaceId()));
         query.setBbkIds(resolveBbkIds(query.getBbkIds()));
@@ -348,9 +351,9 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
     }
 
     private void resolveNames(Query query) {
-        if (query.getExpertId() != null) {
+        if (!query.isUnattributedOnly() && query.getExpertId() != null) {
             query.setExpertIds(Collections.singletonList(query.getExpertId()));
-        } else if (query.getExpert() != null) {
+        } else if (!query.isUnattributedOnly() && query.getExpert() != null) {
             query.setExpertIds(withExactId(query.getExpert(), support.findExpertIds(query.getExpert())));
         }
         if (query.getInterfaceId() != null) {

@@ -8,7 +8,7 @@
         AND notEmpty(ifNull(trace_id, '')) AND notEmpty(batch_id)
     </sql>
 
-    <!-- 外部入口决定链路生命周期，HTTP 只补充专家归属。多个根或冲突终态不推断成功。 -->
+    <!-- 所有带 batch_id 和 trace_id 的事件均可形成链路，最早事件作为链路入口。 -->
     <sql id="chains">
         SELECT trace_id, batch_id, attributed_agent AS agent_id, entry.1 AS root_start,
             entry.2 AS root_event_id, entry.3 AS root_attempt_id, entry.4 AS root_kind,
@@ -16,41 +16,39 @@
             if(has_finish, terminal.1, NULL) AS root_end,
             if(has_finish, terminal.2, NULL) AS root_finish_id,
             if(has_finish, terminal.3, NULL) AS root_error_message,
-            multiIf(roots != 1 OR outcomes &gt; 1, 'UNKNOWN', NOT has_finish, 'PENDING',
+            multiIf(outcomes &gt; 1, 'UNKNOWN', NOT has_finish, 'PENDING',
                 terminal.4 IN ('SUCCESS','FAILURE','CANCELLED'), terminal.4, 'UNKNOWN') AS root_status,
             if(root_end &gt;= root_start, toUnixTimestamp64Milli(root_end) - toUnixTimestamp64Milli(root_start), NULL) AS elapsed_ms,
             interface_ids
         FROM
         (
-            WITH kind IN ('WORKFLOW','SERVICE') AS is_root,
-                is_root AND phase = 'START' AS is_start, is_root AND phase = 'FINISH' AS is_finish
+            WITH phase = 'FINISH' AND result != '' AS is_finish
             SELECT trace_key AS trace_id, batch_id,
-                argMinIf(tuple(start_at, event_id, attempt, kind, bbk, sap), tuple(start_at, event_id), is_start) AS entry,
+                argMin(tuple(start_at, event_id, attempt, kind, bbk, sap), tuple(start_at, event_id)) AS entry,
                 argMaxIf(tuple(occurred_at, event_id, error_text, result), tuple(occurred_at, event_id), is_finish) AS terminal,
-                uniqExactIf(attempt, is_root) AS roots, uniqExactIf(result, is_finish) AS outcomes,
+                uniqExactIf(result, is_finish) AS outcomes,
                 countIf(is_finish) &gt; 0 AS has_finish,
-                argMinIf(expert, tuple(NOT is_root, occurred_at, event_id), expert != '' AND kind != 'EXECUTION') AS attributed_agent,
-                groupUniqArrayIf(api, kind = 'EXECUTION' AND api != '') AS interface_ids
+                argMinIf(expert, tuple(start_at, occurred_at, event_id), expert != '') AS attributed_agent,
+                groupUniqArrayIf(api, kind = 'EXECUTION' AND phase = 'START' AND api != '') AS interface_ids
             FROM
             (
                 SELECT assumeNotNull(trace_id) AS trace_key, batch_id, event_id, occurred_at, ifNull(started_at, occurred_at) AS start_at,
                     metric_scope AS kind, event_phase AS phase, ifNull(attempt_id, '') AS attempt,
-                    agent_id AS expert, ifNull(interface_id, '') AS api, error_message AS error_text, outcome AS result,
+                    ifNull(agent_id, '') AS expert, ifNull(interface_id, '') AS api, ifNull(error_message, '') AS error_text,
+                    ifNull(outcome, '') AS result,
                     ifNull(bbk_id, '') AS bbk, ifNull(sap_id, '') AS sap
                 FROM LQ13_DataGovernance.interface_monitor_event_all FINAL
                 WHERE <include refid="com.cmbchina.infrastructure.monitor.dao.mapper.ChainStatisticsMapper.period"/>
-                    AND ((metric_scope IN ('WORKFLOW','SERVICE') AND empty(ifNull(parent_attempt_id, ''))
-                        AND notEmpty(ifNull(attempt_id, '')) AND notEmpty(ifNull(node_id, '')))
-                        OR (metric_scope = 'EXECUTION' AND event_phase = 'START'))
                 UNION ALL
                 SELECT assumeNotNull(trace_id) AS trace_key, batch_id, event_id, occurred_at, occurred_at AS start_at,
-                    'HTTP' AS kind, event_phase AS phase, '' AS attempt, agent_id AS expert, '' AS api,
-                    NULL AS error_text, '' AS result, ifNull(bbk_id, '') AS bbk, ifNull(sap_id, '') AS sap
+                    'HTTP' AS kind, event_phase AS phase, ifNull(attempt_id, '') AS attempt, ifNull(agent_id, '') AS expert, '' AS api,
+                    ifNull(error_message, '') AS error_text, ifNull(outcome, '') AS result,
+                    ifNull(bbk_id, '') AS bbk, ifNull(sap_id, '') AS sap
                 FROM LQ13_DataGovernance.interface_monitor_batch_event_all FINAL
-                WHERE <include refid="com.cmbchina.infrastructure.monitor.dao.mapper.ChainStatisticsMapper.period"/> AND agent_id != '' AND event_phase IN ('START', 'FINISH')
+                WHERE <include refid="com.cmbchina.infrastructure.monitor.dao.mapper.ChainStatisticsMapper.period"/>
             )
             GROUP BY trace_key, batch_id
-            HAVING countIf(is_start) &gt; 0 AND entry.1 &gt;= toDateTime64(#{startTime}, 3, 'Asia/Shanghai')
+            HAVING entry.1 &gt;= toDateTime64(#{startTime}, 3, 'Asia/Shanghai')
                 AND entry.1 &lt; toDateTime64(#{endTime}, 3, 'Asia/Shanghai')
         )
     </sql>

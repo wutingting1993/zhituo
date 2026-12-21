@@ -32,6 +32,7 @@ public final class MonitorTrace {
         private List<String> cacheStatuses;
         private String expert;
         private String expertId;
+        private boolean unattributedOnly;
         private List<String> bbkIds;
         private String sapId;
         @JsonProperty("interface")

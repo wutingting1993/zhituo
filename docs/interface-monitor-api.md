@@ -297,7 +297,7 @@ summary 和 points 的每项均返回下表字段，计数为非负 int64。buck
 | 链路指标 elapsedSamples、avgMillis、p95Millis | integer、number 或 null、number 或 null | 已完成且有有效耗时的链路样本数、平均及 P95 毫秒耗时。无有效样本时两项耗时为空 |
 | 覆盖率对象 interfaceId、interfaceName、chainCount | string、string、integer | 配置接口 ID、名称、使用该接口的去重链路数。除以同层 total 得覆盖率。每位专家的使用接口数取其 interfaces 的长度 |
 
-按[既有事件关联规则](interface-monitor-external-trace-fields.md)区分同一 traceId 下的不同客户级执行。按 traceId 和 batchId 组合分组，要求二者非空。外部节点中有 attemptId 和 nodeId、无父节点且存在 START 的记录作为入口，缺少入口的历史批次不计入。优先取入口的非空专家 ID，其次使用批量 HTTP 事件。统计及下钻列表读取至窗口结束后两日，多入口或终态结果冲突归入待核实。没有符合条件的入口时，summary 数量均为零、耗时为空，不能据此推断历史已覆盖。一次执行内多次批量 HTTP 请求只计一条链路，未进入引擎也计入。使用入口终态判定最终结果。只统计 EXECUTION 开始事件中非空的配置接口 ID，同链路去重，含缓存命中和执行失败。上游重试不重复计数。各接口覆盖率可重叠。参数错误返回 10000，监控数据源错误返回 10006。
+按[既有事件关联规则](interface-monitor-external-trace-fields.md)区分同一 traceId 下的不同客户级执行。按 traceId 和 batchId 组合分组，要求二者非空。所有有数据的事件均可形成链路，不再要求必须存在 WORKFLOW 或 SERVICE 入口；链路入口取该组合中最早的 `started_at`，缺失时回退到 `occurred_at`，同一时间按 `event_id` 稳定排序。统计及下钻列表读取至窗口结束后两日。没有终态的链路归为未结束，多个不同终态归为待核实；缺少入口类型、专家或接口信息时仍保留链路并按可用字段统计。一次执行内多次批量 HTTP 请求只计一条链路，未进入引擎也计入。终态取链路内可采集的最晚 FINISH 结果。只统计 EXECUTION 开始事件中非空的配置接口 ID，同链路去重，含缓存命中和执行失败。上游重试不重复计数。各接口覆盖率可重叠。参数错误返回 10000，监控数据源错误返回 10006。
 
 响应示例
 
@@ -312,7 +312,7 @@ summary 和 points 的每项均返回下表字段，计数为非负 int64。buck
 
 ## POST /api/v1/interface-monitor/traces/query
 
-新增可选布尔字段 `chainMode`，省略或 false 沿用批量入口查询。链路视图下钻传 true，按链路统计的入口开始时间、专家归属、配置接口执行集合及最终结果筛选，不要求存在批量 HTTP 入口。专家行传 expertId，失败数另传 statuses 为 ["FAILURE"]，接口覆盖率下钻传 interfaceId。沿用原分页和信封。链路模式下 start.rootStatus 为必返非空 string，与本模式 statuses 的可选值一致，分别为 SUCCESS、FAILURE、CANCELLED、PENDING、UNKNOWN，其中 UNKNOWN 代表待核实，本模式不接受 PARTIAL_FAILURE。timeRange 取根节点起止时间及差值，无有效终态时为空。入口 start.kind 为 WORKFLOW 或 SERVICE 标签，finish.outcome 表示入口结果，finish.elapsedMillis 不作为批量耗时，未结束时 finish 为空。参数校验及数据源错误码同本文开头。
+新增可选布尔字段 `chainMode`，省略或 false 沿用批量入口查询。链路视图下钻传 true，按链路统计的入口开始时间、专家归属、配置接口执行集合及最终结果筛选，不要求存在批量 HTTP 入口。专家行传 expertId，未归属行传 `unattributedOnly: true`，失败数另传 statuses 为 ["FAILURE"]，接口覆盖率下钻传 interfaceId。`unattributedOnly` 与 `expert`、`expertId` 互斥。沿用原分页和信封。链路模式下 start.rootStatus 为必返非空 string，与本模式 statuses 的可选值一致，分别为 SUCCESS、FAILURE、CANCELLED、PENDING、UNKNOWN，其中 UNKNOWN 代表待核实，本模式不接受 PARTIAL_FAILURE。timeRange 取根节点起止时间及差值，无有效终态时为空。入口 start.kind 为 WORKFLOW 或 SERVICE 标签，finish.outcome 表示入口结果，finish.elapsedMillis 不作为批量耗时，未结束时 finish 为空。参数校验及数据源错误码同本文开头。
 
 下钻示例 `{"chainMode":true,"timeMode":"CUSTOM","startTime":"2026-12-17 14:00:00.000","endTime":"2026-12-17 15:00:00.000","expertId":"agent-01","statuses":["FAILURE"],"pageNumber":1,"pageSize":10}`。响应项关键字段示例 `{"start":{"kind":"SERVICE","rootStatus":"FAILURE","batchId":"B1","traceId":"T1","attemptId":"R1","occurredAt":"2026-12-17 14:03:00.000"},"finish":{"outcome":"FAILURE","elapsedMillis":null},"interfaces":[]}`。
 
@@ -329,6 +329,7 @@ summary 和 points 的每项均返回下表字段，计数为非负 int64。buck
 | errorMessage | string | 可选，按已采集的错误信息字面子串匹配，忽略英文大小写 |
 | expert、interface | string | 可选，精确匹配 ID 或包含当前配置名称。配置缺失时可直接查询历史 ID |
 | expertId、interfaceId | string | 可选，精确匹配专家 ID、接口 ID。有非空 ID 时优先使用 ID，同项的手输条件不参与匹配 |
+| unattributedOnly | boolean | 可选，默认 false。为 true 时仅查询未归属链路（专家 ID 为空），与 `expert`、`expertId` 互斥；冲突返回 10000 |
 | keyword | string | 可选，按字面子串匹配请求体、响应体、请求头名称或值、响应头名称或值，忽略英文大小写 |
 | statuses | string[] | 可选，空数组或 null 查询全部状态。多值之间为或关系，可选 `SUCCESS`、`PARTIAL_FAILURE`、`FAILURE`、`CANCELLED`、`PENDING`，最多 5 项 |
 | cacheStatuses | string[] | 可选，取值为 `ALL_HIT`（全部命中）、`PARTIAL_HIT`（部分命中）、`ALL_MISS`（全部未命中）、`READ_ERROR`（缓存读取异常）、`NOT_QUERIED`（未查询缓存），最多 5 项。空数组或 null 查询全部。 |
