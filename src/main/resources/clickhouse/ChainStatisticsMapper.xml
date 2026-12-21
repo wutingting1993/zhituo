@@ -15,18 +15,23 @@
             entry.5 AS root_bbk_id, entry.6 AS root_sap_id,
             if(has_finish, terminal.1, NULL) AS root_end,
             if(has_finish, terminal.2, NULL) AS root_finish_id,
-            if(has_finish, terminal.3, NULL) AS root_error_message,
-            multiIf(outcomes &gt; 1, 'UNKNOWN', NOT has_finish, 'PENDING',
-                terminal.4 IN ('SUCCESS','FAILURE','CANCELLED'), terminal.4, 'UNKNOWN') AS root_status,
+            nullIf(failure_message, '') AS root_error_message,
+            multiIf(has_success AND has_failure, 'PARTIAL_FAILURE', has_failure, 'FAILURE',
+                has_success, 'SUCCESS', has_finish, 'CANCELLED', 'PENDING') AS root_status,
             if(root_end &gt;= root_start, toUnixTimestamp64Milli(root_end) - toUnixTimestamp64Milli(root_start), NULL) AS elapsed_ms,
             interface_ids
         FROM
         (
-            WITH phase = 'FINISH' AND result != '' AS is_finish
+            WITH phase IN ('RULE_LOOKUP_FAILED', 'RULE_PARSE_FAILED') AS rule_failed,
+                rule_failed OR (phase = 'FINISH' AND result IN ('FAILURE', 'FAILED', 'PARTIAL_FAILURE')) AS is_failure,
+                phase = 'FINISH' AND result IN ('SUCCESS', 'PARTIAL_FAILURE') AS is_success,
+                is_failure OR is_success OR (phase = 'FINISH' AND result = 'CANCELLED') AS is_finish
             SELECT trace_key AS trace_id, batch_id,
                 argMin(tuple(start_at, event_id, attempt, kind, bbk, sap), tuple(start_at, event_id)) AS entry,
-                argMaxIf(tuple(occurred_at, event_id, error_text, result), tuple(occurred_at, event_id), is_finish) AS terminal,
-                uniqExactIf(result, is_finish) AS outcomes,
+                argMaxIf(tuple(occurred_at, event_id), tuple(occurred_at, event_id), is_finish) AS terminal,
+                argMaxIf(error_text, tuple(occurred_at, event_id), is_failure AND error_text != '') AS failure_message,
+                countIf(is_success) &gt; 0 AS has_success,
+                countIf(is_failure) &gt; 0 AS has_failure,
                 countIf(is_finish) &gt; 0 AS has_finish,
                 argMinIf(expert, tuple(start_at, occurred_at, event_id), expert != '') AS attributed_agent,
                 groupUniqArrayIf(api, kind = 'EXECUTION' AND phase = 'START' AND api != '') AS interface_ids
@@ -54,12 +59,12 @@
     </sql>
 
     <select id="aggregate" resultType="com.cmbchina.domain.monitor.model.ChainAggregate">
-        WITH root_status IN ('SUCCESS', 'FAILURE') AND isNotNull(elapsed_ms)
+        WITH root_status IN ('SUCCESS', 'FAILURE', 'PARTIAL_FAILURE') AND isNotNull(elapsed_ms)
             AND dimension.1 IN ('summary','minute','expert') AS sampled
         SELECT dimension.1 AS category, dimension.2 AS group_key, dimension.3 AS interface_id,
             count() AS total, countIf(root_status = 'SUCCESS') AS success,
-            countIf(root_status = 'FAILURE') AS failure, countIf(root_status = 'CANCELLED') AS cancelled,
-            countIf(root_status = 'PENDING') AS pending, countIf(root_status = 'UNKNOWN') AS unknown_count,
+            countIf(root_status IN ('FAILURE', 'PARTIAL_FAILURE')) AS failure, countIf(root_status = 'CANCELLED') AS cancelled,
+            countIf(root_status = 'PENDING') AS pending, toUInt64(0) AS unknown_count,
             countIf(sampled) AS elapsed_samples,
             if(elapsed_samples = 0, NULL, avgIf(assumeNotNull(elapsed_ms), sampled)) AS avg_millis,
             if(dimension.1 != 'minute' OR elapsed_samples = 0, NULL,
