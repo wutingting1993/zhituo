@@ -51,7 +51,6 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
     private static final int MAX_BRANCHES = 45;
     private static final Set<String> PAYLOAD_KINDS = ImmutableSet.of("HTTP", "UPSTREAM", "WORKFLOW", "SERVICE");
     private static final Set<String> CACHE_STATUSES = ImmutableSet.of("ALL_HIT", "PARTIAL_HIT", "ALL_MISS", "READ_ERROR", "NOT_QUERIED");
-    private static final Set<String> CHAIN_STATUSES = ImmutableSet.of("SUCCESS", "UNKNOWN", "FAILURE", "CANCELLED", "PENDING");
     private static final Set<String> STATUSES = ImmutableSet.of("SUCCESS", "PARTIAL_FAILURE", "FAILURE", "CANCELLED", "PENDING");
     private static final Comparator<Event> HTTP_EVENT_ORDER = Comparator.comparing(Event::getOccurredAt)
             .thenComparing(Event::getEntrypoint, Comparator.nullsLast(Comparator.naturalOrder()))
@@ -175,8 +174,8 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
     }
 
     private void validateRoot(Cursor locator) {
-        if (locator.isChainMode() && (term(locator.getTraceId()) == null || term(locator.getAttemptId()) == null)) {
-            throw invalid("链路详情需要跟踪 ID 和入口调用 ID");
+        if (locator.isChainMode() && term(locator.getTraceId()) == null) {
+            throw invalid("链路详情需要跟踪 ID");
         }
     }
 
@@ -190,7 +189,8 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
         query.setStartTime(TIME.format(start));
         query.setEndTime(TIME.format(start.plusNanos(1000000)));
         query.setPageSize(1);
-        return support.findStarts(query).stream().filter(event -> attemptId.equals(event.getAttemptId())).findFirst().orElse(null);
+        return support.findStarts(query).stream().filter(event -> attemptId == null || attemptId.equals(event.getAttemptId())).findFirst()
+                .orElse(null);
     }
 
     private List<Event> chainEvents(Event entry, List<Event> events) {
@@ -324,7 +324,7 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
         if (pageNumber < 1) {
             throw invalid("页码必须大于等于 1");
         }
-        validateSelections(query.getStatuses(), query.isChainMode() ? CHAIN_STATUSES : STATUSES, "请求状态无效");
+        validateSelections(query.getStatuses(), STATUSES, "请求状态无效");
         validateSelections(query.getCacheStatuses(), CACHE_STATUSES, "缓存结果无效");
         query.setPageNumber(pageNumber);
         query.setPageSize(limit);
