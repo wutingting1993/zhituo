@@ -82,6 +82,8 @@ public class MonitorTraceSupportImpl implements MonitorTraceSupport {
                 item.setEntrypoint(group.getEntrypoint());
                 item.setAgentId(group.getAgentId());
                 item.setAgentVersion(group.getAgentVersion());
+                item.setBbkId(group.getBbkId());
+                item.setSapId(group.getSapId());
                 item.setAttemptId(group.getAttemptId());
                 item.setParentAttemptId(group.getParentAttemptId());
                 item.setKind(group.getKind());

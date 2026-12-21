@@ -32,6 +32,8 @@ public final class MonitorTrace {
         private List<String> cacheStatuses;
         private String expert;
         private String expertId;
+        private List<String> bbkIds;
+        private String sapId;
         @JsonProperty("interface")
         private String interfaceText;
         private String interfaceId;
@@ -74,6 +76,9 @@ public final class MonitorTrace {
         private String entrypoint;
         private String agentId;
         private String agentVersion;
+        private String bbkId;
+        private String bbkName;
+        private String sapId;
         @JsonIgnore
         private String attributedAgentId;
         @JsonIgnore

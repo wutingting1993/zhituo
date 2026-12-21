@@ -12,6 +12,7 @@
     <sql id="chains">
         SELECT trace_id, batch_id, attributed_agent AS agent_id, entry.1 AS root_start,
             entry.2 AS root_event_id, entry.3 AS root_attempt_id, entry.4 AS root_kind,
+            entry.5 AS root_bbk_id, entry.6 AS root_sap_id,
             if(has_finish, terminal.1, NULL) AS root_end,
             if(has_finish, terminal.2, NULL) AS root_finish_id,
             if(has_finish, terminal.3, NULL) AS root_error_message,
@@ -24,7 +25,7 @@
             WITH kind IN ('WORKFLOW','SERVICE') AS is_root,
                 is_root AND phase = 'START' AS is_start, is_root AND phase = 'FINISH' AS is_finish
             SELECT trace_key AS trace_id, batch_id,
-                argMinIf(tuple(start_at, event_id, attempt, kind), tuple(start_at, event_id), is_start) AS entry,
+                argMinIf(tuple(start_at, event_id, attempt, kind, bbk, sap), tuple(start_at, event_id), is_start) AS entry,
                 argMaxIf(tuple(occurred_at, event_id, error_text, result), tuple(occurred_at, event_id), is_finish) AS terminal,
                 uniqExactIf(attempt, is_root) AS roots, uniqExactIf(result, is_finish) AS outcomes,
                 countIf(is_finish) &gt; 0 AS has_finish,
@@ -34,7 +35,8 @@
             (
                 SELECT assumeNotNull(trace_id) AS trace_key, batch_id, event_id, occurred_at, ifNull(started_at, occurred_at) AS start_at,
                     metric_scope AS kind, event_phase AS phase, ifNull(attempt_id, '') AS attempt,
-                    agent_id AS expert, ifNull(interface_id, '') AS api, error_message AS error_text, outcome AS result
+                    agent_id AS expert, ifNull(interface_id, '') AS api, error_message AS error_text, outcome AS result,
+                    ifNull(bbk_id, '') AS bbk, ifNull(sap_id, '') AS sap
                 FROM LQ13_DataGovernance.interface_monitor_event_all FINAL
                 WHERE <include refid="com.cmbchina.infrastructure.monitor.dao.mapper.ChainStatisticsMapper.period"/>
                     AND ((metric_scope IN ('WORKFLOW','SERVICE') AND empty(ifNull(parent_attempt_id, ''))
@@ -43,7 +45,7 @@
                 UNION ALL
                 SELECT assumeNotNull(trace_id) AS trace_key, batch_id, event_id, occurred_at, occurred_at AS start_at,
                     'HTTP' AS kind, event_phase AS phase, '' AS attempt, agent_id AS expert, '' AS api,
-                    NULL AS error_text, '' AS result
+                    NULL AS error_text, '' AS result, ifNull(bbk_id, '') AS bbk, ifNull(sap_id, '') AS sap
                 FROM LQ13_DataGovernance.interface_monitor_batch_event_all FINAL
                 WHERE <include refid="com.cmbchina.infrastructure.monitor.dao.mapper.ChainStatisticsMapper.period"/> AND agent_id != '' AND event_phase IN ('START', 'FINISH')
             )
