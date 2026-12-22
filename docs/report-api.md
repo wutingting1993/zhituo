@@ -24,7 +24,21 @@
 
 ## 统计实现说明
 
-当前页面的顶部统计、执行走势、支行明细和两个支行查看率榜单使用新增 `ReportStatisticsMapper`，数据库按排程、推荐结果、行为/接触三类事实筛选和聚合，Java负责复用比例及人均的基础数、精确比较、排序、TOPN、响应组装和日期补零。旧查询保存在 `LegacyReportMapper`，规划视角及筛选选项仍走旧查询。各统计粒度独立去重，不累加分组客户数。
+PlanReportNext 页面展示的数据接口 `/reports/summary`、`/reports/execution-overview`、`/reports/execution-branches`（含查看率 TOP10 和需关注支行）、`/reports/execution-branch-rankings`、`/reports/attention-branches`、`/reports/execution-branches/managers`、`/reports/execution-branches/skills`、`/reports/execution-trend` 由 `ReportClickHouseMapper` 查询 ClickHouse 分布式表 `zhituo_skill_detail_all FINAL`。查询按请求日期及分行、支行、等级、技能条件过滤，在各响应粒度独立精确去重；总计不累加分组去重值。`/reports/filters` 的分行、支行、技能和等级候选项仍由现有 TDsql/MySQL Mapper 查询。旧 `ReportStatisticsMapper` 与 `LegacyReportMapper` 文件保留，规划及其他既有查询继续沿用其原实现。
+
+| 接口 | CK Mapper 查询 |
+| --- | --- |
+| `POST /reports/summary` | `summaryStats` |
+| `POST /reports/execution-overview` | `aggregateStats(TOTAL)` |
+| `POST /reports/execution-branches` | `branchPage`、`branchCount`；`includeRankings=true` 时加 `branchRankings` |
+| `POST /reports/execution-branch-rankings` | `branchRankings` |
+| `POST /reports/attention-branches` | `aggregateStats(BRANCH)` |
+| `POST /reports/execution-branches/managers` | `aggregateStats(TOTAL, MANAGER)`、`aggregateOptions(MANAGER_SKILL)`、`organization` |
+| `POST /reports/execution-branches/skills` | `aggregateStats(TOTAL, SKILL)`、`organization` |
+| `POST /reports/execution-trend` | `aggregateStats(DAY)` |
+| `POST /reports/filters` | 保持原有候选项 Mapper 查询，不调用 ClickHouse |
+
+ClickHouse 查询参数通过 MyBatis 绑定。分支行排序字段由 XML 内固定白名单映射；分页、榜单和下钻汇总分别执行独立查询。当前尚未连接目标 ClickHouse 实例，查询结果及执行计划需在目标环境验证。CK 加工未写入的未执行排程无法由宽表查询恢复。
 
 当前推荐结果任务数按 `COUNT(DISTINCT CONCAT(r.trace_id, r.custuid))`，推荐客户数按 `COUNT(DISTINCT r.custuid)`，经理数按 `COUNT(DISTINCT r.tenant_id)`；查看、洞察、电访按各自事件条件对 `a.customer_id` 去重，接触通过 `LEFT JOIN` 接触明细并按 `d.cust_uid` 去重。派生率、人均和流失指标由后端复用基础数计算。
 
@@ -32,7 +46,7 @@
 
 2026-12-16行为事件关联更新：当前页面各维度共用的 `actionStatsQuery` 中，`swe_html_preview_click_events a` 与 `swe_cron_executions e` 仅按 `a.trace_id = e.trace_id` 关联，移除 `a.cron_task_id = j.id`。事件公共筛选改为 `((a.event_type = 'preview_view' AND a.template_type = 'sub') OR (a.event_type = 'button_click' AND a.button_type IN ('insight', 'phone', 'plan')))`。执行日期及分行/支行/等级/技能条件保留；事件表不再附加clicked_at日期范围；2026-12-17更新：查看客户数按子方案预览（event_type=preview_view且template_type=sub）或plan按钮点击（event_type=button_click且button_type=plan）对customer_id取并集去重；其余条件聚合保持：洞察为button_type=insight，电访为button_type=phone，接触按LEFT JOIN得到的d.cust_uid直接去重，不额外限定事件/按钮；未匹配接触明细的事件不计入接触数。由于公共过滤仅保留子方案预览以及insight/phone/plan按钮点击，因此实际能纳入接触的事件受此公共过滤范围限制。适用于summary、execution-overview、execution-branches（含榜单）、execution-trend及经理/技能下钻；请求响应字段、可空规则、校验和错误码保持原契约。
 
-当前新 Mapper 的静态核对和Java门禁状态见[SQL验证记录](report-sql-validation.md)。该记录区分本轮静态核对与历史版本的功能对照；新 Mapper 尚未完成数据库结果对照或执行计划验证。
+历史 `ReportStatisticsMapper` 的验证记录见[SQL验证记录](report-sql-validation.md)；该记录不涵盖本次新增的 ClickHouse 查询。本次 ClickHouse 查询尚未在目标数据库执行，执行计划也未验证。
 
 ## 2. 统一响应与结果判断
 
@@ -141,7 +155,7 @@ filters使用bbkId和orgId联动技能，两者同时传时取交集，支持仅
 
 ## 3.2 顶部统计指标
 
-实现说明：顶部统计使用 `ReportStatisticsMapper` 的排程、推荐结果、行为/接触和覆盖支行查询；比例、人均指标由后端复用基础计数计算。机构均值及均值差不再计算。新 Mapper 的数据库对照及执行计划尚未验证，见[SQL验证记录](report-sql-validation.md)。
+实现说明：顶部统计由 ClickHouse 对 `zhituo_skill_detail_all FINAL` 独立聚合，比例和人均指标沿用现有应用层计算规则。机构均值及均值差不再计算。
 
 **请求**：`POST /api/v1/reports/summary`
 

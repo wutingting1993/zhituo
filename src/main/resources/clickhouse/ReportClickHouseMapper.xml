@@ -1,0 +1,151 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.cmbchina.infrastructure.report.dao.mapper.ReportClickHouseMapper">
+  <sql id="filters">
+    zhituo_skill_detail_all.execute_date &gt;= #{query.startDate} AND zhituo_skill_detail_all.execute_date &lt;= #{query.endDate}
+    <if test="query.bbkId != null">AND zhituo_skill_detail_all.first_bbk_id = #{query.bbkId}</if>
+    <if test="query.orgId != null">AND zhituo_skill_detail_all.org_id = #{query.orgId}</if>
+    <if test="query.level != null">AND zhituo_skill_detail_all.pst_lvl = #{query.level}</if>
+    <if test="!query.skillIds.isEmpty()">AND zhituo_skill_detail_all.skill_id = #{query.skillIds[0]}</if>
+  </sql>
+  <sql id="dimensionKeys">
+    <choose>
+      <when test="dimension.name() == 'DAY'">toString(zhituo_skill_detail_all.execute_date) AS `key`, '' AS second_key</when>
+      <when test="dimension.name() == 'BRANCH'">zhituo_skill_detail_all.first_bbk_id AS `key`, zhituo_skill_detail_all.org_id AS second_key</when>
+      <when test="dimension.name() == 'BANK'">zhituo_skill_detail_all.first_bbk_id AS `key`, '' AS second_key</when>
+      <when test="dimension.name() == 'MANAGER'">zhituo_skill_detail_all.sap_id AS `key`, '' AS second_key</when>
+      <when test="dimension.name() == 'MANAGER_SKILL'">zhituo_skill_detail_all.sap_id AS `key`, zhituo_skill_detail_all.skill_id AS second_key</when>
+      <when test="dimension.name() == 'SKILL'">zhituo_skill_detail_all.skill_id AS `key`, '' AS second_key</when>
+      <when test="dimension.name() == 'PLAN'">zhituo_skill_detail_all.plan_id AS `key`, '' AS second_key</when>
+      <when test="dimension.name() == 'PLAN_SKILL'">zhituo_skill_detail_all.plan_id AS `key`, zhituo_skill_detail_all.skill_id AS second_key</when>
+      <otherwise>'TOTAL' AS `key`, '' AS second_key</otherwise>
+    </choose>
+  </sql>
+  <sql id="dimensionGroup">
+    <choose>
+      <when test="dimension.name() == 'DAY'">zhituo_skill_detail_all.execute_date</when>
+      <when test="dimension.name() == 'BRANCH'">zhituo_skill_detail_all.first_bbk_id, zhituo_skill_detail_all.org_id</when>
+      <when test="dimension.name() == 'BANK'">zhituo_skill_detail_all.first_bbk_id</when>
+      <when test="dimension.name() == 'MANAGER'">zhituo_skill_detail_all.sap_id</when>
+      <when test="dimension.name() == 'MANAGER_SKILL'">zhituo_skill_detail_all.sap_id, zhituo_skill_detail_all.skill_id</when>
+      <when test="dimension.name() == 'SKILL'">zhituo_skill_detail_all.skill_id</when>
+      <when test="dimension.name() == 'PLAN'">zhituo_skill_detail_all.plan_id</when>
+      <when test="dimension.name() == 'PLAN_SKILL'">zhituo_skill_detail_all.plan_id, zhituo_skill_detail_all.skill_id</when>
+      <otherwise>tuple()</otherwise>
+    </choose>
+  </sql>
+  <sql id="counts">
+    uniqExactIf(zhituo_skill_detail_all.plan_id, notEmpty(zhituo_skill_detail_all.plan_id)) AS plan_count,
+    uniqExactIf(zhituo_skill_detail_all.skill_id, notEmpty(zhituo_skill_detail_all.skill_id)) AS skill_count,
+    uniqExactIf(concat(zhituo_skill_detail_all.trace_id, zhituo_skill_detail_all.cust_uid), notEmpty(zhituo_skill_detail_all.trace_id) AND notEmpty(zhituo_skill_detail_all.cust_uid)) AS task_count,
+    uniqExactIf(zhituo_skill_detail_all.cust_uid, notEmpty(zhituo_skill_detail_all.cust_uid)) AS recommended_customer_count,
+    uniqExactIf(zhituo_skill_detail_all.sap_id, notEmpty(zhituo_skill_detail_all.sap_id) AND notEmpty(zhituo_skill_detail_all.cust_uid)) AS user_count
+  </sql>
+  <sql id="factFrom">
+    FROM zhituo_skill_detail_all FINAL
+    WHERE <include refid="filters"/>
+  </sql>
+  <select id="aggregateStats" resultType="com.cmbchina.infrastructure.report.dao.po.ReportStatisticsPo">
+    SELECT <include refid="dimensionKeys"/>,
+      min(zhituo_skill_detail_all.execute_date) AS day, min(zhituo_skill_detail_all.first_bbk_id) AS bbk_id, min(zhituo_skill_detail_all.first_bbk_nm) AS bbk_name,
+      min(zhituo_skill_detail_all.org_id) AS org_id, min(zhituo_skill_detail_all.org_nm) AS org_name, min(zhituo_skill_detail_all.sap_id) AS sap_id,
+      min(zhituo_skill_detail_all.user_name) AS user_name, min(zhituo_skill_detail_all.pst_lvl) AS level, min(zhituo_skill_detail_all.plan_id) AS plan_id,
+      min(zhituo_skill_detail_all.skill_id) AS skill_id, min(zhituo_skill_detail_all.skill_name) AS skill_name,
+      <include refid="counts"/>,
+      <choose>
+        <when test="includeActions">
+          uniqExactIf(zhituo_skill_detail_all.click_cust_uid, notEmpty(zhituo_skill_detail_all.click_cust_uid) AND zhituo_skill_detail_all.click_type = 'plan') AS viewed_customer_count,
+          uniqExactIf(zhituo_skill_detail_all.click_cust_uid, notEmpty(zhituo_skill_detail_all.click_cust_uid) AND zhituo_skill_detail_all.click_type = 'insight') AS insight_customer_count,
+          uniqExactIf(zhituo_skill_detail_all.click_cust_uid, notEmpty(zhituo_skill_detail_all.click_cust_uid) AND zhituo_skill_detail_all.click_type = 'phone') AS call_customer_count,
+          uniqExactIf(zhituo_skill_detail_all.contact_cust_uid, notEmpty(zhituo_skill_detail_all.contact_cust_uid) AND zhituo_skill_detail_all.click_type IN ('plan', 'insight', 'phone')) AS contacted_customer_count
+        </when>
+        <otherwise>
+          0 AS viewed_customer_count, 0 AS insight_customer_count, 0 AS call_customer_count, 0 AS contacted_customer_count
+        </otherwise>
+      </choose>
+    <include refid="factFrom"/>
+    <if test="dimension.name() != 'TOTAL'">GROUP BY <include refid="dimensionGroup"/></if>
+    ORDER BY `key`, second_key
+  </select>
+  <select id="summaryStats" resultType="com.cmbchina.infrastructure.report.dao.po.ReportStatisticsPo">
+    SELECT 'TOTAL' AS `key`, '' AS second_key,
+      uniqExactIf(plan_id, notEmpty(plan_id)) AS plan_count,
+      uniqExactIf(skill_id, notEmpty(skill_id)) AS skill_count,
+      uniqExactIf(concat(trace_id, cust_uid), notEmpty(trace_id) AND notEmpty(cust_uid)) AS task_count,
+      uniqExactIf(cust_uid, notEmpty(cust_uid)) AS recommended_customer_count,
+      uniqExactIf(tuple(first_bbk_id, org_id), notEmpty(first_bbk_id) AND notEmpty(org_id)) AS covered_sub_branch_count,
+      uniqExactIf(sap_id, notEmpty(sap_id) AND notEmpty(cust_uid)) AS user_count,
+      uniqExactIf(click_cust_uid, notEmpty(click_cust_uid) AND click_type = 'plan') AS viewed_customer_count,
+      uniqExactIf(contact_cust_uid, notEmpty(contact_cust_uid) AND click_type IN ('plan', 'insight', 'phone')) AS contacted_customer_count
+    <include refid="factFrom"/>
+  </select>
+  <select id="aggregateOptions" resultType="com.cmbchina.infrastructure.report.dao.po.ReportStatisticsPo">
+    SELECT <include refid="dimensionKeys"/>, min(sap_id) AS sap_id, min(user_name) AS user_name,
+      min(pst_lvl) AS level, min(first_bbk_id) AS bbk_id, min(first_bbk_nm) AS bbk_name,
+      min(org_id) AS org_id, min(org_nm) AS org_name, skill_id, min(skill_name) AS skill_name
+    <include refid="factFrom"/>
+    GROUP BY <include refid="dimensionGroup"/>
+    ORDER BY `key`, second_key
+  </select>
+  <sql id="branchCounts">
+    SELECT first_bbk_id AS bbk_id, min(first_bbk_nm) AS bbk_name, org_id, min(org_nm) AS org_name,
+      uniqExactIf(skill_id, notEmpty(skill_id)) AS skill_count,
+      uniqExactIf(concat(trace_id, cust_uid), notEmpty(trace_id) AND notEmpty(cust_uid)) AS task_count,
+      uniqExactIf(cust_uid, notEmpty(cust_uid)) AS recommended_customer_count,
+      uniqExactIf(click_cust_uid, notEmpty(click_cust_uid) AND click_type = 'plan') AS viewed_customer_count,
+      uniqExactIf(click_cust_uid, notEmpty(click_cust_uid) AND click_type = 'insight') AS insight_customer_count,
+      uniqExactIf(click_cust_uid, notEmpty(click_cust_uid) AND click_type = 'phone') AS call_customer_count,
+      uniqExactIf(contact_cust_uid, notEmpty(contact_cust_uid) AND click_type IN ('plan', 'insight', 'phone')) AS contacted_customer_count
+    <include refid="factFrom"/>
+    GROUP BY first_bbk_id, org_id
+  </sql>
+  <sql id="branchOrder">
+    <if test="sortKey == 'viewRate' or sortKey == 'insightRate' or sortKey == 'callRate' or sortKey == 'contactRate'">
+      if(recommended_customer_count = 0, 1, 0) ASC,
+    </if>
+    <choose>
+      <when test="sortKey == 'skillCount'">skill_count</when>
+      <when test="sortKey == 'taskCount'">task_count</when>
+      <when test="sortKey == 'recommendedCustomerCount'">recommended_customer_count</when>
+      <when test="sortKey == 'insightRate'">CAST(insight_customer_count AS Decimal(38, 18)) / nullIf(recommended_customer_count, 0)</when>
+      <when test="sortKey == 'callRate'">CAST(call_customer_count AS Decimal(38, 18)) / nullIf(recommended_customer_count, 0)</when>
+      <when test="sortKey == 'contactRate'">CAST(contacted_customer_count AS Decimal(38, 18)) / nullIf(recommended_customer_count, 0)</when>
+      <otherwise>CAST(viewed_customer_count AS Decimal(38, 18)) / nullIf(recommended_customer_count, 0)</otherwise>
+    </choose>
+    <choose><when test="sortDir == 'asc'">ASC</when><otherwise>DESC</otherwise></choose>,
+    bbk_id ASC, org_id ASC
+  </sql>
+  <select id="branchPage" resultType="com.cmbchina.infrastructure.report.dao.po.ReportStatisticsPo">
+    SELECT 'BRANCH' AS `key`, '' AS second_key, bbk_id, bbk_name, org_id, org_name, skill_count, task_count,
+      recommended_customer_count, viewed_customer_count, insight_customer_count, call_customer_count, contacted_customer_count
+    FROM (<include refid="branchCounts"/>) AS branches
+    ORDER BY <include refid="branchOrder"/>
+    LIMIT #{pageSize} OFFSET #{offset}
+  </select>
+  <select id="branchCount" resultType="long">
+    SELECT count() FROM (SELECT first_bbk_id, org_id <include refid="factFrom"/> GROUP BY first_bbk_id, org_id) AS branches
+  </select>
+  <select id="branchRankings" resultType="com.cmbchina.infrastructure.report.dao.po.ReportStatisticsPo">
+    SELECT 'BRANCH' AS `key`, '' AS second_key, bbk_id, bbk_name, org_id, org_name, skill_count, task_count,
+      recommended_customer_count, viewed_customer_count, insight_customer_count, call_customer_count,
+      contacted_customer_count, top_rank, bottom_rank
+    FROM (
+      SELECT *,
+        row_number() OVER (ORDER BY CAST(viewed_customer_count AS Decimal(38, 18)) / recommended_customer_count DESC,
+          recommended_customer_count DESC, bbk_id ASC, org_id ASC) AS top_rank,
+        row_number() OVER (ORDER BY CAST(viewed_customer_count AS Decimal(38, 18)) / recommended_customer_count ASC,
+          recommended_customer_count DESC, bbk_id ASC, org_id ASC) AS bottom_rank
+      FROM (<include refid="branchCounts"/>) AS counts
+      WHERE recommended_customer_count &gt; 0
+    ) AS ranked
+    WHERE top_rank &lt;= 10 OR bottom_rank &lt;= 10
+  </select>
+  <select id="organization" resultType="com.cmbchina.infrastructure.report.dao.po.ReportOrganizationPo">
+    SELECT bbk_id, bbk_name, requested_org_id AS org_id, org_name
+    FROM (
+      SELECT #{query.bbkId} AS bbk_id, min(nullIf(zhituo_skill_detail_all.first_bbk_nm, '')) AS bbk_name,
+        #{query.orgId} AS requested_org_id, min(nullIf(zhituo_skill_detail_all.org_nm, '')) AS org_name
+      <include refid="factFrom"/>
+    ) AS organization
+  </select>
+</mapper>

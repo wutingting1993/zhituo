@@ -55,8 +55,8 @@ public interface ReportDataSupport {
     /** 返回技能编号到分类名称的只读映射，未配置分类的技能不在映射中。 */
     Map<String, String> findSkillCategories(List<String> skillIds);
 
-    /** 获取合法分支行的展示名称，不依赖执行结果。 */
-    ReportOrganization findOrganization(String bbkId, String orgId);
+    /** 从当前 CK 查询范围获取下钻分支行的展示名称。 */
+    ReportOrganization findOrganization(ReportQuery query);
 
     /** 获取每天最新执行。 */
     List<ReportExecution> findExecutions(ReportQuery query, List<ReportRelation> relations);

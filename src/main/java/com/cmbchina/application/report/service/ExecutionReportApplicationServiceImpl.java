@@ -255,7 +255,7 @@ public class ExecutionReportApplicationServiceImpl implements ExecutionReportApp
     public ExecutionManagerDetailsResponse managers(ExecutionDetailsRequest request) {
         ReportQuery scopedQuery = scoped(request);
         Future<ReportOrganization> organizationQuery = queryExecutor.submit(
-                () -> data.findOrganization(request.getScopeBbkId(), request.getScopeOrgId()));
+                () -> data.findOrganization(scopedQuery));
         Future<List<ReportAggregate>> optionsQuery = null;
         try {
             optionsQuery = queryExecutor.submit(() -> data.aggregateOptions(scopedQuery, ReportDimension.MANAGER_SKILL, false, false));
@@ -301,7 +301,7 @@ public class ExecutionReportApplicationServiceImpl implements ExecutionReportApp
     public ExecutionSkillDetailsResponse skills(ExecutionDetailsRequest request) {
         ReportQuery scopedQuery = scoped(request);
         Future<ReportOrganization> organizationQuery = queryExecutor.submit(
-                () -> data.findOrganization(request.getScopeBbkId(), request.getScopeOrgId()));
+                () -> data.findOrganization(scopedQuery));
         try {
             Map<ReportDimension, List<ReportAggregate>> dimensionData = data.aggregateDimensions(scopedQuery,
                     Lists.newArrayList(ReportDimension.TOTAL, ReportDimension.SKILL), false);
