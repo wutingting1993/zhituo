@@ -49,17 +49,20 @@
 
 1. 分行（来自对应支行记录的 `bbkName`）
 2. 支行（技能明细 `orgName`，为空时回退支行汇总名称）
-3. 技能编号（`skillId`）
-4. 技能名称（`skillName`）
-5. 技能类型（`categoryName`）
-6. 执行客户经理数（`managerCount`）
-7. 任务数（`taskCount`）
-8. 推荐客户数（`recommendedCustomerCount`）
-9. 方案查看率（`viewRate`）
-10. 接触率（`contactRate`）
-11. 关联规划数（`planCount`）
+3. 技能名称（`skillName`）
+4. 执行客户经理数（`managerCount`）
+5. 任务数（`taskCount`）
+6. 推荐客户数（`recommendedCustomerCount`）
+7. 方案被查看数（`viewCustomerCount`）
+8. 方案被查看率（`viewRate`）
+9. 去洞察客户数（`insightCustomerCount`）
+10. 去洞察率（`insightRate`）
+11. 去电访客户数（`callCustomerCount`）
+12. 去电访率（`callRate`）
+13. 接触客户数（`contactCustomerCount`）
+14. 接触率（`contactRate`）
 
-同一客户经理可参与多个技能，因此技能行的人数和其他计数不可跨行相加为全局总数。若当前接口/部署版本未返回技能类型（`categoryName`），对应单元格为空，不推断或补造类型。
+同一客户经理可参与多个技能，因此技能行的人数和其他计数不可跨行相加为全局总数。
 
 ### 客户经理汇总
 
@@ -71,14 +74,17 @@
 4. 客户经理（`userName`）
 5. 等级（`level`）
 6. 涉及技能数（客户经理的去重技能 ID 数）
-7. 技能编号（去重后按返回顺序用“、”连接；缺失编号时按技能名称判重）
-8. 技能名称（去重后按返回顺序用“、”连接）
-9. 任务数（`taskCount`）
-10. 推荐客户数（`recommendedCustomerCount`）
-11. 方案查看率（`viewRate`）
-12. 洞察率（`insightRate`）
-13. 电访率（`callRate`）
-14. 接触率（`contactRate`）
+7. 技能名称（去重后按返回顺序用“、”连接）
+8. 任务数（`taskCount`）
+9. 推荐客户数（`recommendedCustomerCount`）
+10. 方案被查看数（`viewCustomerCount`）
+11. 方案被查看率（`viewRate`）
+12. 去洞察客户数（`insightCustomerCount`）
+13. 去洞察率（`insightRate`）
+14. 去电访客户数（`callCustomerCount`）
+15. 去电访率（`callRate`）
+16. 接触客户数（`contactCustomerCount`）
+17. 接触率（`contactRate`）
 
 经理计数及率值是接口按客户经理粒度计算的去重结果。技能数按该经理实际返回的技能列表去重，不对经理指标按技能拆分或重算。
 
@@ -91,20 +97,23 @@
 3. 客户经理编号（`sapId`）
 4. 客户经理（`userName`）
 5. 等级（`level`）
-6. 技能编号（`skills[].skillId`）
-7. 技能名称（`skills[].skillName`）
-8. 任务数（经理粒度 `taskCount`）
-9. 推荐客户数（经理粒度 `recommendedCustomerCount`）
+6. 技能名称（`skills[].skillName`）
+7. 任务数（经理粒度 `taskCount`）
+8. 推荐客户数（经理粒度 `recommendedCustomerCount`）
+9. 方案被查看数（经理粒度 `viewCustomerCount`）
 10. 方案查看率（经理粒度 `viewRate`）
-11. 洞察率（经理粒度 `insightRate`）
-12. 电访率（经理粒度 `callRate`）
-13. 接触率（经理粒度 `contactRate`）
+11. 去洞察客户数（经理粒度 `insightCustomerCount`）
+12. 去洞察率（经理粒度 `insightRate`）
+13. 去电访客户数（经理粒度 `callCustomerCount`）
+14. 去电访率（经理粒度 `callRate`）
+15. 接触客户数（经理粒度 `contactCustomerCount`）
+16. 接触率（经理粒度 `contactRate`）
 
-经理有多项技能时，其第 8–13 列会在该经理的技能行重复。这些列是客户经理整体指标，并非经理在单项技能上的指标；不得按技能行求和或平均。无技能的客户经理只出现在“客户经理汇总”，不在本表造一条空技能记录。技能列表为空时，汇总表的技能数为 0，编号和名称为空。
+经理有多项技能时，其第 7–16 列会在该经理的技能行重复。这些列是客户经理整体指标，并非经理在单项技能上的指标；不得按技能行求和或平均。无技能的客户经理只出现在“客户经理汇总”，不在本表造一条空技能记录。技能列表为空时，汇总表的技能数为 0，技能名称为空。
 
 ## 空值、排序和安全
 
-- 空名称、编号、等级和技能类型写为空单元格；空率值不写成 0。接口明确返回的数值 0 保留为 0。
+- 空名称、编号和等级写为空单元格；空率值不写成 0。接口明确返回的数值 0 保留为 0。
 - 机构和人员字段按接口来源保留；导出不得依靠名称作为唯一机构键。同一支行编号在不同分行下，必须以分行编号与支行编号组合识别。
 - 每张表稳定按分行、支行排序；技能表再按技能名称，经理表再按客户经理名称，客户经理技能表再按客户经理名称及技能名称排序。若需稳定同名排序，继续以编号作为次级键。
 - 将用户或接口提供的文本写入 Excel 时避免公式注入；表格值以文本或数值类型明确写入。
