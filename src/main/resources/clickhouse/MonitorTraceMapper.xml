@@ -223,6 +223,11 @@
              AND occurred_at &lt; toDateTime64(#{w.to}, 3, 'Asia/Shanghai'))
         </foreach>
     </sql>
+    <sql id="engineBatchCall">
+        entrypoint IN ('/batch-query', '/batch-query/details',
+            '/api/engine/v1/rule-data/batch-query', '/api/engine/v1/rule-data/batch-query/details')
+        AND event_phase IN ('START', 'FINISH')
+    </sql>
     <!-- 只汇总当前页。带标识的调用按 attempt 去重，历史记录优先按 FINISH 计数。 -->
     <select id="findChainSummaries" resultType="com.cmbchina.domain.monitor.model.MonitorTrace$ChainSummary">
         SELECT batch_id, trace_id,
@@ -251,7 +256,7 @@
                     ifNull(attempt_id, '') AS call_key, '' AS api, '' AS cache, ifNull(error_message, '') AS message,
                     if(event_phase = 'FINISH' AND latency_scope = 'HTTP', elapsed_millis, NULL) AS millis
                 FROM LQ13_DataGovernance.interface_monitor_batch_event_all FINAL
-                WHERE <include refid="pageWindows"/> AND event_phase IN ('START','FINISH')
+                WHERE <include refid="pageWindows"/> AND <include refid="engineBatchCall"/>
                 UNION ALL
                 SELECT batch_id, trace_id, event_id, occurred_at, metric_scope, event_phase, '', ifNull(interface_id, ''),
                     if(metric_scope = 'EXECUTION' AND event_phase = 'FINISH', ifNull(cache_result, ''), ''), ifNull(error_message, ''), NULL
@@ -275,7 +280,7 @@
                 NULL AS interface_id, NULL AS execution_id, NULL AS started_at, outcome,
                 if(latency_scope = 'HTTP', elapsed_millis, NULL) AS elapsed_millis
             FROM LQ13_DataGovernance.interface_monitor_batch_event_all FINAL
-            WHERE <include refid="batchCallWindow"/> AND event_phase IN ('START','FINISH')
+            WHERE <include refid="batchCallWindow"/> AND <include refid="engineBatchCall"/>
             UNION ALL
             SELECT event_id, occurred_at, 'EXECUTION', event_phase, NULL, parent_attempt_id, interface_id, execution_id,
                 toString(started_at), NULL, NULL

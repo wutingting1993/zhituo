@@ -320,11 +320,13 @@ summary 和 points 的每项均返回下表字段，计数为非负 int64。buck
 
 | 汇总字段 | JSON 类型 | 口径 |
 | --- | --- | --- |
-| batchCallCount | integer | 必返非空，按下方批量调用明细规则计次，无调用为 0 |
+| batchCallCount | integer | 必返非空，仅计接口引擎批量查询请求，按下方批量调用明细规则去重，无调用为 0 |
 | batchElapsedMillis | integer 或 null | 必返，各次有效 HTTP 耗时之和（毫秒），全部缺失为 null，0 有效 |
 | interfaceCount | integer | 必返非空，链路内 EXECUTION START 的非空接口 ID 去重数，无记录为 0，不按调用累加 |
 
 汇总字段示例 `{"batchCallCount":2,"batchElapsedMillis":760,"interfaceCount":3,"interfaces":[]}`。
+
+列表批量调用次数、批量耗时和批量调用明细只采用 `interface_monitor_batch_event_all` 中接口引擎 `/batch-query` 和 `/batch-query/details` 的 START、FINISH，兼容带 `/api/engine/v1/rule-data` 前缀的完整路径。入口为空或其他路径不计入。一次批量请求即使包含多个配置接口、下游重试或规则失败也只计一次。工作流、模块和服务节点不增加批量调用次数。
 
 默认模式按批量入口时间倒序查询。查询范围内先按 `batch_id` 选取最早的 `START`，再执行筛选和分页，每个批次一行。同一时刻按入口、专家、`event_id` 顺序选择。同一跟踪 ID 下的多个批次分别返回。
 
