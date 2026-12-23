@@ -36,6 +36,16 @@
             OR arrayExists(value -&gt; positionCaseInsensitiveUTF8(value, #{keyword}) &gt; 0, header.2),
             JSONExtractKeysAndValues(ifNull(${headerColumn}, ''), 'Array(String)'))
     </sql>
+    <sql id="engineBatchPaths">
+        ('/batch-query', '/batch-query/details',
+            '/api/engine/v1/rule-data/batch-query', '/api/engine/v1/rule-data/batch-query/details')
+    </sql>
+    <sql id="engineBatchCall">
+        entrypoint IN <include refid="engineBatchPaths"/> AND event_phase IN ('START', 'FINISH')
+    </sql>
+    <sql id="batchTimelineEvent">
+        (<include refid="engineBatchCall"/> OR event_phase IN ('RULE_LOOKUP_FAILED', 'RULE_PARSE_FAILED'))
+    </sql>
     <sql id="payloadMatch">
         AND (toDate(<choose><when test="chainMode">root_start</when><otherwise>start_event.2</otherwise></choose>), batch_id) GLOBAL IN
         (
@@ -44,7 +54,10 @@
             FROM LQ13_DataGovernance.interface_monitor_payload_all FINAL
             WHERE batch_date BETWEEN toDate(substring(#{startTime}, 1, 10))
                 AND toDate(fromUnixTimestamp64Milli(toUnixTimestamp64Milli(toDateTime64(#{endTime}, 3, 'Asia/Shanghai')) - 1, 'Asia/Shanghai'))
-                <if test="!chainMode">AND node_kind IN ('HTTP', 'DOWNSTREAM', 'UPSTREAM')</if>
+                <if test="!chainMode">
+                    AND (node_kind IN ('DOWNSTREAM', 'UPSTREAM')
+                        OR (node_kind = 'HTTP' AND node_id IN <include refid="engineBatchPaths"/>))
+                </if>
             <if test="batchId != null">AND batch_id = #{batchId}</if>
                 AND (positionCaseInsensitiveUTF8(ifNull(<include refid="decodedPayloadBody"/>, ''), #{keyword}) &gt; 0
                     OR <include refid="payloadHeaderMatch"><property name="headerColumn" value="request_headers"/></include>
@@ -94,6 +107,7 @@
                 </if>
             FROM LQ13_DataGovernance.interface_monitor_batch_event_all FINAL
             WHERE <include refid="searchPeriod"/>
+                AND entrypoint IN <include refid="engineBatchPaths"/>
                 AND (event_phase = 'FINISH'
                     OR (event_phase = 'START' AND occurred_at &lt; toDateTime64(#{endTime}, 3, 'Asia/Shanghai')))
             <if test="batchId != null">AND batch_id = #{batchId}</if>
@@ -109,6 +123,7 @@
                         UNION ALL
                         SELECT batch_id FROM LQ13_DataGovernance.interface_monitor_batch_event_all FINAL
                         WHERE <include refid="searchPeriod"/> AND event_phase = 'FINISH'
+                            AND entrypoint IN <include refid="engineBatchPaths"/>
                         <include refid="errorMatch"/>
                     </if>
                 )
@@ -223,11 +238,6 @@
              AND occurred_at &lt; toDateTime64(#{w.to}, 3, 'Asia/Shanghai'))
         </foreach>
     </sql>
-    <sql id="engineBatchCall">
-        entrypoint IN ('/batch-query', '/batch-query/details',
-            '/api/engine/v1/rule-data/batch-query', '/api/engine/v1/rule-data/batch-query/details')
-        AND event_phase IN ('START', 'FINISH')
-    </sql>
     <!-- 只汇总当前页。带标识的调用按 attempt 去重，历史记录优先按 FINISH 计数。 -->
     <select id="findChainSummaries" resultType="com.cmbchina.domain.monitor.model.MonitorTrace$ChainSummary">
         SELECT batch_id, trace_id,
@@ -304,7 +314,10 @@
                 attempt_id, NULL AS cache_result, error_code, error_message, rule_id, query_index, parent_attempt_id
             FROM LQ13_DataGovernance.interface_monitor_batch_event_all FINAL
             WHERE <include refid="detailPeriod"/>
-            <if test="!includeRuleFailures">AND event_phase IN ('START', 'FINISH')</if>
+            AND <choose>
+                <when test="includeRuleFailures"><include refid="batchTimelineEvent"/></when>
+                <otherwise><include refid="engineBatchCall"/></otherwise>
+            </choose>
             UNION ALL
             SELECT event_id, batch_id, occurred_at, trace_id, NULL, agent_id, agent_version, bbk_id, sap_id,
                 if(metric_scope = 'UPSTREAM', 'DOWNSTREAM', toString(metric_scope)), toString(event_phase), toString(outcome), NULL, NULL, elapsed_millis, http_status,
@@ -346,6 +359,7 @@
             SELECT batch_id, occurred_at AS node_start, occurred_at AS node_end
             FROM LQ13_DataGovernance.interface_monitor_batch_event_all FINAL
             WHERE <include refid="timelineEnginePeriods"/>
+                AND <include refid="batchTimelineEvent"/>
             UNION ALL
             SELECT batch_id, occurred_at AS node_start, occurred_at AS node_end
             FROM LQ13_DataGovernance.interface_monitor_event_all FINAL
