@@ -299,7 +299,7 @@ summary 和 points 的每项均返回下表字段，计数为非负 int64。buck
 | 链路指标 elapsedSamples、avgMillis、p95Millis | integer、number 或 null、number 或 null | 已完成且有有效耗时的链路样本数、平均及 P95 毫秒耗时。无有效样本时两项耗时为空 |
 | 覆盖率对象 interfaceId、interfaceName、chainCount | string、string、integer | 配置接口 ID、名称、使用该接口的去重链路数。除以同层 total 得覆盖率。每位专家的使用接口数取其 interfaces 的长度 |
 
-按[既有事件关联规则](interface-monitor-external-trace-fields.md)区分同一 traceId 下的不同客户级执行。按 traceId 和 batchId 组合分组，要求二者非空。所有有数据的事件均可形成链路，不再要求必须存在 WORKFLOW 或 SERVICE 入口；链路入口取该组合中最早的 `started_at`，缺失时回退到 `occurred_at`，同一时间按 `event_id` 稳定排序。统计及下钻列表默认读取至窗口结束后 10 分钟，可通过 `app.monitor.trace-finish-window-minutes` 配置。缺少入口类型、专家或接口信息时仍保留链路并按可用字段统计。一次执行内多次批量 HTTP 请求只计一条链路，未进入引擎也计入。所有层级共同判定：FINISH 的 SUCCESS 为成功，FAILURE、FAILED 和规则查找或解析失败事件为失败，PARTIAL_FAILURE 同时表示成功和失败。两者并存为部分失败，仅失败为全部失败，仅成功为成功；二者均无时，有 CANCELLED 终态为已取消，否则为未结束。结束时间取最后一条有效结果的发生时间。只统计 EXECUTION 开始事件中非空的配置接口 ID，同链路去重，含缓存命中和执行失败。上游重试不重复计数。各接口覆盖率可重叠。参数错误返回 10000，监控数据源错误返回 10006。
+按[既有事件关联规则](interface-monitor-external-trace-fields.md)区分同一 traceId 下的不同客户级执行。按 traceId 和 batchId 组合分组，要求二者非空。除模块外，有数据的事件均可形成链路，不再要求必须存在 WORKFLOW 或 SERVICE 入口；链路入口取该组合中最早的 `started_at`，缺失时回退到 `occurred_at`，同一时间按 `event_id` 稳定排序。统计及下钻列表默认读取至窗口结束后 10 分钟，可通过 `app.monitor.trace-finish-window-minutes` 配置。缺少入口类型、专家或接口信息时仍保留链路并按可用字段统计。一次执行内多次批量 HTTP 请求只计一条链路，未进入引擎也计入。所有层级共同判定：FINISH 的 SUCCESS 为成功，FAILURE、FAILED 和规则查找或解析失败事件为失败，PARTIAL_FAILURE 同时表示成功和失败。两者并存为部分失败，仅失败为全部失败，仅成功为成功；二者均无时，有 CANCELLED 终态为已取消，否则为未结束。结束时间取最后一条有效结果的发生时间。只统计 EXECUTION 开始事件中非空的配置接口 ID，同链路去重，含缓存命中和执行失败。上游重试不重复计数。各接口覆盖率可重叠。参数错误返回 10000，监控数据源错误返回 10006。
 
 响应示例
 
@@ -345,7 +345,7 @@ summary 和 points 的每项均返回下表字段，计数为非负 int64。buck
 | errorMessage | string | 可选，按已采集的错误信息字面子串匹配，忽略英文大小写 |
 | expert、interface | string | 可选，精确匹配 ID 或包含当前配置名称。配置缺失时可直接查询历史 ID |
 | expertId、interfaceId | string | 可选，精确匹配专家 ID、接口 ID。有非空 ID 时优先使用 ID，同项的手输条件不参与匹配 |
-| workflowId | string | 可选，仅 chainMode 为 true 时参与筛选，精确匹配链路内 WORKFLOW 事件的 nodeId；其他模式忽略 |
+| workflowId | string | 可选，仅 chainMode 为 true 时参与筛选，精确匹配链路内 WORKFLOW 事件的 nodeId，排除模块；其他模式忽略 |
 | dataType | string 或 null | 仅链路模式支持，省略或 null 查全部，PROD 为正式，DEBUG 为调试。非法值或非链路模式传非空值返回 10000 |
 | unattributedOnly | boolean | 可选，默认 false。为 true 时仅查询未归属链路（专家 ID 为空），与 `expert`、`expertId` 互斥；冲突返回 10000 |
 | keyword | string | 可选，按字面子串匹配请求体、响应体、请求头名称或值、响应头名称或值，忽略英文大小写 |
@@ -529,7 +529,7 @@ data 中的 `batch` 结构同列表项，专家及终态遵循相同选择规则
 
 所有视图按入口开始时间筛选任务。为补齐终态，后端读取发生时间早于 `endTime` 加 `app.monitor.trace-finish-window-minutes` 分钟的事件（默认延长 10 分钟）。查询跨度不影响延长时长。
 
-JSON 请求，遵循本文件通用响应信封。业务口径见[技能运行设计](skill-runtime.md)。仅统计 RMASSIST 的工作流和模块。时间按上海时区，开始包含，结束不包含。
+JSON 请求，遵循本文件通用响应信封。业务口径见[技能运行设计](skill-runtime.md)。仅统计 RMASSIST 的工作流和模块。仅查询 `metric_scope=WORKFLOW`，按 `task_type` 区分初筛+精筛（LIST）、个人报告（PLAN）和模块（MODULE）。模块随所属个人报告计入趋势，不单独计为子任务。时间按上海时区，开始包含，结束不包含。
 
 | 请求字段 | 类型和可空性 | 校验及语义 |
 |---|---|---|
@@ -577,6 +577,6 @@ JSON 请求，遵循本文件通用响应信封。业务口径见[技能运行�
 
 ### 链路详情增量
 
-上述 POST /api/v1/interface-monitor/traces/detail 输入及错误码不变。events[].kind 增加 MODULE，复用工作流 attemptId，以 nodeId 区分模块。新增可空 taskType（string，LIST 或 PLAN）及 tokens（int64，START 输入、FINISH 输出），cacheResult 在方案和模块 FINISH 可为 HIT 或 MISS。技能入口允许 EMPTY、SKIPPED，技术链路按正常结束处理，业务分开计数。模块不参与技术链路统计，无独立正文。
+上述 POST /api/v1/interface-monitor/traces/detail 输入及错误码不变。模块事件返回 `kind=MODULE`、`taskType=MODULE`，复用工作流 attemptId，以 nodeId 区分模块。可空字段 taskType（string，LIST、PLAN、MODULE 或空字符串）及 tokens（int64，START 输入、FINISH 输出）随事件返回。cacheResult 在方案和模块 FINISH 可为 HIT 或 MISS。技能入口允许 EMPTY、SKIPPED，技术链路按正常结束处理，业务分开计数。模块不参与技术链路统计，无独立正文。
 
-事件片段示例 `{"eventId":"M1-FINISH","batchId":"B02","traceId":"T01","kind":"MODULE","attemptId":"A02","nodeId":"PROFILE","nodeName":"画像","taskType":"PLAN","phase":"FINISH","outcome":"SUCCESS","cacheResult":"MISS","tokens":300,"occurredAt":"2026-12-17 09:00:01.000"}`。
+事件片段示例 `{"eventId":"M1-FINISH","batchId":"B02","traceId":"T01","kind":"MODULE","attemptId":"A02","nodeId":"PROFILE","nodeName":"画像","taskType":"MODULE","phase":"FINISH","outcome":"SUCCESS","cacheResult":"MISS","tokens":300,"occurredAt":"2026-12-17 09:00:01.000"}`。

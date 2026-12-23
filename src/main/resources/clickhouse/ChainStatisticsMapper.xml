@@ -42,12 +42,14 @@
             FROM
             (
                 SELECT assumeNotNull(trace_id) AS trace_key, batch_id, event_id, occurred_at, ifNull(started_at, occurred_at) AS start_at,
-                    metric_scope AS kind, if(metric_scope = 'MODULE', '', event_phase) AS phase, ifNull(attempt_id, '') AS attempt,
+                    if(metric_scope = 'WORKFLOW' AND task_type = 'MODULE', 'MODULE', metric_scope) AS kind,
+                    if(kind = 'MODULE', '', event_phase) AS phase, ifNull(attempt_id, '') AS attempt,
                     trimBoth(ifNull(agent_id, '')) AS expert, ifNull(interface_id, '') AS api, ifNull(error_message, '') AS error_text,
                     ifNull(outcome, '') AS result, ifNull(source, '') = 'PROD' AS is_prod,
                     trimBoth(ifNull(bbk_id, '')) AS bbk, trimBoth(ifNull(sap_id, '')) AS sap
                 FROM LQ13_DataGovernance.interface_monitor_event_all FINAL
                 WHERE <include refid="com.cmbchina.infrastructure.monitor.dao.mapper.ChainStatisticsMapper.period"/>
+                    AND metric_scope != 'MODULE'
                 UNION ALL
                 SELECT assumeNotNull(trace_id) AS trace_key, batch_id, event_id, occurred_at, occurred_at AS start_at,
                     'HTTP' AS kind, event_phase AS phase, ifNull(attempt_id, '') AS attempt, trimBoth(ifNull(agent_id, '')) AS expert, '' AS api,

@@ -41,10 +41,10 @@ FROM
     SELECT batch_id, assumeNotNull(trace_id) AS trace_id, occurred_at,
         ifNull(started_at, occurred_at) AS node_start, toString(metric_scope) AS event_scope,
         toString(event_phase) AS event_phase, agent_id,
-        metric_scope IN ('WORKFLOW', 'SERVICE') AND empty(ifNull(parent_attempt_id, '')) AS is_root_node,
-        metric_scope IN ('WORKFLOW', 'SERVICE') AND empty(ifNull(parent_attempt_id, ''))
+        metric_scope IN ('WORKFLOW', 'SERVICE') AND task_type != 'MODULE' AND empty(ifNull(parent_attempt_id, '')) AS is_root_node,
+        metric_scope IN ('WORKFLOW', 'SERVICE') AND task_type != 'MODULE' AND empty(ifNull(parent_attempt_id, ''))
             AND event_phase = 'START' AS is_root_start,
-        metric_scope IN ('WORKFLOW', 'SERVICE') AND empty(ifNull(parent_attempt_id, ''))
+        metric_scope IN ('WORKFLOW', 'SERVICE') AND task_type != 'MODULE' AND empty(ifNull(parent_attempt_id, ''))
             AS current_attribution_candidate
     FROM LQ13_DataGovernance.interface_monitor_event_all FINAL
     WHERE occurred_date BETWEEN toDate(toDateTime64('2026-12-17 00:00:00.000', 3, 'Asia/Shanghai'))
@@ -82,7 +82,7 @@ FROM
     SELECT batch_id, assumeNotNull(trace_id) AS trace_id, occurred_at,
         ifNull(started_at, occurred_at) AS node_start, toString(metric_scope) AS event_scope,
         toString(event_phase) AS event_phase, agent_id,
-        metric_scope IN ('WORKFLOW', 'SERVICE') AND empty(ifNull(parent_attempt_id, ''))
+        metric_scope IN ('WORKFLOW', 'SERVICE') AND task_type != 'MODULE' AND empty(ifNull(parent_attempt_id, ''))
             AND event_phase = 'START' AS is_root_start
     FROM LQ13_DataGovernance.interface_monitor_event_all FINAL
     WHERE occurred_date BETWEEN toDate(toDateTime64('2026-12-17 00:00:00.000', 3, 'Asia/Shanghai'))
@@ -156,7 +156,7 @@ FROM
         occurred_at, toString(metric_scope) AS event_scope, toString(event_phase) AS event_phase,
         ifNull(if(metric_scope = 'EXECUTION', nullIf(execution_id, ''), attempt_id), '') AS attempt_id,
         ifNull(parent_attempt_id, '') AS parent_attempt_id, agent_id,
-        metric_scope IN ('WORKFLOW', 'SERVICE') AND empty(ifNull(parent_attempt_id, ''))
+        metric_scope IN ('WORKFLOW', 'SERVICE') AND task_type != 'MODULE' AND empty(ifNull(parent_attempt_id, ''))
             AS current_attribution_candidate
     FROM LQ13_DataGovernance.interface_monitor_event_all FINAL
     WHERE batch_id = '替换为批次ID'

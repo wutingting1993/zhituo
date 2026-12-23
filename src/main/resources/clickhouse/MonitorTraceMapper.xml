@@ -181,7 +181,7 @@
                     SELECT trace_id, batch_id
                     FROM LQ13_DataGovernance.interface_monitor_event_all FINAL
                     WHERE <include refid="searchPeriod"/>
-                        AND metric_scope = 'WORKFLOW' AND node_id = #{workflowId}
+                        AND metric_scope = 'WORKFLOW' AND task_type != 'MODULE' AND node_id = #{workflowId}
                 )
             </if>
             <if test="statuses != null and !statuses.isEmpty()">
@@ -331,7 +331,8 @@
     </select>
     <select id="findExternalEvents" resultType="com.cmbchina.domain.monitor.model.MonitorTrace$Event">
         SELECT DISTINCT event_id, batch_id, toString(external_events.occurred_at) AS occurred_at, trace_id,
-            bbk_id, sap_id, metric_scope AS kind, event_phase AS phase, outcome, elapsed_millis, http_status,
+            bbk_id, sap_id, if(metric_scope = 'WORKFLOW' AND task_type = 'MODULE', 'MODULE', metric_scope) AS kind,
+            event_phase AS phase, outcome, elapsed_millis, http_status,
             agent_id, cache_result, tokens, task_type,
             attempt_id, parent_attempt_id, node_id, node_name, toString(external_events.started_at) AS started_at,
             toString(toDate(external_events.started_at, 'Asia/Shanghai')) AS snapshot_date, error_code, error_message
@@ -341,7 +342,7 @@
             AND external_events.occurred_at &lt; toDateTime64(#{to}, 3, 'Asia/Shanghai')
             AND batch_id = #{batchId}
             AND trace_id = #{traceId}
-            AND metric_scope IN ('WORKFLOW', 'SERVICE', 'MODULE')
+            AND metric_scope IN ('WORKFLOW', 'SERVICE')
     </select>
     <sql id="timelineEnginePeriods">
         <foreach collection="windows" item="window" open="(" separator=" OR " close=")">
@@ -368,7 +369,7 @@
             SELECT batch_id, least(occurred_at, ifNull(started_at, occurred_at)) AS node_start,
                 greatest(occurred_at, ifNull(started_at, occurred_at)) AS node_end
             FROM LQ13_DataGovernance.interface_monitor_event_all FINAL
-            WHERE metric_scope IN ('WORKFLOW', 'SERVICE') AND
+            WHERE metric_scope IN ('WORKFLOW', 'SERVICE') AND task_type != 'MODULE' AND
             <foreach collection="windows" item="window" open="(" separator=" OR " close=")">
                 <choose>
                     <when test="window.traceId != null">
