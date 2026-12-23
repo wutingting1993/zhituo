@@ -349,6 +349,8 @@ summary 和 points 的每项均返回下表字段，计数为非负 int64。buck
 
 快捷查询示例 `{"timeMode":"HOURS","duration":2}`，`{"timeMode":"YESTERDAY"}`，`{"timeMode":"DAY_BEFORE_YESTERDAY"}`。响应与下方自定义查询示例相同。
 
+链路列表和统计按原始时间范围筛选入口。无论查询 24 小时还是 30 天，事件读取截止时间均为 `endTime` 加一次配置分钟数。链路详情从 `startedAt` 计算同一时长的截止时间。截止时刻不包含在内，前端无需传入截止时间。
+
 筛选字符串首尾去空白，空值表示未指定该条件，单项最多 256 字符。`bbkIds` 会去重，空数组或 null 查询全部分行。工作流按链路内已采集的 `WORKFLOW` 节点标识筛选，与时间、专家、接口等条件按且组合。组合查询时，同时指定接口和错误时，两个条件必须命中同一个接口执行或上游事件。默认批量模式下，专家匹配和展示优先使用带专家的最早 `FINISH`，其次使用带专家的最早 `START`。查询默认读取结束时间后 10 分钟内的事件，可通过 `app.monitor.trace-finish-window-minutes` 配置。仅默认批量模式的批次摘要及状态筛选使用最早 `FINISH` 的 `outcome`，没有终态时按 `PENDING` 匹配。同一开始时间按批次 ID 倒序分页。缓存状态按批次匹配。三档汇总仅统计上报 `HIT` 或 `MISS` 的接口执行终态。两者均有为部分命中，仅有 `HIT` 为全部命中，仅有 `MISS` 为全部未命中。读取异常单独标记，不计入三档汇总。没有命中、未命中或读取异常记录的批次可按未查询缓存筛选。多个缓存选项之间为或关系，缓存筛选与其他条件按且组合。非法缓存状态返回业务错误 10000。
 
 关键字命中同一批次内任一批量 HTTP 或上游调用快照即可，与其他筛选条件按且组合。正文使用与快照详情一致的文本及历史 Base64 解码规则。匹配按批次开始日期查询快照，涵盖归在该日期下的跨日响应。只搜索仍可查询的已采集内容。关键字条件同时应用于总条数与分页，响应结构不变。字符串超长返回 `10000`，快照表查询失败返回 `10006`。
@@ -431,7 +433,7 @@ data 中的 `batch` 结构同列表项，专家及终态遵循相同选择规则
 | eventId、batchId、occurredAt | string | 非空，分别为事件 ID、批次 ID 和阶段时间 |
 | traceId、entrypoint、agentId、agentVersion | string 或 null | 跟踪标识、入口路径、专家归属及版本。专家空字符串表示未归属 |
 | bbkId、bbkName、sapId | string 或 null | 调用分行编号、映射后的中文分行名及客户经理 SAP ID。历史记录未采集时为空 |
-| kind、phase | string 或 null | kind 为 HTTP、EXECUTION、DOWNSTREAM、RULE_LOOKUP、RULE_PARSE、WORKFLOW 或 SERVICE；历史 `UPSTREAM` 事件返回时归一为 `DOWNSTREAM`。phase 为 START 或 FINISH。规则失败事件仅在详情返回，phase 为 FINISH，outcome 为 FAILURE。列表 start 只填入口元数据 |
+| kind、phase | string 或 null | kind 为 HTTP、EXECUTION、DOWNSTREAM、RULE_LOOKUP、RULE_PARSE、WORKFLOW、SERVICE 或 MODULE；历史 `UPSTREAM` 事件返回时归一为 `DOWNSTREAM`。phase 为 START 或 FINISH。规则失败事件仅在详情返回，phase 为 FINISH，outcome 为 FAILURE。列表 start 只填入口元数据 |
 | outcome、businessOutcome、writeOutcome | string 或 null | 阶段结果、批次业务结果、HTTP 写出结果。writeOutcome 为 WRITTEN、WRITE_ERROR、TIMEOUT、FAILED、CANCELLED 或 UNKNOWN |
 | elapsedMillis、httpStatus | integer 或 null | 耗时和容器观察到的状态码。HTTP 阶段仅返回新口径耗时 |
 | interfaceId、executionId、attemptId | string 或 null | 配置接口、批内共享执行和当前节点执行标识。规则失败阶段的 `attemptId` 标识所属 HTTP 请求。内部接口使用 `executionId` 作为节点执行标识。 |
@@ -509,3 +511,59 @@ data 中的 `batch` 结构同列表项，专家及终态遵循相同选择规则
 更新 Flink 1.12 正文作业时，Kafka 源表声明可空字符串 `body` 和字符串 `bodyFormat`。从源表定义、目标表定义和写入映射中移除 `sha256`，保留 `byteCount` 到 `byte_count` 的映射，再从记录的位点恢复作业。新版引擎每个节点的请求与响应各发送一条 `bodyFormat=TEXT` 的消息，消息省略 `sha256`。详情接口继续通过 `body` 返回正文。
 
 为已有快照表增加 URL 和头部时，先在相关 ClickHouse 节点执行 [HTTP 元数据迁移](../database/clickhouse-monitor-payload-http-metadata.sql)，再更新 Flink Kafka 源表的三个可空 `STRING` 字段 `requestUrl`、`requestHeaders`、`responseHeaders`，以及下游同名下划线列和写入映射。两个头部字段是 JSON 对象文本，保留名称和多个原始值。旧消息对应字段为空。完成映射后发布引擎、报表后端和前端。
+
+## POST /api/v1/interface-monitor/skill-runtime
+
+所有视图按入口开始时间筛选任务。为补齐终态，后端读取发生时间早于 `endTime` 加 `app.monitor.trace-finish-window-minutes` 分钟的事件（默认延长 10 分钟）。查询跨度不影响延长时长。
+
+JSON 请求，遵循本文件通用响应信封。业务口径见[技能运行设计](skill-runtime.md)。仅统计 RMASSIST 的工作流和模块。时间按上海时区，开始包含，结束不包含。
+
+| 请求字段 | 类型和可空性 | 校验及语义 |
+|---|---|---|
+| startTime、endTime | string 必填非空 | yyyy-MM-dd HH:mm:ss.SSS，开始早于结束，最近六个自然月内，结束最晚明日零点 |
+| view | string 必填 | SUMMARY 汇总、SLOW 慢任务前五、MODULE 模块统计、MAIN 主任务、TASK 单条、ROUND 主任务下的子任务（指定 taskType 时按开始时间升序，否则按工号和轮次排列）、DETAIL 方案模块 |
+| page | integer 必填 | 从 1 开始。MAIN、TASK、ROUND、DETAIL 每页展示 20 条，返回至多 21 条，第 21 条只表示有下一页。其他视角传 1 |
+| agentId、traceId | string 可空 | 精确匹配专家、链路，ROUND 和 DETAIL 必填非空 |
+| sapId、batchId | string 可空 | 精确匹配工号和批次，DETAIL 必填非空 |
+| bbkId | string 可空 | 一级分行编号 |
+| taskType | string 可空 | LIST 或 PLAN |
+| status | string 可空 | SUCCESS、FAILURE、EMPTY、SKIPPED、CANCELLED，按入口最终结果过滤 |
+
+请求示例
+
+```json
+{"view":"TASK","page":1,"startTime":"2026-12-17 00:00:00.000","endTime":"2026-12-18 00:00:00.000","taskType":"PLAN"}
+```
+
+成功时 data 为非空类型数组，无记录返回 []。每个元素如下。未使用的字符串、浮点字段允许为空或省略，未使用的计数为 0。
+
+| 响应字段 | 类型 | 含义 |
+|---|---|---|
+| category、label | string 可空 | SUMMARY 的分类和值。TOTAL 总计、TYPE 任务类型、STATUS 最终结果（FAILURE 按 reason 拆为多行，其余逐状态统计，占比以当前筛选的 TOTAL.requests 为分母）、TREND_LIST 和 TREND_PLAN 的小时起点。MODULE 和 DETAIL 为模块编码、名称 |
+| traceId、agentId、agentName | string 可空 | 主任务及明细的链路、专家编号和存量名称，缺少名称时回退编号 |
+| sapId、batchId、bbkId、bbkName | string 可空 | 工号、子任务批次及入口分行编号、名称 |
+| taskType、status、reason | string 可空 | 任务类型、最终结果、失败分类或错误码。SUMMARY 中仅 STATUS 的 FAILURE 行按最终入口 failure_kind 分组，空值回退到 error_code，两者皆空则 reason 为空串，前端显示未记录原因 |
+| attempt、parent | string 可空 | 入口调用或模块所属调用，方案的 parent 对应名单入口调用 |
+| started、ended | string 可空 | 上海时间，毫秒精度。主任务为时间跨度，子任务为入口时间，模块为模块时间 |
+| chains、managers、branches | int64 必返 | SUMMARY 的 TOTAL 返回去重主任务数 chains。MAIN 返回工号数 managers 和分行数 branches（缺失分行归为一组），各维度唯一时返回 sapId 或 bbkId、bbkName，多值时该维度留空。其余视角计数为 0 |
+| requests、lists、plans、hits | int64 必返 | 聚合任务总数、名单数、方案数、报告命中数。单条 hits 为 0 或 1 |
+| modules、moduleHits | int64 必返 | 模块数及其命中数 |
+| inputTokens、outputTokens、tokenSamples | int64 必返 | 输入量、输出量、有统计的样本数。单条样本为 0 或 1，模块视角按模块计 |
+| samples、p90Ms、p95Ms | int64 必返、两个 double 可空 | 有效耗时样本数，SUMMARY、MAIN、MODULE 返回 P90 和 P95 毫秒，无样本时分位数为空 |
+| elapsedMs | double 可空 | TASK、ROUND、SLOW 及 DETAIL 的单次实际耗时（毫秒），缺失时为空 |
+
+响应示例
+
+```json
+{"code":200,"message":"成功","success":true,"data":[{"traceId":"T01","agentId":"AG01","agentName":"资产分析","sapId":"S01","batchId":"B02","bbkId":"110","bbkName":"北京分行","attempt":"A02","parent":"A01","taskType":"PLAN","status":"SUCCESS","started":"2026-12-17 09:00:00.000","ended":"2026-12-17 09:00:00.150","chains":0,"managers":0,"branches":0,"requests":0,"lists":0,"plans":0,"hits":1,"modules":0,"moduleHits":0,"inputTokens":0,"outputTokens":0,"tokenSamples":0,"samples":0,"elapsedMs":150}]}
+```
+
+请求 `{"view":"SUMMARY","page":1,"startTime":"2026-12-17 00:00:00.000","endTime":"2026-12-18 00:00:00.000"}` 时，失败分组响应片段示例为 `[{"category":"STATUS","label":"FAILURE","reason":"TIMEOUT","requests":2},{"category":"STATUS","label":"FAILURE","reason":"","requests":1}]`。这两行合计 3 个失败子任务，不另返回失败总计行。
+
+校验失败为 10000，监控数据源不可用为 10006，其他异常沿用通用错误码。无模拟数据回退。
+
+### 链路详情增量
+
+上述 POST /api/v1/interface-monitor/traces/detail 输入及错误码不变。events[].kind 增加 MODULE，复用工作流 attemptId，以 nodeId 区分模块。新增可空 taskType（string，LIST 或 PLAN）及 tokens（int64，START 输入、FINISH 输出），cacheResult 在方案和模块 FINISH 可为 HIT 或 MISS。技能入口允许 EMPTY、SKIPPED，技术链路按正常结束处理，业务分开计数。模块不参与技术链路统计，无独立正文。
+
+事件片段示例 `{"eventId":"M1-FINISH","batchId":"B02","traceId":"T01","kind":"MODULE","attemptId":"A02","nodeId":"PROFILE","nodeName":"画像","taskType":"PLAN","phase":"FINISH","outcome":"SUCCESS","cacheResult":"MISS","tokens":300,"occurredAt":"2026-12-17 09:00:01.000"}`。

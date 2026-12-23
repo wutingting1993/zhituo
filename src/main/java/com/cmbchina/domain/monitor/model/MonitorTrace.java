@@ -122,6 +122,8 @@ public final class MonitorTrace {
         @JsonInclude(JsonInclude.Include.NON_NULL)
         private String snapshotDate;
         private String cacheResult;
+        private Long tokens;
+        private String taskType;
         private String errorCode;
         private String errorMessage;
     }

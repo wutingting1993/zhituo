@@ -3,6 +3,8 @@ package com.cmbchina.infrastructure.monitor.supportimpl;
 import com.cmbchina.domain.monitor.model.ChainAggregate;
 import com.cmbchina.domain.monitor.support.ChainStatisticsSupport;
 import com.cmbchina.infrastructure.monitor.dao.mapper.ChainStatisticsMapper;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.List;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -13,6 +15,8 @@ import org.springframework.stereotype.Component;
 @Component
 @ConditionalOnProperty(name = "app.monitor.mock-enabled", havingValue = "false", matchIfMissing = true)
 public class ChainStatisticsSupportImpl implements ChainStatisticsSupport {
+    private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm:ss.SSS");
+
     @Autowired
     private ChainStatisticsMapper mapper;
 
@@ -21,6 +25,7 @@ public class ChainStatisticsSupportImpl implements ChainStatisticsSupport {
 
     @Override
     public List<ChainAggregate> aggregate(String startTime, String endTime, String expertId) {
-        return mapper.aggregate(startTime, endTime, expertId, finishWindowMinutes);
+        LocalDateTime eventsUntil = LocalDateTime.parse(endTime, TIME).plusMinutes(finishWindowMinutes);
+        return mapper.aggregate(startTime, endTime, expertId, TIME.format(eventsUntil));
     }
 }

@@ -219,6 +219,7 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
         query.setTraceId(traceId);
         query.setStartTime(TIME.format(start));
         query.setEndTime(TIME.format(start.plusNanos(1000000)));
+        query.setEventsUntil(TIME.format(start.plusMinutes(finishWindowMinutes)));
         query.setPageSize(1);
         return support.findStarts(query).stream().filter(event -> attemptId == null || attemptId.equals(event.getAttemptId())).findFirst()
                 .orElse(null);

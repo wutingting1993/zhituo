@@ -3,9 +3,9 @@
 <mapper namespace="com.cmbchina.infrastructure.monitor.dao.mapper.ChainStatisticsMapper">
     <sql id="period">
         occurred_date BETWEEN toDate(substring(#{startTime}, 1, 10))
-            AND toDate(addMinutes(toDateTime64(#{endTime}, 3, 'Asia/Shanghai'), #{finishWindowMinutes}))
+            AND toDate(substring(#{eventsUntil}, 1, 10))
         AND occurred_at &gt;= toDateTime64(#{startTime}, 3, 'Asia/Shanghai')
-        AND occurred_at &lt; addMinutes(toDateTime64(#{endTime}, 3, 'Asia/Shanghai'), #{finishWindowMinutes})
+        AND occurred_at &lt; toDateTime64(#{eventsUntil}, 3, 'Asia/Shanghai')
         AND notEmpty(ifNull(trace_id, '')) AND notEmpty(batch_id)
     </sql>
 
@@ -25,7 +25,7 @@
         (
             WITH phase IN ('RULE_LOOKUP_FAILED', 'RULE_PARSE_FAILED') AS rule_failed,
                 rule_failed OR (phase = 'FINISH' AND result IN ('FAILURE', 'FAILED', 'PARTIAL_FAILURE')) AS is_failure,
-                phase = 'FINISH' AND result IN ('SUCCESS', 'PARTIAL_FAILURE') AS is_success,
+                phase = 'FINISH' AND result IN ('SUCCESS', 'PARTIAL_FAILURE', 'EMPTY', 'SKIPPED') AS is_success,
                 is_failure OR is_success OR (phase = 'FINISH' AND result = 'CANCELLED') AS is_finish
             SELECT trace_key AS trace_id, batch_id,
                 argMin(tuple(start_at, event_id, attempt, kind, bbk, sap), tuple(start_at, event_id)) AS entry,
@@ -45,6 +45,7 @@
                     ifNull(bbk_id, '') AS bbk, ifNull(sap_id, '') AS sap
                 FROM LQ13_DataGovernance.interface_monitor_event_all FINAL
                 WHERE <include refid="com.cmbchina.infrastructure.monitor.dao.mapper.ChainStatisticsMapper.period"/>
+                    AND metric_scope != 'MODULE'
                 UNION ALL
                 SELECT assumeNotNull(trace_id) AS trace_key, batch_id, event_id, occurred_at, occurred_at AS start_at,
                     'HTTP' AS kind, event_phase AS phase, ifNull(attempt_id, '') AS attempt, ifNull(agent_id, '') AS expert, '' AS api,
