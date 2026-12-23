@@ -311,6 +311,11 @@
         ]]>
     </insert>
 
+    <sql id="engineBatchEntrypoint">
+        entrypoint IN ('/batch-query', '/batch-query/details',
+            '/api/engine/v1/rule-data/batch-query', '/api/engine/v1/rule-data/batch-query/details')
+    </sql>
+
     <sql id="deduplicatedBatchRows">
         <![CDATA[
         SELECT
@@ -332,10 +337,11 @@
             WHERE
         ]]>
         <include refid="statisticsRange"/>
-        <![CDATA[
                 AND (row_kind = 'COVERAGE' OR
-                    (row_kind = 'METRIC' AND (#{agentId} = '' OR agent_id = #{agentId})
+                    (row_kind = 'METRIC' AND <include refid="engineBatchEntrypoint"/>
+                        AND (#{agentId} = '' OR agent_id = #{agentId})
                         AND (toUInt8(#{unattributedOnly}) = 0 OR agent_id = '')))
+        <![CDATA[
         )
         GROUP BY stat_date, bucket_start, row_kind, entrypoint, agent_id
         HAVING row_kind = 'COVERAGE' OR metric.1 + metric.2 + metric.3 + metric.4 + metric.5 > 0
@@ -462,6 +468,9 @@
                         OVER (PARTITION BY batch_id, ifNull(attempt_id, '')) AS batch_agent_id
                 FROM LQ13_DataGovernance.interface_monitor_batch_event_all FINAL
                 WHERE occurred_date BETWEEN subtractDays(toDate(#{statDate}), 2) AND addDays(toDate(#{statDate}), 2)
+        ]]>
+                    AND <include refid="engineBatchEntrypoint"/>
+        <![CDATA[
                     AND event_phase IN ('START', 'FINISH')
                     AND (occurred_date = toDate(#{statDate}) OR agent_id != '')
             )

@@ -123,6 +123,8 @@ POST `/api/v1/interface-monitor/overview` 的请求参数及原有响应字段�
 
 ## POST /api/v1/interface-monitor/batch-metrics
 
+批量监控和专家列表的批量指标仅统计接口引擎的 `/batch-query` 和 `/batch-query/details`，兼容带 `/api/engine/v1/rule-data` 前缀的完整路径。重算在事件去重和专家归属前排除空入口及其他路径。查询历史分钟指标时同样过滤入口，保留所有覆盖记录。
+
 按专家和日期统计两个批量入口的 HTTP 处理周期，接受现有 JSON 请求字段。startDate、endDate 必填，格式和六个月日期校验沿用现有规则。agentId 为可选字符串，unattributedOnly 为可选布尔值、默认 false，两者互斥。interfaceId 对本接口无筛选作用，内部接口表格由原查询处理。请求示例为 `{"startDate":"2026-11-27","endDate":"2026-11-27","agentId":"local-expert-1"}`。
 
 成功响应沿用 code=200 信封，data 字段如下。参数错误返回 10000，ClickHouse 查询失败返回 10006。
@@ -312,6 +314,8 @@ summary 和 points 的每项均返回下表字段，计数为非负 int64。buck
 
 ## POST /api/v1/interface-monitor/traces/query
 
+默认批量模式（`chainMode` 为 false 或省略）仅将接口引擎 `/batch-query`、`/batch-query/details` 的 START 和 FINISH 作为批量请求，兼容带 `/api/engine/v1/rule-data` 前缀的完整路径。列表计数、入口选择、状态、专家归属、HTTP 错误和 HTTP 报文关键词匹配均排除空入口和其他路径。链路模式仍按全部链路事件确定入口和结果。
+
 新增可选布尔字段 `chainMode`，省略或 false 沿用批量入口查询。直接进入链路追踪、重置、链路监控下钻均传 true，按链路统计的入口开始时间、专家归属、配置接口执行集合及最终结果筛选，不要求存在批量 HTTP 入口。专家行传 expertId，未归属行传 `unattributedOnly: true`，失败数另传 statuses 为 ["FAILURE","PARTIAL_FAILURE"]，接口覆盖率下钻传 interfaceId。`unattributedOnly` 与 `expert`、`expertId` 互斥。沿用原分页和信封。链路模式下 start.rootStatus 为必返非空 string，与本模式 statuses 的可选值一致，分别为 SUCCESS、FAILURE、PARTIAL_FAILURE、CANCELLED、PENDING，不接受 UNKNOWN。timeRange 取最早入口和最后有效结果的时间及差值，无有效终态时为空。入口 start.kind 取最早事件类型，finish.outcome 表示整条链路的聚合结果，finish.elapsedMillis 不作为批量耗时，未结束时 finish 为空。参数校验及数据源错误码同本文开头。
 
 下钻示例 `{"chainMode":true,"timeMode":"CUSTOM","startTime":"2026-12-17 14:00:00.000","endTime":"2026-12-17 15:00:00.000","expertId":"agent-01","statuses":["FAILURE","PARTIAL_FAILURE"],"pageNumber":1,"pageSize":10}`。响应项关键字段示例 `{"start":{"kind":"SERVICE","rootStatus":"PARTIAL_FAILURE","batchId":"B1","traceId":"T1","attemptId":"R1","occurredAt":"2026-12-17 14:03:00.000"},"finish":{"outcome":"PARTIAL_FAILURE","elapsedMillis":null},"interfaces":[]}`。
@@ -320,11 +324,13 @@ summary 和 points 的每项均返回下表字段，计数为非负 int64。buck
 
 | 汇总字段 | JSON 类型 | 口径 |
 | --- | --- | --- |
-| batchCallCount | integer | 必返非空，按下方批量调用明细规则计次，无调用为 0 |
+| batchCallCount | integer | 必返非空，仅计接口引擎批量查询请求，按下方批量调用明细规则去重，无调用为 0 |
 | batchElapsedMillis | integer 或 null | 必返，各次有效 HTTP 耗时之和（毫秒），全部缺失为 null，0 有效 |
 | interfaceCount | integer | 必返非空，链路内 EXECUTION START 的非空接口 ID 去重数，无记录为 0，不按调用累加 |
 
 汇总字段示例 `{"batchCallCount":2,"batchElapsedMillis":760,"interfaceCount":3,"interfaces":[]}`。
+
+列表批量调用次数、批量耗时和批量调用明细只采用 `interface_monitor_batch_event_all` 中接口引擎 `/batch-query` 和 `/batch-query/details` 的 START、FINISH，兼容带 `/api/engine/v1/rule-data` 前缀的完整路径。入口为空或其他路径不计入。一次批量请求即使包含多个配置接口、下游重试或规则失败也只计一次。工作流、模块和服务节点不增加批量调用次数。
 
 默认模式按批量入口时间倒序查询。查询范围内先按 `batch_id` 选取最早的 `START`，再执行筛选和分页，每个批次一行。同一时刻按入口、专家、`event_id` 顺序选择。同一跟踪 ID 下的多个批次分别返回。
 
@@ -340,6 +346,7 @@ summary 和 points 的每项均返回下表字段，计数为非负 int64。buck
 | expert、interface | string | 可选，精确匹配 ID 或包含当前配置名称。配置缺失时可直接查询历史 ID |
 | expertId、interfaceId | string | 可选，精确匹配专家 ID、接口 ID。有非空 ID 时优先使用 ID，同项的手输条件不参与匹配 |
 | workflowId | string | 可选，仅 chainMode 为 true 时参与筛选，精确匹配链路内 WORKFLOW 事件的 nodeId；其他模式忽略 |
+| dataType | string 或 null | 仅链路模式支持，省略或 null 查全部，PROD 为正式，DEBUG 为调试。非法值或非链路模式传非空值返回 10000 |
 | unattributedOnly | boolean | 可选，默认 false。为 true 时仅查询未归属链路（专家 ID 为空），与 `expert`、`expertId` 互斥；冲突返回 10000 |
 | keyword | string | 可选，按字面子串匹配请求体、响应体、请求头名称或值、响应头名称或值，忽略英文大小写 |
 | statuses | string[] | 可选，空数组或 null 查询全部状态。多值之间为或关系，可选 `SUCCESS`、`PARTIAL_FAILURE`、`FAILURE`、`CANCELLED`、`PENDING`，最多 5 项 |
@@ -358,6 +365,10 @@ summary 和 points 的每项均返回下表字段，计数为非负 int64。buck
 成功响应的 data 含数组 `items`、筛选后的整数总条数 `total` 及实际返回的整数页码 `pageNumber`，三者均非空。每项为批次对象，含 `start`、可空的 `finish`、可空的 `timeRange`、可空的 `expert`、去重的 `interfaces` 和 `cacheStatuses` 数组，以及可空的字符串 `matchedEventId` 和 `errorMessage`。`expert` 和 `interfaces[]` 名称对象的 `id`、`name` 均为字符串，缺少配置名称时 `name` 使用 ID。可空字符串 `ownerName`、`ownerId` 的取值同统计列表，例如 `{"id":"local-expert-1","name":"财富顾问","ownerName":"示例人员","ownerId":"local-user-1"}`。无终态时 finish 为 null，历史采集口径的 finish.elapsedMillis 为 null。`cacheStatuses` 最多返回一个汇总状态和一个读取异常标记，未查询缓存时返回空数组。例如，一个接口命中且另一个读取异常时返回 `["ALL_HIT","READ_ERROR"]`。
 
 `start.bbkId` 为原始分行编号，`start.bbkName` 为内置映射得到的中文分行名，`start.sapId` 为客户经理 SAP ID；三者均可为空，详情 `events[]` 同样返回这三个字段。
+
+链路模式的 `start.dataType` 为必返非空字符串。读取窗口内同一 `traceId + batchId` 任一事件的 `source` 精确等于 `PROD` 时返回 `PROD`，其余返回 `DEBUG`，包括仅有 HTTP 埋点的链路。筛选在计数和分页前执行。请求示例 `{"chainMode":true,"timeMode":"HOURS","duration":1,"dataType":"PROD"}`，响应项片段 `{"start":{"dataType":"PROD","bbkId":"110","bbkName":"北京分行","sapId":"S01"},"expert":{"id":"A01","name":"资产分析"}}`。
+
+链路模式按同一 `traceId + batchId` 分别取分行、客户经理 ID 和归属专家的首个非空值，允许来自不同事件。按开始时间排序，分行和客户经理同时间按事件 ID 排序，专家同时间先按发生时间再按事件 ID 排序。各字段缺失时再从 MODULE 事件补齐，模块不单独形成链路或决定终态。列表筛选使用补齐后的值。分行无法映射时 `start.bbkName` 回退为分行编号，专家名称缺失时列表展示 `expert.id`。
 
 | 时间字段 | 类型 | 口径 |
 | --- | --- | --- |
@@ -419,6 +430,8 @@ summary 和 points 的每项均返回下表字段，计数为非负 int64。buck
 ```
 
 ## POST /api/v1/interface-monitor/traces/detail
+
+两种模式的 `events` 均仅将上述两个引擎入口的 START 和 FINISH 返回为 HTTP 节点。默认批量模式的时间范围也排除其他 HTTP 入口。规则查找和解析失败仍作为独立事件保留，工作流、模块、服务、接口执行和下游调用沿用原有口径。
 
 上线前按目标集群流程在事件表及查询分布式表应用[链路字段迁移](../database/clickhouse-monitor-trace-columns.sql)。
 

@@ -29,6 +29,7 @@ public final class MonitorTrace {
         private String errorMessage;
         private String keyword;
         private List<String> statuses;
+        private String dataType;
         private List<String> cacheStatuses;
         private String expert;
         private String expertId;
@@ -87,6 +88,8 @@ public final class MonitorTrace {
         private String rootEndText;
         @JsonInclude(JsonInclude.Include.NON_NULL)
         private String rootStatus;
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        private String dataType;
         @JsonIgnore
         private String rootFinishId;
         @JsonIgnore

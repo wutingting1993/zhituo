@@ -110,7 +110,8 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
         Map<List<String>, ChainSummary> summaries = support.findChainSummaries(windows, query).stream()
                 .collect(Collectors.toMap(row -> ImmutableList.of(row.getBatchId(), row.getTraceId()), row -> row));
         return page.stream().map(start -> {
-            decorate(start);
+            String branch = start.getBbkId();
+            start.setBbkName(BbkUtil.getBbkId(branch).isEmpty() ? branch : BbkUtil.getBbkName(branch));
             ChainSummary row = summaries.get(ImmutableList.of(start.getBatchId(), start.getTraceId()));
             String id = start.getAttributedAgentId();
             Batch.BatchBuilder builder = Batch.builder().start(start).expert(hasValue(id) ? traceName(id, experts.get(id)) : null)
@@ -344,6 +345,16 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
         }
     }
 
+    private void validateDataType(Query query) {
+        String type = query.getDataType();
+        if (type == null) {
+            return;
+        }
+        if (!query.isChainMode() || (!"PROD".equals(type) && !"DEBUG".equals(type))) {
+            throw invalid("链路数据类型仅支持 PROD 或 DEBUG");
+        }
+    }
+
     private void validate(Query query) {
         LocalDateTime start = parse(query.getStartTime());
         LocalDateTime end = parse(query.getEndTime());
@@ -357,6 +368,7 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
             throw invalid("页码必须大于等于 1");
         }
         validateSelections(query.getStatuses(), STATUSES, "请求状态无效");
+        validateDataType(query);
         validateSelections(query.getCacheStatuses(), CACHE_STATUSES, "缓存结果无效");
         query.setPageNumber(pageNumber);
         query.setPageSize(limit);
