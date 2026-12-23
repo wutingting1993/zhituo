@@ -123,6 +123,8 @@ POST `/api/v1/interface-monitor/overview` 的请求参数及原有响应字段�
 
 ## POST /api/v1/interface-monitor/batch-metrics
 
+批量监控和专家列表的批量指标仅统计接口引擎的 `/batch-query` 和 `/batch-query/details`，兼容带 `/api/engine/v1/rule-data` 前缀的完整路径。重算在事件去重和专家归属前排除空入口及其他路径。查询历史分钟指标时同样过滤入口，保留所有覆盖记录。
+
 按专家和日期统计两个批量入口的 HTTP 处理周期，接受现有 JSON 请求字段。startDate、endDate 必填，格式和六个月日期校验沿用现有规则。agentId 为可选字符串，unattributedOnly 为可选布尔值、默认 false，两者互斥。interfaceId 对本接口无筛选作用，内部接口表格由原查询处理。请求示例为 `{"startDate":"2026-11-27","endDate":"2026-11-27","agentId":"local-expert-1"}`。
 
 成功响应沿用 code=200 信封，data 字段如下。参数错误返回 10000，ClickHouse 查询失败返回 10006。
