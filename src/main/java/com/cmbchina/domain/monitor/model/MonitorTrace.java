@@ -38,6 +38,7 @@ public final class MonitorTrace {
         @JsonProperty("interface")
         private String interfaceText;
         private String interfaceId;
+        private String workflowId;
         private Integer pageNumber;
         private Integer pageSize;
         @JsonIgnore

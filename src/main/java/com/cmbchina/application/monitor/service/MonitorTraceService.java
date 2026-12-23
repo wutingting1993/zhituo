@@ -368,6 +368,7 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
         }
         query.setInterfaceText(term(query.getInterfaceText()));
         query.setInterfaceId(term(query.getInterfaceId()));
+        query.setWorkflowId(term(query.getWorkflowId()));
         query.setBbkIds(resolveBbkIds(query.getBbkIds()));
         query.setSapId(term(query.getSapId()));
     }

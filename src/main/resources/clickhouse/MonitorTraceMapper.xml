@@ -159,6 +159,15 @@
             <if test="interfaceIds != null">
                 AND hasAny(interface_ids, <foreach collection="interfaceIds" item="id" open="[" separator="," close="]">#{id}</foreach>)
             </if>
+            <if test="workflowId != null">
+                AND (trace_id, batch_id) GLOBAL IN
+                (
+                    SELECT trace_id, batch_id
+                    FROM LQ13_DataGovernance.interface_monitor_event_all FINAL
+                    WHERE <include refid="searchPeriod"/>
+                        AND metric_scope = 'WORKFLOW' AND node_id = #{workflowId}
+                )
+            </if>
             <if test="statuses != null and !statuses.isEmpty()">
                 AND root_status IN <foreach collection="statuses" item="status" open="(" separator="," close=")">#{status}</foreach>
             </if>
