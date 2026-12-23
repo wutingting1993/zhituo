@@ -14,7 +14,13 @@ public class ExecutionSkillRow {
     private long managerCount;
     private long taskCount;
     private long recommendedCustomerCount;
+    private long viewCustomerCount;
+    private long insightCustomerCount;
+    private long callCustomerCount;
+    private long contactCustomerCount;
     private BigDecimal viewRate;
+    private BigDecimal insightRate;
+    private BigDecimal callRate;
     private BigDecimal contactRate;
     private long planCount;
 

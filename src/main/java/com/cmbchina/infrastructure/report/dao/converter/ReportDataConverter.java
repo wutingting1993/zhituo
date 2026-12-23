@@ -26,6 +26,7 @@ public final class ReportDataConverter {
         return com.cmbchina.domain.report.model.ReportAggregate.builder().key(row.getKey()).secondKey(row.getSecondKey()).day(row.getDay())
                 .relation(relation)
                 .metrics(com.cmbchina.domain.report.model.ExecutionMetrics.builder().statistics(statistics)
+                        .actionCustomerCount(row.getActionCustomerCount())
                         .insightCustomerCount(row.getInsightCustomerCount()).callCustomerCount(row.getCallCustomerCount()).build())
                 .myCount(row.getMyCount()).branchCount(row.getBranchCount()).presidentCount(row.getPresidentCount())
                 .assignedManagerCount(row.getAssignedManagerCount()).participantCount(row.getParticipantCount()).build();

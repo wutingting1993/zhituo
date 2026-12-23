@@ -478,16 +478,18 @@ filters使用bbkId和orgId联动技能，两者同时传时取交集，支持仅
 | `data.insightRate` | number | 是 | 洞察率，百分比数值 |
 | `data.callRate` | number | 是 | 电访率，百分比数值 |
 | `data.contactRate` | number | 是 | 接触率，百分比数值，可能超过100 |
+| `data.actionCustomerCount` | integer(int64) | 否 | 当前筛选范围内查看/洞察/电访的非空 click_cust_uid 并集精确去重数；不累加三类计数；无数据为0 |
+| `data.actionContactRate` | number | 是 | 接触客户数 ÷ actionCustomerCount × 100，HALF_UP保留2位；并集数为0时null；仅用于链路汇合至接触，原contactRate仍以推荐数为分母 |
 | `data.managerCount` | integer(int64) | 否 | 执行客户经理人数，按工号去重 |
 | `data.customersPerTask` | number | 是 | 推荐客户数÷任务数，保留1位小数；任务数为0时null |
 | `data.averageTaskCount` | integer(int64) | 是 | 人均任务数，四舍五入为整数，无人员为null |
 | `data.averageRecommendedCustomerCount` | integer(int64) | 是 | 人均推荐客户数，四舍五入为整数，无人员为null |
 | `data.averageContactCustomerCount` | integer(int64) | 是 | 人均接触客户数，四舍五入为整数，无人员为null |
-| `data.largestLoss` | object | 是 | 最大相邻流失率对应环节；全部分母为0时null |
-| `data.largestLoss.fromStage` | string | 是 | 上一阶段，view/insight/call |
-| `data.largestLoss.toStage` | string | 是 | 当前阶段，insight/call/contact |
-| `data.largestLoss.customerDifference` | integer(int64) | 否 | 上一阶段客户数－当前阶段客户数，允许负值 |
-| `data.largestLoss.lossRate` | number | 是 | 相邻流失率，百分比数值，允许负值 |
+| `data.largestLoss` | object | 是 | 三个汇总环节中最大流失率对应环节；全部分母为0时null |
+| `data.largestLoss.fromStage` | string | 是 | 来源阶段，task（任务下发）/recommended（名单推荐）/action（三类行为客户并集） |
+| `data.largestLoss.toStage` | string | 是 | 目标阶段，recommended/action/contact |
+| `data.largestLoss.customerDifference` | integer(int64) | 否 | 来源客户数－目标客户数，允许负值 |
+| `data.largestLoss.lossRate` | number | 是 | 分支流失率，百分比数值，允许负值 |
 
 **成功响应示例**（无数据结构示例，编号、名称为占位值）：
 
@@ -511,13 +513,17 @@ filters使用bbkId和orgId联动技能，两者同时传时取交集，支持仅
     "averageTaskCount": null,
     "averageRecommendedCustomerCount": null,
     "averageContactCustomerCount": null,
+    "actionCustomerCount": 0,
+    "actionContactRate": null,
     "largestLoss": null
   },
   "success": true
 }
 ```
 
-**规则**：阶段依次为任务、推荐、查看、洞察、电访、接触。最大流失环节比较查看→洞察、洞察→电访、电访→接触，按(上一阶段客户数－当前阶段客户数)÷上一阶段客户数取最大值；使用未舍入比率比较，零分母不参与，全部不可计算时largestLoss=null；并列取链路第一项，允许负值。
+**规则**：任务→推荐之后，查看、洞察、电访是三条并行分支，再合至接触。查看/洞察/电访的行为率分别为该行为客户数÷推荐客户数；对应流失率为（推荐数－该行为数）÷推荐数。actionCustomerCount 在与其他指标完全相同的日期、机构、等级、技能范围，对 click_type IN (plan, insight, phone) 的非空 click_cust_uid 取并集精确去重。并集→接触的流失量为 actionCustomerCount－contactCustomerCount，流失率为流失量÷actionCustomerCount。largestLoss 仅按任务下发→名单推荐、名单推荐→三类行为客户去重并集、行为并集→接触的顺序比较未舍入比率；每段流失率均为（来源数量－目标数量）÷来源数量，不将单类行为率纳入最大流失比较，零分母不参与，全部不可计算时null；并列取第一条边，允许负值。响应率值均为百分比数值。原contactRate继续表示接触数÷推荐数，避免影响其他区域既有口径。新增字段均随data返回，非空去重数无数据为0；请求、校验及错误码不变。
+
+例如推荐100户，查看60户、洞察50户、电访40户，三类并集80户，接触60户：三条分支流失率分别40%、50%、60%；并集至接触流失20户、25%，若任务下发100个，则三个汇总环节流失率依次为0%、20%、25%，最大流失为action→contact（20户、25%）；不能用60＋50＋40作为接触分母。
 
 ## 3.6 支行执行明细
 
@@ -539,7 +545,7 @@ filters使用bbkId和orgId联动技能，两者同时传时取交集，支持仅
 | `sortKey` | string | 否 | 排序字段，省略、null或空字符串默认viewRate；支持skillCount、taskCount、recommendedCustomerCount、viewRate、insightRate、callRate、contactRate |
 | `sortDir` | string | 否 | 排序方向asc/desc，省略、null或空字符串默认desc |
 | `pageNo` | integer | 否 | 从1开始；省略或null默认1，小于1返回参数校验错误 |
-| `pageSize` | integer | 否 | 1至100；省略或null默认20，越界返回参数校验错误 |
+| `pageSize` | integer | 否 | 1至200；省略或null默认20，越界返回参数校验错误 |
 | `includeRankings` | boolean | 否 | 默认false；true时从同一支行聚合结果同时返回查看率高低榜；false时不计算排行榜 |
 
 **请求示例**
@@ -617,7 +623,7 @@ filters使用bbkId和orgId联动技能，两者同时传时取交集，支持仅
 **规则**：先在数据库按完整筛选聚合支行计数，再数据库排序并LIMIT/OFFSET分页，不在Java内全量排序或截页。七个约定字段支持升降序，默认查看率倒序。null比率在两种方向中均排最后；查看率同值时先按推荐客户数倒序，再按分行编号、支行编号升序，与排行榜保持一致；其他排序字段同值时按分行编号、支行编号升序。机构均值、差值和颜色状态不再返回。
 
 
-分页总数、当前页与可选高低榜从同一条SQL的支行聚合CTE读取；计数通过META行返回，空结果或请求页越界仍返回total，不触发补总数查询，不自动改写请求页码。数量及率值口径不变；率按高精度DECIMAL商排序，展示百分比仍由后端计算并保留两位。前端筛选、排序、刷新或每页条数改变均回第一页；CSV仅在点击导出时逐页拉取全部结果。
+分页总数、当前页与可选高低榜从同一条SQL的支行聚合CTE读取；计数通过META行返回，空结果或请求页越界仍返回total，不触发补总数查询，不自动改写请求页码。数量及率值口径不变；率按高精度DECIMAL商排序，展示百分比仍由后端计算并保留两位。前端筛选、排序、刷新或每页条数改变均回第一页；Excel导出在点击时逐页拉取全部支行结果。
 
 ### 3.6.1 支行查看率高低榜
 
@@ -715,10 +721,14 @@ filters使用bbkId和orgId联动技能，两者同时传时取交集，支持仅
 | `data.rows[].skills[].skillName` | string | 是 | 技能名称 |
 | `data.rows[].taskCount` | integer(int64) | 否 | 任务数；仅筛选result_type=plan，不按is_latest_success或status过滤，排除空客户标识，按(trace_id,custuid)去重 |
 | `data.rows[].recommendedCustomerCount` | integer(int64) | 否 | 推荐客户数，非空custuid在当前范围整体去重 |
-| `data.rows[].viewRate` | number | 是 | 方案被查看率，百分比数值 |
-| `data.rows[].insightRate` | number | 是 | 洞察率，百分比数值 |
-| `data.rows[].callRate` | number | 是 | 电访率，百分比数值 |
-| `data.rows[].contactRate` | number | 是 | 接触率，百分比数值，可能超过100 |
+| `data.rows[].viewCustomerCount` | integer(int64) | 否 | 当前客户经理范围内，子方案预览或plan按钮点击对应customer_id并集去重 |
+| `data.rows[].insightCustomerCount` | integer(int64) | 否 | 当前客户经理范围内，button_type=insight点击对应客户去重 |
+| `data.rows[].callCustomerCount` | integer(int64) | 否 | 当前客户经理范围内，button_type=phone点击对应客户去重 |
+| `data.rows[].contactCustomerCount` | integer(int64) | 否 | 当前客户经理范围内，按关联接触明细cust_uid去重，沿用支行接触口径 |
+| `data.rows[].viewRate` | number | 是 | 方案被查看客户数÷推荐客户数×100，分母为0时为null |
+| `data.rows[].insightRate` | number | 是 | 去洞察客户数÷推荐客户数×100，分母为0时为null |
+| `data.rows[].callRate` | number | 是 | 去电访客户数÷推荐客户数×100，分母为0时为null |
+| `data.rows[].contactRate` | number | 是 | 接触客户数÷推荐客户数×100，分母为0时为null，可能超过100 |
 
 **成功响应示例**（无数据结构示例，编号、名称为占位值）：
 
@@ -743,7 +753,7 @@ filters使用bbkId和orgId联动技能，两者同时传时取交集，支持仅
 }
 ```
 
-**规则**：继承filters并限定点击支行，按任务数倒序、工号升序。客户跨人员可能重复，summary重新去重，不能求和rows得到汇总。skills仅展示筛选范围内实际参与执行的技能。无数据时返回空rows；机构记录存在时返回机构名称，不存在时名称为null。
+**规则**：继承filters并限定点击支行，按任务数倒序、工号升序。各行计数和率值按单个客户经理粒度聚合，客户跨人员可能重复；summary重新按支行整体去重，不能求和rows得到汇总。skills仅展示筛选范围内实际参与执行的技能。无数据时返回空rows；机构记录存在时返回机构名称，不存在时名称为null。
 
 ## 3.8 技能执行明细
 
@@ -809,8 +819,14 @@ filters使用bbkId和orgId联动技能，两者同时传时取交集，支持仅
 | `data.rows[].managerCount` | integer(int64) | 否 | 执行客户经理人数，按工号去重 |
 | `data.rows[].taskCount` | integer(int64) | 否 | 任务数；仅筛选result_type=plan，不按is_latest_success或status过滤，排除空客户标识，按(trace_id,custuid)去重 |
 | `data.rows[].recommendedCustomerCount` | integer(int64) | 否 | 推荐客户数，非空custuid在当前范围整体去重 |
-| `data.rows[].viewRate` | number | 是 | 方案被查看率，百分比数值 |
-| `data.rows[].contactRate` | number | 是 | 接触率，百分比数值，可能超过100 |
+| `data.rows[].viewCustomerCount` | integer(int64) | 否 | 当前技能范围内，子方案预览或plan按钮点击对应customer_id并集去重 |
+| `data.rows[].insightCustomerCount` | integer(int64) | 否 | 当前技能范围内，button_type=insight点击对应客户去重 |
+| `data.rows[].callCustomerCount` | integer(int64) | 否 | 当前技能范围内，button_type=phone点击对应客户去重 |
+| `data.rows[].contactCustomerCount` | integer(int64) | 否 | 当前技能范围内，按关联接触明细cust_uid去重，沿用支行接触口径 |
+| `data.rows[].viewRate` | number | 是 | 方案被查看客户数÷推荐客户数×100，分母为0时为null |
+| `data.rows[].insightRate` | number | 是 | 去洞察客户数÷推荐客户数×100，分母为0时为null |
+| `data.rows[].callRate` | number | 是 | 去电访客户数÷推荐客户数×100，分母为0时为null |
+| `data.rows[].contactRate` | number | 是 | 接触客户数÷推荐客户数×100，分母为0时为null，可能超过100 |
 | `data.rows[].planCount` | integer(int64) | 否 | 规划数，按规划编号去重 |
 
 **成功响应示例**（无数据结构示例，编号、名称为占位值）：
@@ -836,7 +852,7 @@ filters使用bbkId和orgId联动技能，两者同时传时取交集，支持仅
 }
 ```
 
-**规则**：继承filters并限定点击支行，按任务数倒序、技能编号升序。技能类型不展示、不返回。summary在支行整体去重，不能累加技能行。无数据时返回空rows；机构记录存在时返回机构名称，不存在时名称为null。
+**规则**：继承filters并限定点击支行，按任务数倒序、技能编号升序。技能类型不展示、不返回。各行按单项技能粒度聚合，同一客户经理或客户可能参与多个技能，因此不能累加技能行作为支行汇总；summary在支行整体去重。无数据时返回空rows；机构记录存在时返回机构名称，不存在时名称为null。
 
 ## 3.9 规划来源结构 Top N
 

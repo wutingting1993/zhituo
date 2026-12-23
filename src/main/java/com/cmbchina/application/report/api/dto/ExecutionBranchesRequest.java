@@ -24,7 +24,7 @@ public class ExecutionBranchesRequest {
     @Min(value = 1, message = "页码必须大于0")
     private Integer pageNo;
     @Min(value = 1, message = "每页条数必须大于0")
-    @Max(value = 100, message = "每页条数不能超过100")
+    @Max(value = 200, message = "每页条数不能超过200")
     private Integer pageSize;
     private boolean includeRankings;
 

@@ -135,7 +135,10 @@ public class ExecutionReportApplicationServiceImpl implements ExecutionReportApp
     public ExecutionOverviewResponse overview(ReportSummaryRequest request) {
         ExecutionMetrics metrics = load(request);
         ReportStatistics totals = metrics.getStatistics();
-        return ExecutionOverviewResponse.builder().metrics(response(metrics)).managerCount(totals.getUserCount())
+        return ExecutionOverviewResponse.builder().metrics(response(metrics))
+                .actionCustomerCount(metrics.getActionCustomerCount())
+                .actionContactRate(ExecutionCalculations.rate(totals.getContactedCustomerCount(), metrics.getActionCustomerCount()))
+                .managerCount(totals.getUserCount())
                 .customersPerTask(ExecutionCalculations.divide(totals.getRecommendedCustomerCount(), totals.getTaskCount(), 1))
                 .averageTaskCount(average(totals.getTaskCount(), totals.getUserCount()))
                 .averageRecommendedCustomerCount(average(totals.getRecommendedCustomerCount(), totals.getUserCount()))
@@ -188,21 +191,23 @@ public class ExecutionReportApplicationServiceImpl implements ExecutionReportApp
     }
 
     private ExecutionLossResponse loss(ExecutionMetrics metrics) {
-        long[] counts = {metrics.getStatistics().getViewedCustomerCount(), metrics.getInsightCustomerCount(), metrics.getCallCustomerCount(),
-                metrics.getStatistics().getContactedCustomerCount()};
-        String[] stages = {"view", "insight", "call", "contact"};
+        long recommended = metrics.getStatistics().getRecommendedCustomerCount();
+        long[] sources = {metrics.getStatistics().getTaskCount(), recommended, metrics.getActionCustomerCount()};
+        long[] targets = {recommended, metrics.getActionCustomerCount(), metrics.getStatistics().getContactedCustomerCount()};
+        String[] fromStages = {"task", "recommended", "action"};
+        String[] toStages = {"recommended", "action", "contact"};
         int best = -1;
-        for (int index = 0; index < counts.length - 1; index++) {
-            if (counts[index] > 0 && (best < 0 || ExecutionCalculations.compare(counts[index] - counts[index + 1], counts[index],
-                    counts[best] - counts[best + 1], counts[best]) > 0)) {
+        for (int index = 0; index < sources.length; index++) {
+            if (sources[index] > 0 && (best < 0 || ExecutionCalculations.compare(sources[index] - targets[index], sources[index],
+                    sources[best] - targets[best], sources[best]) > 0)) {
                 best = index;
             }
         }
         return best < 0
                 ? null
-                : ExecutionLossResponse.builder().fromStage(stages[best]).toStage(stages[best + 1])
-                        .customerDifference(counts[best] - counts[best + 1])
-                        .lossRate(ExecutionCalculations.rate(counts[best] - counts[best + 1], counts[best])).build();
+                : ExecutionLossResponse.builder().fromStage(fromStages[best]).toStage(toStages[best])
+                        .customerDifference(sources[best] - targets[best])
+                        .lossRate(ExecutionCalculations.rate(sources[best] - targets[best], sources[best])).build();
     }
 
     @Override
@@ -212,8 +217,8 @@ public class ExecutionReportApplicationServiceImpl implements ExecutionReportApp
         if (!SORT_KEYS.contains(key) || !Lists.newArrayList("asc", "desc").contains(direction)) {
             throw invalid("排序字段或方向不支持，请使用约定的排序字段及asc或desc");
         }
-        if (request.getPageNo() < 1 || request.getPageSize() < 1 || request.getPageSize() > 100) {
-            throw invalid("页码必须大于0，每页条数须为1至100");
+        if (request.getPageNo() < 1 || request.getPageSize() < 1 || request.getPageSize() > 200) {
+            throw invalid("页码必须大于0，每页条数须为1至200");
         }
         ReportBranchPage page = data.branchPage(query(request.getFilters()), key, direction, request.getPageNo(), request.getPageSize(),
                 request.isIncludeRankings());
@@ -293,6 +298,10 @@ public class ExecutionReportApplicationServiceImpl implements ExecutionReportApp
         return ExecutionManagerRow.builder().sapId(first.getSapId()).userName(first.getUserName()).level(first.getLevel()).skills(skills)
                 .taskCount(metrics.getTaskCount())
                 .recommendedCustomerCount(metrics.getRecommendedCustomerCount())
+                .viewCustomerCount(metrics.getViewCustomerCount())
+                .insightCustomerCount(metrics.getInsightCustomerCount())
+                .callCustomerCount(metrics.getCallCustomerCount())
+                .contactCustomerCount(metrics.getContactCustomerCount())
                 .viewRate(metrics.getViewRate()).insightRate(metrics.getInsightRate()).callRate(metrics.getCallRate())
                 .contactRate(metrics.getContactRate()).build();
     }
@@ -332,6 +341,9 @@ public class ExecutionReportApplicationServiceImpl implements ExecutionReportApp
         return ExecutionSkillRow.builder().skillId(first.getSkillId()).skillName(first.getSkillName())
                 .managerCount(summary.getUserCount()).taskCount(summary.getTaskCount())
                 .recommendedCustomerCount(metrics.getRecommendedCustomerCount())
-                .viewRate(metrics.getViewRate()).contactRate(metrics.getContactRate()).planCount(summary.getPlanCount()).build();
+                .viewCustomerCount(metrics.getViewCustomerCount()).insightCustomerCount(metrics.getInsightCustomerCount())
+                .callCustomerCount(metrics.getCallCustomerCount()).contactCustomerCount(metrics.getContactCustomerCount())
+                .viewRate(metrics.getViewRate()).insightRate(metrics.getInsightRate()).callRate(metrics.getCallRate())
+                .contactRate(metrics.getContactRate()).planCount(summary.getPlanCount()).build();
     }
 }

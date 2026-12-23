@@ -152,6 +152,7 @@ public class ReportDataSupportImpl implements ReportDataSupport {
                 .skillId(row.getSkillId()).skillName(row.getSkillName()).planCount(row.getPlanCount()).skillCount(row.getSkillCount())
                 .taskCount(row.getTaskCount()).recommendedCustomerCount(row.getRecommendedCustomerCount())
                 .viewedCustomerCount(row.getViewedCustomerCount()).insightCustomerCount(row.getInsightCustomerCount())
+                .actionCustomerCount(row.getActionCustomerCount())
                 .callCustomerCount(row.getCallCustomerCount()).contactedCustomerCount(row.getContactedCustomerCount())
                 .userCount(row.getUserCount()).coveredSubBranchCount(row.getCoveredSubBranchCount()).build();
     }

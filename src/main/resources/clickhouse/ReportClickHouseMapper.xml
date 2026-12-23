@@ -54,13 +54,14 @@
       <include refid="counts"/>,
       <choose>
         <when test="includeActions">
+          uniqExactIf(zhituo_skill_detail_all.click_cust_uid, notEmpty(zhituo_skill_detail_all.click_cust_uid) AND zhituo_skill_detail_all.click_type IN ('plan', 'insight', 'phone')) AS action_customer_count,
           uniqExactIf(zhituo_skill_detail_all.click_cust_uid, notEmpty(zhituo_skill_detail_all.click_cust_uid) AND zhituo_skill_detail_all.click_type = 'plan') AS viewed_customer_count,
           uniqExactIf(zhituo_skill_detail_all.click_cust_uid, notEmpty(zhituo_skill_detail_all.click_cust_uid) AND zhituo_skill_detail_all.click_type = 'insight') AS insight_customer_count,
           uniqExactIf(zhituo_skill_detail_all.click_cust_uid, notEmpty(zhituo_skill_detail_all.click_cust_uid) AND zhituo_skill_detail_all.click_type = 'phone') AS call_customer_count,
           uniqExactIf(zhituo_skill_detail_all.contact_cust_uid, notEmpty(zhituo_skill_detail_all.contact_cust_uid) AND zhituo_skill_detail_all.click_type IN ('plan', 'insight', 'phone')) AS contacted_customer_count
         </when>
         <otherwise>
-          0 AS viewed_customer_count, 0 AS insight_customer_count, 0 AS call_customer_count, 0 AS contacted_customer_count
+          0 AS action_customer_count, 0 AS viewed_customer_count, 0 AS insight_customer_count, 0 AS call_customer_count, 0 AS contacted_customer_count
         </otherwise>
       </choose>
     <include refid="factFrom"/>

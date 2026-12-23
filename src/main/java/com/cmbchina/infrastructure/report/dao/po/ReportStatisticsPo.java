@@ -32,6 +32,7 @@ public class ReportStatisticsPo {
     private long taskCount;
     private long recommendedCustomerCount;
     private long viewedCustomerCount;
+    private long actionCustomerCount;
     private long insightCustomerCount;
     private long callCustomerCount;
     private long contactedCustomerCount;
