@@ -38,6 +38,7 @@ public final class MonitorTrace {
         @JsonProperty("interface")
         private String interfaceText;
         private String interfaceId;
+        private String workflowId;
         private Integer pageNumber;
         private Integer pageSize;
         @JsonIgnore
@@ -121,6 +122,8 @@ public final class MonitorTrace {
         @JsonInclude(JsonInclude.Include.NON_NULL)
         private String snapshotDate;
         private String cacheResult;
+        private Long tokens;
+        private String taskType;
         private String errorCode;
         private String errorMessage;
     }
@@ -182,11 +185,45 @@ public final class MonitorTrace {
         private long elapsedMillis;
     }
 
+    /** 当前页每条链路的汇总，不包含调用明细。 */
+    @Getter
+    @Setter
+    public static class ChainSummary {
+        private String batchId;
+        private String traceId;
+        private long batchCallCount;
+        private Long batchElapsedMillis;
+        private long interfaceCount;
+        private boolean hit;
+        private boolean miss;
+        private boolean readError;
+        private String matchedEventId;
+        private String errorMessage;
+    }
+
+    /** 单次批量 HTTP 调用，缺失的耗时不按零计算。 */
+    @Value
+    @Builder(toBuilder = true)
+    public static class BatchCall {
+        String eventId;
+        String attemptId;
+        Integer interfaceCount;
+        String startedAt;
+        String endedAt;
+        String status;
+        Long elapsedMillis;
+    }
+
     @Value
     @Builder(toBuilder = true)
     public static class Batch {
         Event start;
         Event finish;
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        Long batchCallCount;
+        Long batchElapsedMillis;
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        Long interfaceCount;
         TimeRange timeRange;
         NamedId expert;
         List<NamedId> interfaces;

@@ -1,6 +1,6 @@
-# 工作流和外部服务链路日志埋点字段
+# 工作流和下游服务链路日志埋点字段
 
-适用于工作流运行器和外部服务。列名和类型按 ClickHouse 部署表编写，完整写入样例见 [SQL 脚本](../database/clickhouse-monitor-external-trace.sql)。`WORKFLOW`、`SERVICE` 和对应的 Kafka 事件类型是本方案约定，需随采集映射一起发布。
+适用于工作流运行器和下游服务。列名和类型按 ClickHouse 部署表编写，完整写入样例见 [SQL 脚本](../database/clickhouse-monitor-external-trace.sql)。`WORKFLOW`、`SERVICE`、`DOWNSTREAM` 和对应的 Kafka 事件类型是本方案约定，需随采集映射一起发布。历史数据中的 `UPSTREAM` 只作为兼容值读取，并在接口和详情响应中归一为 `DOWNSTREAM`。
 
 ## ID 与传播规则
 
@@ -9,7 +9,7 @@
 | `traceId` | 上游追踪入口 | 继承已有值。同一个 Trace 可以包含多次客户级执行。 | `demo-trace-01` |
 | `batchId` | 客户级执行发起方 | 第一次调用前生成，同一次执行的工作流、引擎和服务共用。通过内部 HTTP 调用或任务元数据透传。 | `demo-batch-101` |
 | `attemptId` | 当前节点执行方 | 标识一次实际执行。开始事件、结束事件和两个方向的正文共用。业务重试生成新值。引擎内部接口用现有 `executionId` 作为节点 ID。 | `demo-wf-attempt-01` |
-| `parentAttemptId` | 直接调用方 | 调用下游或提交任务时，填写当前调用方自己的 `attemptId`。下游把该值记在自身开始和结束事件上。入口工作流填 `null`。 | `demo-wf-attempt-01` |
+| `parentAttemptId` | 直接调用方 | 调用下游或提交任务时，填写当前调用方自己的 `attemptId`。下游把该值记在自身开始和结束事件上。无上游的入口填 `null`。技能方案入口填对应名单调用 ID，允许跨 batch。 | `demo-wf-attempt-01` |
 | `eventId` | 事件发布方 | 每条开始或结束事件单独生成。消息重发沿用原值及原发生时间。 | `demo-wf-start` |
 
 HTTP 调用和异步任务传递 `traceId`、`batchId` 和 `parentAttemptId`。下游拿到的是自己的直接父节点 ID，并生成自己的 `attemptId`。同一 `batchId` 内的节点 ID 必须唯一。无父节点的旧事件保留平铺展示。父事件晚到时，子节点先展示为待关联，父事件到达后按 ID 归位。
@@ -22,7 +22,7 @@ HTTP 调用和异步任务传递 `traceId`、`batchId` 和 `parentAttemptId`。�
 | --- | --- | --- |
 | `X-Trace-Id` | 当前链路的 `traceId` | `demo-trace-01` |
 | `X-Batch-Id` | 当前执行所属的 `batchId` | `demo-batch-101` |
-| `X-Attempt-Id` | 本次外部 HTTP 请求的尝试 ID | `demo-upstream-02` |
+| `X-Attempt-Id` | 本次下游 HTTP 请求的尝试 ID | `demo-downstream-02` |
 | `X-Parent-Attempt-Id` | 所属内部接口的 `executionId` | `demo-exec-02` |
 
 ```text
@@ -33,7 +33,7 @@ demo-batch-101
       ├─ 风险服务  demo-svc-attempt-01
       └─ 批量 HTTP #2  demo-http-attempt-02
          └─ 配置接口执行  demo-exec-02
-            └─ 上游尝试  demo-upstream-02
+            └─ 下游请求  demo-downstream-02
 ```
 
 ## 阶段事件 `interface_monitor_event`
@@ -48,22 +48,24 @@ demo-batch-101
 | `occurred_date` | `Date` | `yyyy-MM-dd` | ClickHouse 分区日期，取 `occurred_at` 的北京时间日期。直接写部署表时填写，本地若为物化列则由表生成。 | `2026-12-15` |
 | `batch_id` | `String` | 执行发起方生成的 ID | 必填。同一次客户级执行的全部节点共用。 | `demo-batch-101` |
 | `trace_id` | `Nullable(String)` | 上游 Trace ID | 本方案必填。继承上游上下文。 | `demo-trace-01` |
-| `attempt_id` | `Nullable(String)` | 本次节点执行 ID | 工作流、外部服务和上游尝试必填。`START`、`FINISH` 和正文行共用。引擎内部 `EXECUTION` 在详情统一映射 `execution_id` 为 `attemptId`。 | `demo-wf-attempt-01` |
+| `attempt_id` | `Nullable(String)` | 本次节点执行 ID | 工作流、下游服务和下游请求必填。`START`、`FINISH` 和正文行共用。引擎内部 `EXECUTION` 在详情统一映射 `execution_id` 为 `attemptId`。 | `demo-wf-attempt-01` |
 | `parent_attempt_id` | `Nullable(String)` | 父节点的执行 ID | 新增列。子节点的开始、结束填同一个父 ID，入口工作流或旧数据可为 `NULL`。 | `demo-wf-child-01` |
-| `metric_scope` | `LowCardinality(String)` | `WORKFLOW`、`SERVICE` | 必填。分别表示工作流运行、外部服务调用。原有引擎取值为 `EXECUTION`、`UPSTREAM`。 | `WORKFLOW` |
+| `task_type` | `LowCardinality(String)` | LIST、PLAN、空字符串 | 名单与方案入口写类型，模块为 PLAN，普通内部工作流留空。 | PLAN |
+| `tokens` | `Nullable(UInt64)` | 非负整数 | START 输入、FINISH 输出，未采集为空。 | 120 |
+| `metric_scope` | `LowCardinality(String)` | `WORKFLOW`、`SERVICE`、`MODULE`、`EXECUTION`、`DOWNSTREAM` | 分别表示工作流、下游服务、技能模块、配置接口执行和实际下游 HTTP 请求。历史行可能为 `UPSTREAM`，消费时按 `DOWNSTREAM` 处理。 | `WORKFLOW` |
 | `event_phase` | `LowCardinality(String)` | `START`、`FINISH` | 必填。实际开始或执行终态。 | `START` |
 | `started_at` | `DateTime64(3, 'Asia/Shanghai')` | 北京时间，毫秒精度 | 必填。同一次调用的开始、结束事件都填实际开始时间。 | `2026-12-15 23:59:58.100` |
-| `outcome` | `LowCardinality(String)` | `SUCCESS`、`FAILURE`、`CANCELLED`、空字符串 | `START` 填空字符串，`FINISH` 填实际结果。 | `FAILURE` |
+| `outcome` | `LowCardinality(String)` | `SUCCESS`、`FAILURE`、`CANCELLED`、技能入口 `EMPTY`、`SKIPPED`、空字符串 | `START` 填空字符串，`FINISH` 填实际结果。 | `FAILURE` |
 | `failure_kind` | `LowCardinality(String)` | 如 `BUSINESS`、`HTTP`、`TIMEOUT`、`NETWORK`、空字符串 | 失败时按实际分类填写，其余填空字符串。超时写 `FAILURE` 和 `TIMEOUT`。 | `TIMEOUT` |
 | `elapsed_millis` | `Nullable(UInt64)` | 非负毫秒数 | `START` 填 `NULL`，`FINISH` 填执行端测得的耗时。 | `500` |
 | `http_status` | `Nullable(UInt16)` | 实际收到的 HTTP 状态码 | 有 HTTP 响应时填写，其余填 `NULL`。HTTP 状态与业务结果分别记录。 | `200` |
 | `error_code` | `Nullable(String)` | 实际错误码 | 可空。失败且有稳定错误码时填写。 | `TIMEOUT` |
 | `error_message` | `Nullable(String)` | 脱敏后的错误摘要 | 可空。失败且有可记录的错误时填写。 | `服务处理超时` |
-| `node_id` | `Nullable(String)` | 工作流定义 ID 或服务操作标识 | 新增列。外部节点必填，取稳定的定义或操作标识。 | `wf-customer-review`、`risk-service.check` |
+| `node_id` | `Nullable(String)` | 工作流定义 ID、模块编码或服务操作标识 | 新增列。外部节点必填，取稳定的定义或操作标识。 | `wf-customer-review`、`risk-service.check` |
 | `node_name` | `Nullable(String)` | 工作流名称或服务操作名称 | 新增列。可空，有名称时记录执行当时的值。 | `客户核验工作流`、`风险服务检查` |
 | `interface_id` | `String` | 外部节点填空字符串 | 现有引擎配置接口字段。 | `''` |
 | `execution_id` | `String` | 外部节点填空字符串 | 现有引擎批内共享接口执行字段。 | `''` |
-| `cache_result` | `LowCardinality(String)` | 外部节点填空字符串 | 现有引擎缓存结果字段。 | `''` |
+| `cache_result` | `LowCardinality(String)` | 方案入口或模块 FINISH 填 HIT/MISS，其余外部节点填空字符串 | 与接口缓存按 scope 隔离。 | `''` |
 | `agent_id` | `String` | 专家 ID 或空字符串 | 能从上下文取得时填写，未知时填空字符串。 | `''` |
 | `agent_version` | `Nullable(String)` | 专家版本 | 未取得时填 `NULL`。 | `NULL` |
 | `bbk_id` | `Nullable(String)` | 分行标识 | 未取得时填 `NULL`。 | `NULL` |
@@ -76,7 +78,7 @@ demo-batch-101
 | `attempt_id` | `Nullable(String)` | 每个批量 HTTP 请求在引擎入口生成独立 ID，`BATCH_STARTED`、`BATCH_FINISHED` 共用。规则失败事件也携带这个 ID，供当次请求分组。旧事件可空。 | `demo-http-attempt-02` |
 | `parent_attempt_id` | `Nullable(String)` | 直接发起这次批量 HTTP 请求的节点 ID，从调用上下文读取。直接进入引擎或旧事件可空。 | `demo-wf-child-01` |
 
-同一 `batchId` 可以有多个批量 HTTP 请求。报表按 `attemptId` 配对各自的开始、结束和规则失败。引擎内部接口执行的父 ID 填所属 HTTP 请求的 `attemptId`，上游尝试的父 ID 填所属内部接口的 `executionId`。缓存仍按对应内部接口执行展示。
+同一 `batchId` 可以有多个批量 HTTP 请求。报表按 `attemptId` 配对各自的开始、结束和规则失败。引擎内部接口执行的父 ID 填所属 HTTP 请求的 `attemptId`，下游请求的父 ID 填所属内部接口的 `executionId`。缓存仍按对应内部接口执行展示。
 
 ## 正文快照 `interface_monitor_payload`
 
@@ -84,11 +86,11 @@ demo-batch-101
 
 | 列 | ClickHouse 类型 | 取值或枚举 | 填写规则 | 样例 |
 | --- | --- | --- | --- | --- |
-| `batch_date` | `Date` | `yyyy-MM-dd` | 必填。外部节点取本次调用的北京时间开始日。新 HTTP 及其上游尝试取所属 HTTP 请求开始日。跨日响应与请求填同一天。 | `2026-12-15` |
+| `batch_date` | `Date` | `yyyy-MM-dd` | 必填。外部节点取本次调用的北京时间开始日。新 HTTP 及其下游请求取所属 HTTP 请求开始日。跨日响应与请求填同一天。 | `2026-12-15` |
 | `batch_id` | `String` | 执行发起方生成的 ID | 必填。与阶段事件一致。 | `demo-batch-101` |
 | `trace_id` | `Nullable(String)` | 上游 Trace ID | 本方案必填。与阶段事件一致。 | `demo-trace-01` |
-| `node_kind` | `LowCardinality(String)` | `WORKFLOW`、`SERVICE` | 必填。与对应事件的 `metric_scope` 一致。现有快照取值为 `HTTP`、`UPSTREAM`。 | `WORKFLOW` |
-| `node_id` | `String` | 工作流定义 ID 或服务操作标识 | 必填。与阶段事件一致。 | `wf-customer-review` |
+| `node_kind` | `LowCardinality(String)` | `HTTP`、`DOWNSTREAM`、`UPSTREAM`、`WORKFLOW`、`SERVICE` | 必填。与对应事件的作用域一致。`UPSTREAM` 仅用于历史正文，查询新口径时传 `DOWNSTREAM`。 | `WORKFLOW` |
+| `node_id` | `String` | 工作流定义 ID、模块编码或服务操作标识 | 必填。与阶段事件一致。 | `wf-customer-review` |
 | `attempt_id` | `String` | 本次调用 ID | 必填。请求、响应和阶段事件取同一个值。 | `demo-wf-attempt-01` |
 | `execution_id` | `Nullable(String)` | 外部节点填 `NULL` | 现有引擎共享接口执行字段。 | `NULL` |
 | `direction` | `LowCardinality(String)` | `REQUEST`、`RESPONSE` | 必填。分别表示请求、响应。 | `RESPONSE` |
@@ -118,7 +120,7 @@ demo-batch-101
 | `SERVICE_STARTED` | `interface_monitor_event` 和 `interface_monitor_payload` | `SERVICE` / `START`，同时写 `REQUEST` 快照 |
 | `SERVICE_FINISHED` | `interface_monitor_event` | `SERVICE` / `FINISH` |
 | `BATCH_STARTED`、`BATCH_FINISHED` | `interface_monitor_batch_event` | 同一次批量 HTTP 调用共用 `attemptId` 和 `parentAttemptId` |
-| `PAYLOAD` | `interface_monitor_payload` | 外部节点的 `RESPONSE` 快照，`bodyFormat=TEXT`，`nodeKind=WORKFLOW` 或 `SERVICE` |
+| `PAYLOAD` | `interface_monitor_payload` | 下游节点的 `RESPONSE` 快照，`bodyFormat=TEXT`，`nodeKind=DOWNSTREAM`、`WORKFLOW` 或 `SERVICE` |
 
 Kafka 消息使用现有驼峰命名，例如 `batchId`、`traceId`、`attemptId`。详情查询以 `batch_id` 关联节点，并校验 `trace_id`。`interface_monitor_batch_event` 的批次入口和终态继续由引擎写入，工作流和服务埋点写上述两张表即可。
 
@@ -340,12 +342,12 @@ SELECT
     COALESCE(a.source, 'OTHER') AS source,
     CASE
         WHEN a.eventType IN ('EXECUTION_STARTED', 'EXECUTION_FINISHED') THEN 'EXECUTION'
-        WHEN a.eventType IN ('UPSTREAM_STARTED', 'UPSTREAM_FINISHED') THEN 'UPSTREAM'
+        WHEN a.eventType IN ('DOWNSTREAM_STARTED', 'DOWNSTREAM_FINISHED') THEN 'DOWNSTREAM'
         WHEN a.eventType IN ('WORKFLOW_STARTED', 'WORKFLOW_FINISHED') THEN 'WORKFLOW'
         WHEN a.eventType IN ('SERVICE_STARTED', 'SERVICE_FINISHED') THEN 'SERVICE'
     END AS metric_scope,
     CASE
-        WHEN a.eventType IN ('EXECUTION_STARTED', 'UPSTREAM_STARTED', 'WORKFLOW_STARTED', 'SERVICE_STARTED')
+        WHEN a.eventType IN ('EXECUTION_STARTED', 'DOWNSTREAM_STARTED', 'WORKFLOW_STARTED', 'SERVICE_STARTED')
             THEN 'START'
         ELSE 'FINISH'
     END AS event_phase,
@@ -363,7 +365,7 @@ SELECT
 FROM A AS a
 WHERE a.eventType IN (
     'EXECUTION_STARTED', 'EXECUTION_FINISHED',
-    'UPSTREAM_STARTED', 'UPSTREAM_FINISHED',
+    'DOWNSTREAM_STARTED', 'DOWNSTREAM_FINISHED',
     'WORKFLOW_STARTED', 'WORKFLOW_FINISHED',
     'SERVICE_STARTED', 'SERVICE_FINISHED'
 );
@@ -380,7 +382,7 @@ FROM A AS a
 WHERE a.eventType IN ('BATCH_STARTED', 'BATCH_FINISHED', 'RULE_LOOKUP_FAILED', 'RULE_PARSE_FAILED');
 ```
 
-用下面的 SQL 替换 `interface_monitor_payload_kafka_to_clickhouse.sql` 的正文映射。正文作业也要消费 `WORKFLOW_STARTED`、`SERVICE_STARTED`，以同一条开始消息写入 `REQUEST` 快照。Kafka 源表应能解析样例中的 `batchDate`、`bodyFormat`、`bodyStatus`、`contentType`、`byteCount`、`body`、`requestUrl`、`requestHeaders` 和 `responseHeaders`。外部独立 `PAYLOAD` 仅接受 `RESPONSE`，旧有 `HTTP`、`UPSTREAM` 正文继续沿用现有匹配规则。
+用下面的 SQL 替换 `interface_monitor_payload_kafka_to_clickhouse.sql` 的正文映射。正文作业也要消费 `WORKFLOW_STARTED`、`SERVICE_STARTED`，以同一条开始消息写入 `REQUEST` 快照。Kafka 源表应能解析样例中的 `batchDate`、`bodyFormat`、`bodyStatus`、`contentType`、`byteCount`、`body`、`requestUrl`、`requestHeaders` 和 `responseHeaders`。外部独立 `PAYLOAD` 仅接受 `RESPONSE`，旧有 `HTTP`、`UPSTREAM` 正文继续沿用现有匹配规则；新下游正文使用 `DOWNSTREAM`。
 
 ```sql
 SELECT
@@ -416,7 +418,7 @@ WHERE a.bodyFormat = 'TEXT'
   );
 ```
 
-直接读取事件表做接口统计或重算时，在原始事件过滤中加 `AND metric_scope IN ('EXECUTION', 'UPSTREAM')`。批量 HTTP 统计中原来按 `batch_id` 配对或去重的逻辑须迁移到 `batch_id + attempt_id`，旧事件 `attempt_id` 为空时回退到 `batch_id`。上线同批多 HTTP 埋点前核对实时和离线统计。
+直接读取事件表做接口统计或重算时，在原始事件过滤中加 `AND metric_scope IN ('EXECUTION', 'DOWNSTREAM', 'UPSTREAM')`，并将历史 `UPSTREAM` 归一为 `DOWNSTREAM`。批量 HTTP 统计中原来按 `batch_id` 配对或去重的逻辑须迁移到 `batch_id + attempt_id`，旧事件 `attempt_id` 为空时回退到 `batch_id`。上线同批多 HTTP 埋点前核对实时和离线统计。
 
 ### 本服务 · 查询后端与页面
 
@@ -451,3 +453,5 @@ WHERE a.bodyFormat = 'TEXT'
 | 请求和响应跨午夜 | 快照按节点开始日期定位，能在一个节点打开请求和响应。 |
 | 正常响应和 HTTP 500 均有正文 | 展开两个节点，核对请求头、响应头、请求体、响应体、开始时间、结束时间和 HTTP 状态码分别与消息一致。 |
 | 旧 Kafka 消息和旧批次 | 原有类型、详情和快照可用，接口统计结果不混入外部事件。 |
+
+技能单消息采集以[技能运行设计](skill-runtime.md)为准。模块复用所属工作流 attempt_id，按模块编码区分，parent_attempt_id 为空，不独立采集正文。

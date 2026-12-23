@@ -1,5 +1,6 @@
 package com.cmbchina.infrastructure.monitor.supportimpl;
 
+import com.cmbchina.domain.monitor.model.MonitorTrace.ChainSummary;
 import com.cmbchina.domain.monitor.model.MonitorTrace.Event;
 import com.cmbchina.domain.monitor.model.MonitorTrace.NamedId;
 import com.cmbchina.domain.monitor.model.MonitorTrace.Payload;
@@ -49,6 +50,16 @@ public class MonitorTraceSupportImpl implements MonitorTraceSupport {
     @Override
     public List<Event> findStarts(Query query) {
         return traceMapper.findStarts(query);
+    }
+
+    @Override
+    public List<ChainSummary> findChainSummaries(List<TimelineWindow> windows, Query query) {
+        return traceMapper.findChainSummaries(windows, query);
+    }
+
+    @Override
+    public List<Event> findBatchCallEvents(TimelineWindow window) {
+        return traceMapper.findBatchCallEvents(window);
     }
 
     @Override

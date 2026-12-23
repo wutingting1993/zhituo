@@ -7,6 +7,7 @@ import com.cmbchina.application.monitor.api.dto.MonitorBatchResponse;
 import com.cmbchina.application.monitor.api.dto.MonitorRefresh;
 import com.cmbchina.application.monitor.api.dto.MonitorQueryResponse;
 import com.cmbchina.application.monitor.api.MonitorTraceApplicationService;
+import com.cmbchina.domain.monitor.model.MonitorTrace.BatchCall;
 import com.cmbchina.domain.monitor.model.MonitorTrace.Cursor;
 import com.cmbchina.domain.monitor.model.MonitorTrace.Detail;
 import com.cmbchina.domain.monitor.model.MonitorTrace.NamedId;
@@ -85,6 +86,12 @@ public class InterfaceMonitorController {
     @PostMapping("/traces/suggestions")
     public Result<List<NamedId>> traceSuggestions(@RequestBody SuggestionQuery request) {
         return Result.success(traceService.suggestions(request));
+    }
+
+    /** 按链路入口查询批量调用明细。 */
+    @PostMapping("/traces/batch-calls")
+    public Result<List<BatchCall>> batchCalls(@Valid @RequestBody Cursor locator) {
+        return Result.success(traceService.batchCalls(locator));
     }
 
     /** 查询一个批次的完整链路。 */

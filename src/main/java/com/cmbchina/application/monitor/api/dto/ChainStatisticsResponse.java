@@ -45,6 +45,7 @@ public class ChainStatisticsResponse {
     public static class Expert {
         private final String expertId;
         private final String expertName;
+        private final Long p90Millis;
         @JsonUnwrapped
         private final Metrics metrics;
         private final List<Coverage> interfaces;

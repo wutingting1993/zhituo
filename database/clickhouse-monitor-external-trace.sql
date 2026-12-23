@@ -2,7 +2,7 @@
 -- 第 1 节为迁移 SQL，第 2、3 节为联调示例，第 4 节为查询验收。
 -- 示例中的 ID、时间和正文均为演示值。实际由业务代码采集，通过现有 Kafka 链路写入。
 -- 发起方在第一次调用前用 CUuid.nextId() 生成 batchId，同一次客户级执行一直透传该值以及 traceId。
--- 每次实际调用生成一个 attemptId。START、FINISH 和两条正文快照共用 attemptId。
+-- 每次实际下游 HTTP 调用生成一个 attemptId。START、FINISH 和两条正文快照共用 attemptId。
 -- 子节点的 parentAttemptId 等于直接调用方的 attemptId。入口工作流填 NULL。
 -- START 和 FINISH 各有一个 eventId，同一消息重发保留 eventId 和原发生时间。业务调用重试生成新的 attemptId。
 
@@ -74,13 +74,13 @@ VALUES
      'demo-exec-02', NULL, 'risk-profile', '', NULL, NULL, 'OTHER',
      'EXECUTION', 'FINISH', '2026-12-16 00:00:00.450', 'SUCCESS', '', 300,
      'MISS', NULL, NULL, NULL, NULL, NULL, 'demo-http-attempt-02'),
-    ('demo-upstream-02-start', 1, '2026-12-16 00:00:00.500', '2026-12-16', 'demo-batch-101', 'demo-trace-01',
-     'demo-exec-02', 'demo-upstream-02', 'risk-profile', '', NULL, NULL, 'OTHER',
-     'UPSTREAM', 'START', '2026-12-16 00:00:00.500', '', '', NULL,
+    ('demo-downstream-02-start', 1, '2026-12-16 00:00:00.500', '2026-12-16', 'demo-batch-101', 'demo-trace-01',
+     'demo-exec-02', 'demo-downstream-02', 'risk-profile', '', NULL, NULL, 'OTHER',
+     'DOWNSTREAM', 'START', '2026-12-16 00:00:00.500', '', '', NULL,
      '', NULL, NULL, NULL, NULL, NULL, 'demo-exec-02'),
-    ('demo-upstream-02-finish', 1, '2026-12-16 00:00:00.720', '2026-12-16', 'demo-batch-101', 'demo-trace-01',
-     'demo-exec-02', 'demo-upstream-02', 'risk-profile', '', NULL, NULL, 'OTHER',
-     'UPSTREAM', 'FINISH', '2026-12-16 00:00:00.500', 'SUCCESS', '', 220,
+    ('demo-downstream-02-finish', 1, '2026-12-16 00:00:00.720', '2026-12-16', 'demo-batch-101', 'demo-trace-01',
+     'demo-exec-02', 'demo-downstream-02', 'risk-profile', '', NULL, NULL, 'OTHER',
+     'DOWNSTREAM', 'FINISH', '2026-12-16 00:00:00.500', 'SUCCESS', '', 220,
      '', 200, NULL, NULL, NULL, NULL, 'demo-exec-02');
 
 -- 批次事件表的 occurred_date 由表生成。两次 HTTP 调用分别配对自己的 START 和 FINISH。
@@ -134,7 +134,7 @@ VALUES
 
 -- 4. 联调验收。详情以选中的 batch_id 为关联键，trace_id 一致性和可访问批次由查询端校验。
 -- 查询时间范围覆盖前置工作流和跨日终态。内部接口以 execution_id 作为节点 ID。
--- snapshot_date 随详情返回。历史 HTTP、UPSTREAM 快照继续用现有的批次开始日口径。
+-- snapshot_date 随详情返回。历史 HTTP、UPSTREAM 快照继续用现有的批次开始日口径，新下游快照使用 DOWNSTREAM。
 SELECT DISTINCT event_id, batch_id, trace_id, metric_scope,
        if(metric_scope = 'EXECUTION', execution_id, attempt_id) AS node_attempt_id, parent_attempt_id, node_id, node_name,
        event_phase, occurred_at, toDate(started_at) AS snapshot_date,
@@ -143,7 +143,7 @@ FROM LQ13_DataGovernance.interface_monitor_event_all FINAL
 WHERE occurred_date BETWEEN toDate('2026-12-15') AND toDate('2026-12-16')
   AND batch_id = 'demo-batch-101'
   AND trace_id = 'demo-trace-01'
-  AND metric_scope IN ('WORKFLOW', 'SERVICE', 'EXECUTION', 'UPSTREAM')
+  AND metric_scope IN ('WORKFLOW', 'SERVICE', 'EXECUTION', 'DOWNSTREAM', 'UPSTREAM')
 ORDER BY occurred_at, event_id;
 
 -- 两次 HTTP 调用保留不同的 attempt_id，并分别挂到入口、子工作流。
@@ -168,4 +168,4 @@ ORDER BY direction;
 -- 并透传 nodeId、nodeName。一条 WORKFLOW_STARTED 或 SERVICE_STARTED 同时写开始事件和 REQUEST 快照。
 -- 事件、批量 HTTP 阶段通过 parentAttemptId 保留父子关系。HTTP 快照里的 attemptId 使用本次 HTTP 调用 ID。
 -- Flink 由开始事件类型推导 node_kind，请求方向固定为 REQUEST。外部响应仍发 PAYLOAD / TEXT，方向为 RESPONSE。
--- 放量前核对现有接口统计消费者仅接收 EXECUTION、UPSTREAM，避免外部链路日志参与接口统计。
+-- 放量前核对现有接口统计消费者仅接收 EXECUTION、DOWNSTREAM（并兼容历史 UPSTREAM），避免外部链路日志参与接口统计。

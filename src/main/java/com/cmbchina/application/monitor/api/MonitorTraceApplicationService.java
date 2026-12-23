@@ -1,5 +1,6 @@
 package com.cmbchina.application.monitor.api;
 
+import com.cmbchina.domain.monitor.model.MonitorTrace.BatchCall;
 import com.cmbchina.domain.monitor.model.MonitorTrace.Cursor;
 import com.cmbchina.domain.monitor.model.MonitorTrace.Detail;
 import com.cmbchina.domain.monitor.model.MonitorTrace.NamedId;
@@ -17,6 +18,8 @@ public interface MonitorTraceApplicationService {
     List<NamedId> suggestions(SuggestionQuery query);
 
     Detail detail(Cursor locator);
+
+    List<BatchCall> batchCalls(Cursor locator);
 
     List<Payload> payloads(PayloadQuery query);
 }

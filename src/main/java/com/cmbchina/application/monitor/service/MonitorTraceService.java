@@ -2,6 +2,8 @@ package com.cmbchina.application.monitor.service;
 
 import com.cmbchina.application.monitor.api.MonitorTraceApplicationService;
 import com.cmbchina.domain.monitor.model.MonitorTrace.Batch;
+import com.cmbchina.domain.monitor.model.MonitorTrace.BatchCall;
+import com.cmbchina.domain.monitor.model.MonitorTrace.ChainSummary;
 import com.cmbchina.domain.monitor.model.MonitorTrace.Cursor;
 import com.cmbchina.domain.monitor.model.MonitorTrace.Detail;
 import com.cmbchina.domain.monitor.model.MonitorTrace.Event;
@@ -19,6 +21,8 @@ import com.cmbchina.infrastructure.common.exception.BusinessException;
 import com.cmbchina.infrastructure.common.util.BbkUtil;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
+import com.google.common.collect.Maps;
+import com.google.common.collect.Sets;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -36,6 +40,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Service;
 
@@ -45,11 +50,10 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm:ss.SSS").withResolverStyle(ResolverStyle.STRICT);
     private static final int DEFAULT_SIZE = 10;
     private static final int MAX_SIZE = 100;
-    private static final int FINISH_DAYS = 2;
     private static final int EXTERNAL_LOOKBACK_DAYS = 2;
     private static final int TERM_LIMIT = 256;
     private static final int MAX_BRANCHES = 45;
-    private static final Set<String> PAYLOAD_KINDS = ImmutableSet.of("HTTP", "UPSTREAM", "WORKFLOW", "SERVICE");
+    private static final Set<String> PAYLOAD_KINDS = ImmutableSet.of("HTTP", "DOWNSTREAM", "UPSTREAM", "WORKFLOW", "SERVICE");
     private static final Set<String> CACHE_STATUSES = ImmutableSet.of("ALL_HIT", "PARTIAL_HIT", "ALL_MISS", "READ_ERROR", "NOT_QUERIED");
     private static final Set<String> STATUSES = ImmutableSet.of("SUCCESS", "PARTIAL_FAILURE", "FAILURE", "CANCELLED", "PENDING");
     private static final Comparator<Event> HTTP_EVENT_ORDER = Comparator.comparing(Event::getOccurredAt)
@@ -58,6 +62,9 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
 
     @Autowired(required = false)
     private MonitorTraceSupport support;
+
+    @Value("${app.monitor.trace-finish-window-minutes}")
+    private long finishWindowMinutes;
 
     /** 检索批次并为当前页批量补齐专家和接口名称。 */
     @Override
@@ -80,19 +87,43 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
             if (page.isEmpty()) {
                 return new Page(Collections.emptyList(), total, pageNumber);
             }
+            Set<String> expertIds = page.stream().map(Event::getAttributedAgentId).filter(this::hasValue).collect(Collectors.toSet());
+            Map<String, NamedId> experts = support.findExperts(expertIds);
+            if (query.isChainMode()) {
+                return new Page(chainPage(page, query, experts), total, pageNumber);
+            }
             Set<String> ids = page.stream().map(Event::getBatchId).collect(Collectors.toSet());
             List<Event> events = support.findEvents(ids, page.get(page.size() - 1).getOccurredAt(), query.getEventsUntil(), false);
             Map<String, List<Event>> byBatch = events.stream().collect(Collectors.groupingBy(Event::getBatchId));
-            Set<String> expertIds = page.stream().map(Event::getAttributedAgentId).filter(this::hasValue).collect(Collectors.toSet());
-            Map<String, NamedId> experts = support.findExperts(expertIds);
             Map<String, NamedId> interfaces = interfaces(events);
             List<Batch> result = page.stream().map(start -> summarize(start, byBatch.getOrDefault(start.getBatchId(), Collections.emptyList()),
                     start.getAttributedAgentId(), experts, interfaces, query)).collect(Collectors.toList());
             result.forEach(batch -> decorate(batch.getStart()));
-            return new Page(query.isChainMode() ? result : withTimeRanges(result), total, pageNumber);
+            return new Page(withTimeRanges(result), total, pageNumber);
         } catch (DataAccessException error) {
             throw new BusinessException(ResponseEnum.MONITOR_UPSTREAM_ERROR, error);
         }
+    }
+
+    private List<Batch> chainPage(List<Event> page, Query query, Map<String, NamedId> experts) {
+        List<TimelineWindow> windows = page.stream().map(this::timelineWindow).collect(Collectors.toList());
+        Map<List<String>, ChainSummary> summaries = support.findChainSummaries(windows, query).stream()
+                .collect(Collectors.toMap(row -> ImmutableList.of(row.getBatchId(), row.getTraceId()), row -> row));
+        return page.stream().map(start -> {
+            decorate(start);
+            ChainSummary row = summaries.get(ImmutableList.of(start.getBatchId(), start.getTraceId()));
+            String id = start.getAttributedAgentId();
+            Batch.BatchBuilder builder = Batch.builder().start(start).expert(hasValue(id) ? traceName(id, experts.get(id)) : null)
+                    .interfaces(Collections.emptyList()).finish(rootFinish(start)).timeRange(rootTimeRange(start))
+                    .errorMessage(start.getRootErrorMessage());
+            if (row == null) {
+                return builder.batchCallCount(0L).interfaceCount(0L).cacheStatuses(Collections.emptyList()).build();
+            }
+            return builder.batchCallCount(row.getBatchCallCount()).batchElapsedMillis(row.getBatchElapsedMillis())
+                    .interfaceCount(row.getInterfaceCount()).cacheStatuses(cacheStatuses(row.isHit(), row.isMiss(), row.isReadError()))
+                    .matchedEventId(row.getMatchedEventId())
+                    .errorMessage(hasValue(start.getRootErrorMessage()) ? start.getRootErrorMessage() : row.getErrorMessage()).build();
+        }).collect(Collectors.toList());
     }
 
     /** 从配置库查找请求链路筛选项。 */
@@ -126,8 +157,8 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
             return new Detail(null, Collections.emptyList());
         }
         try {
-            List<Event> events = support.findEvents(Collections.singleton(batchId), TIME.format(start), TIME.format(start.plusDays(FINISH_DAYS)),
-                    true);
+            List<Event> events = support.findEvents(Collections.singleton(batchId), TIME.format(start),
+                    TIME.format(start.plusMinutes(finishWindowMinutes)), true);
             events.forEach(this::decorate);
             Event entry = locator.isChainMode() ? findRoot(locator, start, batchId) : findEntry(events, start, term(locator.getAttemptId()));
             if (entry == null) {
@@ -139,11 +170,11 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
             }
             String expertId = detailExpert(entry, events);
             Map<String, NamedId> experts = !hasValue(expertId) ? Collections.emptyMap() : support.findExperts(Collections.singleton(expertId));
-            List<Event> upstream = events.stream().filter(event -> "UPSTREAM".equals(event.getKind()) && hasValue(event.getInterfaceId()))
+            List<Event> downstream = events.stream().filter(event -> isDownstream(event.getKind()) && hasValue(event.getInterfaceId()))
                     .collect(Collectors.toList());
-            Set<String> interfaceIds = upstream.stream().map(Event::getInterfaceId).collect(Collectors.toSet());
+            Set<String> interfaceIds = downstream.stream().map(Event::getInterfaceId).collect(Collectors.toSet());
             Map<String, String> addresses = support.findPublishedAddresses(interfaceIds);
-            upstream.forEach(event -> event.setInterfaceAddress(addresses.get(event.getInterfaceId())));
+            downstream.forEach(event -> event.setInterfaceAddress(addresses.get(event.getInterfaceId())));
             List<Event> callEvents = events.stream().filter(event -> event.getQueryIndex() == null).collect(Collectors.toList());
             Map<String, NamedId> interfaceNames = interfaces(events);
             events.stream().filter(event -> event.getQueryIndex() != null).forEach(event -> {
@@ -188,6 +219,7 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
         query.setTraceId(traceId);
         query.setStartTime(TIME.format(start));
         query.setEndTime(TIME.format(start.plusNanos(1000000)));
+        query.setEventsUntil(TIME.format(start.plusMinutes(finishWindowMinutes)));
         query.setPageSize(1);
         return support.findStarts(query).stream().filter(event -> attemptId == null || attemptId.equals(event.getAttemptId())).findFirst()
                 .orElse(null);
@@ -212,7 +244,7 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
         LocalDateTime anchor = parse(entry.getOccurredAt());
         return TimelineWindow.builder().batchId(entry.getBatchId()).traceId(hasValue(entry.getTraceId()) ? entry.getTraceId() : null)
                 .engineFrom(entry.getOccurredAt()).externalFrom(TIME.format(anchor.minusDays(EXTERNAL_LOOKBACK_DAYS)))
-                .to(TIME.format(anchor.plusDays(FINISH_DAYS))).build();
+                .to(TIME.format(anchor.plusMinutes(finishWindowMinutes))).build();
     }
 
     /** 按当前页批量查询阶段的时间边界。 */
@@ -328,7 +360,7 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
         validateSelections(query.getCacheStatuses(), CACHE_STATUSES, "缓存结果无效");
         query.setPageNumber(pageNumber);
         query.setPageSize(limit);
-        query.setEventsUntil(TIME.format(end.plusDays(FINISH_DAYS)));
+        query.setEventsUntil(TIME.format(end.plusMinutes(finishWindowMinutes)));
         query.setTraceId(term(query.getTraceId()));
         query.setBatchId(term(query.getBatchId()));
         query.setErrorMessage(term(query.getErrorMessage()));
@@ -340,6 +372,7 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
         }
         query.setInterfaceText(term(query.getInterfaceText()));
         query.setInterfaceId(term(query.getInterfaceId()));
+        query.setWorkflowId(term(query.getWorkflowId()));
         query.setBbkIds(resolveBbkIds(query.getBbkIds()));
         query.setSapId(term(query.getSapId()));
     }
@@ -443,6 +476,100 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
         return builder.finish(rootFinish(start)).timeRange(rootTimeRange(start)).build();
     }
 
+    /** 弹框仅读取指定链路的批量及配置接口事件。 */
+    @Override
+    public List<BatchCall> batchCalls(Cursor locator) {
+        String batchId = term(locator.getBatchId());
+        String traceId = term(locator.getTraceId());
+        LocalDateTime start = parse(locator.getStartedAt());
+        if (batchId == null || traceId == null) {
+            throw invalid("批次 ID 和跟踪 ID 必填");
+        }
+        if (support == null) {
+            return Collections.emptyList();
+        }
+        TimelineWindow window = TimelineWindow.builder().batchId(batchId).traceId(traceId).engineFrom(TIME.format(start))
+                .to(TIME.format(start.plusMinutes(finishWindowMinutes))).build();
+        try {
+            return groupBatchCalls(support.findBatchCallEvents(window));
+        } catch (DataAccessException error) {
+            throw new BusinessException(ResponseEnum.MONITOR_UPSTREAM_ERROR, error);
+        }
+    }
+
+    private List<BatchCall> groupBatchCalls(List<Event> events) {
+        List<Event> http = events.stream().filter(event -> "HTTP".equals(event.getKind())).collect(Collectors.toList());
+        List<Event> legacy = http.stream().filter(event -> !hasValue(event.getAttemptId())).collect(Collectors.toList());
+        boolean singlePair = legacy.size() == 2 && "START".equals(legacy.get(0).getPhase()) && "FINISH".equals(legacy.get(1).getPhase());
+        boolean hasFinish = legacy.stream().anyMatch(event -> "FINISH".equals(event.getPhase()));
+        // 无调用标识且不能唯一配对时，按终态逐条展示，避免起止事件重复计次。
+        Map<String, List<Event>> attempts = http.stream()
+                .filter(event -> hasValue(event.getAttemptId()) || singlePair || !hasFinish || "FINISH".equals(event.getPhase()))
+                .collect(Collectors.groupingBy(event -> batchCallKey(event, singlePair), Maps::newLinkedHashMap, Collectors.toList()));
+        List<BatchCall> calls = attempts.values().stream().map(this::batchCall).collect(Collectors.toList());
+        if (calls.isEmpty()) {
+            return calls;
+        }
+        return countInterfaces(calls, events);
+    }
+
+    private String batchCallKey(Event event, boolean singlePair) {
+        if (hasValue(event.getAttemptId())) {
+            return "attempt:" + event.getAttemptId();
+        }
+        return singlePair ? "legacy" : "event:" + event.getEventId();
+    }
+
+    private BatchCall batchCall(List<Event> group) {
+        Event first = group.get(0);
+        String id = first.getAttemptId();
+        String startedAt = group.stream().filter(event -> "START".equals(event.getPhase())).map(Event::getOccurredAt).findFirst().orElse(null);
+        Event finish = group.stream().filter(event -> "FINISH".equals(event.getPhase()))
+                .min(Comparator.comparing(event -> event.getElapsedMillis() == null)).orElse(null);
+        return BatchCall.builder().eventId(first.getEventId()).attemptId(id).startedAt(startedAt)
+                .endedAt(finish == null ? null : finish.getOccurredAt()).status(finish == null ? "PENDING" : finish.getOutcome())
+                .elapsedMillis(finish == null ? null : finish.getElapsedMillis()).build();
+    }
+
+    private List<BatchCall> countInterfaces(List<BatchCall> calls, List<Event> events) {
+        Map<String, BatchCall> byId = calls.stream().filter(call -> hasValue(call.getAttemptId()))
+                .collect(Collectors.toMap(BatchCall::getAttemptId, call -> call));
+        Map<String, List<Event>> executions = events.stream().filter(event -> "EXECUTION".equals(event.getKind()))
+                .collect(Collectors.groupingBy(event -> hasValue(event.getExecutionId()) ? event.getExecutionId() : event.getEventId()));
+        Map<String, Set<String>> counts = Maps.newHashMap();
+        Set<String> unknown = Sets.newHashSet();
+        for (List<Event> execution : executions.values()) {
+            String parent = execution.stream().map(Event::getParentAttemptId).filter(this::hasValue).findFirst().orElse(null);
+            if (hasValue(parent) && !byId.containsKey(parent) && byId.size() == calls.size()) {
+                continue;
+            }
+            List<BatchCall> owners = byId.containsKey(parent) ? Collections.singletonList(byId.get(parent)) : ownersByTime(calls, execution);
+            if (owners.size() == 1) {
+                counts.computeIfAbsent(owners.get(0).getEventId(), key -> Sets.newHashSet()).add(execution.get(0).getInterfaceId());
+            } else {
+                owners.forEach(call -> unknown.add(call.getEventId()));
+            }
+        }
+        return calls.stream()
+                .map(call -> call.toBuilder()
+                        .interfaceCount(
+                                unknown.contains(call.getEventId()) ? null : counts.getOrDefault(call.getEventId(), Collections.emptySet()).size())
+                        .build())
+                .collect(Collectors.toList());
+    }
+
+    /** 缺少关联标识时只接受唯一归属，重叠窗口不重复分摊。 */
+    private List<BatchCall> ownersByTime(List<BatchCall> calls, List<Event> execution) {
+        if (calls.size() == 1) {
+            return calls;
+        }
+        Event first = execution.get(0);
+        String from = hasValue(first.getStartedAt()) ? first.getStartedAt() : first.getOccurredAt();
+        String to = execution.get(execution.size() - 1).getOccurredAt();
+        return calls.stream().filter(call -> call.getStartedAt() == null || call.getStartedAt().compareTo(from) <= 0)
+                .filter(call -> call.getEndedAt() == null || call.getEndedAt().compareTo(to) >= 0).collect(Collectors.toList());
+    }
+
     private Event rootFinish(Event start) {
         if (start.getRootFinishId() == null) {
             return null;
@@ -475,15 +602,17 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
     private List<String> cacheStatuses(List<Event> events) {
         Set<String> results = events.stream().filter(event -> "EXECUTION".equals(event.getKind()) && "FINISH".equals(event.getPhase()))
                 .map(Event::getCacheResult).collect(Collectors.toSet());
+        return cacheStatuses(results.contains("HIT"), results.contains("MISS"), results.contains("READ_ERROR"));
+    }
+
+    private List<String> cacheStatuses(boolean hit, boolean miss, boolean readError) {
         ImmutableList.Builder<String> statuses = ImmutableList.builder();
-        boolean hit = results.contains("HIT");
-        boolean miss = results.contains("MISS");
         if (hit) {
             statuses.add(miss ? "PARTIAL_HIT" : "ALL_HIT");
         } else if (miss) {
             statuses.add("ALL_MISS");
         }
-        if (results.contains("READ_ERROR")) {
+        if (readError) {
             statuses.add("READ_ERROR");
         }
         return statuses.build();
@@ -528,6 +657,10 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
 
     private boolean hasValue(String value) {
         return value != null && !value.isEmpty();
+    }
+
+    private boolean isDownstream(String kind) {
+        return "DOWNSTREAM".equals(kind) || "UPSTREAM".equals(kind);
     }
 
     private LocalDateTime parse(String timestamp) {

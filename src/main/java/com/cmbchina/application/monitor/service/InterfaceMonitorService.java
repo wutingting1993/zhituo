@@ -104,7 +104,7 @@ public class InterfaceMonitorService implements MonitorApplicationService {
             applyIdentity("expert", item, names.get(item.getKey()));
             if (item.getExecution() == null) {
                 item.setExecution(MonitorMetricsResponse.builder().build());
-                item.setUpstream(MonitorMetricsResponse.builder().build());
+                item.setDownstream(MonitorMetricsResponse.builder().build());
             }
             if (item.getBatch() == null && coverage != null) {
                 item.setBatch(batchMetric(new MonitorBatchMetric()));
@@ -315,8 +315,8 @@ public class InterfaceMonitorService implements MonitorApplicationService {
             if (item.getExecution() == null) {
                 item.setExecution(MonitorMetricsResponse.builder().build());
             }
-            if (item.getUpstream() == null) {
-                item.setUpstream(MonitorMetricsResponse.builder().build());
+            if (item.getDownstream() == null) {
+                item.setDownstream(MonitorMetricsResponse.builder().build());
             }
         }
         return MonitorQueryResponse.builder().items(Lists.newArrayList(items.values()))
@@ -340,7 +340,7 @@ public class InterfaceMonitorService implements MonitorApplicationService {
         String key = row.getGroupKey();
         String start = row.getBucketStart();
         String end = row.getBucketEnd();
-        if ((!"EXECUTION".equals(scope) && !"UPSTREAM".equals(scope)) || start == null || end == null || key == null) {
+        if ((!"EXECUTION".equals(scope) && !"DOWNSTREAM".equals(scope)) || start == null || end == null || key == null) {
             throw new BusinessException(ResponseEnum.MONITOR_UPSTREAM_ERROR.getCode(), "监控指标行缺少必要字段", null);
         }
         MonitorItemResponse item = items.computeIfAbsent(key + "\n" + start + "\n" + end,
@@ -348,7 +348,7 @@ public class InterfaceMonitorService implements MonitorApplicationService {
         if ("EXECUTION".equals(scope)) {
             item.setExecution(metricResponse(row.getMetric()));
         } else {
-            item.setUpstream(metricResponse(row.getMetric()));
+            item.setDownstream(metricResponse(row.getMetric()));
         }
     }
 
