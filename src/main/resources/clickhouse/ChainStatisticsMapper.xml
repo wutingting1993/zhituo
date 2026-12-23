@@ -2,9 +2,10 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.cmbchina.infrastructure.monitor.dao.mapper.ChainStatisticsMapper">
     <sql id="period">
-        occurred_date BETWEEN toDate(substring(#{startTime}, 1, 10)) AND addDays(toDate(substring(#{endTime}, 1, 10)), 2)
+        occurred_date BETWEEN toDate(substring(#{startTime}, 1, 10))
+            AND toDate(addMinutes(toDateTime64(#{endTime}, 3, 'Asia/Shanghai'), #{finishWindowMinutes}))
         AND occurred_at &gt;= toDateTime64(#{startTime}, 3, 'Asia/Shanghai')
-        AND occurred_at &lt; addDays(toDateTime64(#{endTime}, 3, 'Asia/Shanghai'), 2)
+        AND occurred_at &lt; addMinutes(toDateTime64(#{endTime}, 3, 'Asia/Shanghai'), #{finishWindowMinutes})
         AND notEmpty(ifNull(trace_id, '')) AND notEmpty(batch_id)
     </sql>
 

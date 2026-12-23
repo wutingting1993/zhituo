@@ -6,5 +6,6 @@ import org.apache.ibatis.annotations.Param;
 
 /** 从链路原始事件按维度统计请求。 */
 public interface ChainStatisticsMapper {
-    List<ChainAggregate> aggregate(@Param("startTime") String startTime, @Param("endTime") String endTime, @Param("expertId") String expertId);
+    List<ChainAggregate> aggregate(@Param("startTime") String startTime, @Param("endTime") String endTime, @Param("expertId") String expertId,
+            @Param("finishWindowMinutes") long finishWindowMinutes);
 }

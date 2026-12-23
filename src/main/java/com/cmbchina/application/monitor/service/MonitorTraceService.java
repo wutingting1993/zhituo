@@ -40,6 +40,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Service;
 
@@ -49,7 +50,6 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm:ss.SSS").withResolverStyle(ResolverStyle.STRICT);
     private static final int DEFAULT_SIZE = 10;
     private static final int MAX_SIZE = 100;
-    private static final int FINISH_DAYS = 2;
     private static final int EXTERNAL_LOOKBACK_DAYS = 2;
     private static final int TERM_LIMIT = 256;
     private static final int MAX_BRANCHES = 45;
@@ -62,6 +62,9 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
 
     @Autowired(required = false)
     private MonitorTraceSupport support;
+
+    @Value("${app.monitor.trace-finish-window-minutes}")
+    private long finishWindowMinutes;
 
     /** 检索批次并为当前页批量补齐专家和接口名称。 */
     @Override
@@ -154,8 +157,8 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
             return new Detail(null, Collections.emptyList());
         }
         try {
-            List<Event> events = support.findEvents(Collections.singleton(batchId), TIME.format(start), TIME.format(start.plusDays(FINISH_DAYS)),
-                    true);
+            List<Event> events = support.findEvents(Collections.singleton(batchId), TIME.format(start),
+                    TIME.format(start.plusMinutes(finishWindowMinutes)), true);
             events.forEach(this::decorate);
             Event entry = locator.isChainMode() ? findRoot(locator, start, batchId) : findEntry(events, start, term(locator.getAttemptId()));
             if (entry == null) {
@@ -240,7 +243,7 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
         LocalDateTime anchor = parse(entry.getOccurredAt());
         return TimelineWindow.builder().batchId(entry.getBatchId()).traceId(hasValue(entry.getTraceId()) ? entry.getTraceId() : null)
                 .engineFrom(entry.getOccurredAt()).externalFrom(TIME.format(anchor.minusDays(EXTERNAL_LOOKBACK_DAYS)))
-                .to(TIME.format(anchor.plusDays(FINISH_DAYS))).build();
+                .to(TIME.format(anchor.plusMinutes(finishWindowMinutes))).build();
     }
 
     /** 按当前页批量查询阶段的时间边界。 */
@@ -356,7 +359,7 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
         validateSelections(query.getCacheStatuses(), CACHE_STATUSES, "缓存结果无效");
         query.setPageNumber(pageNumber);
         query.setPageSize(limit);
-        query.setEventsUntil(TIME.format(end.plusDays(FINISH_DAYS)));
+        query.setEventsUntil(TIME.format(end.plusMinutes(finishWindowMinutes)));
         query.setTraceId(term(query.getTraceId()));
         query.setBatchId(term(query.getBatchId()));
         query.setErrorMessage(term(query.getErrorMessage()));
@@ -485,7 +488,7 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
             return Collections.emptyList();
         }
         TimelineWindow window = TimelineWindow.builder().batchId(batchId).traceId(traceId).engineFrom(TIME.format(start))
-                .to(TIME.format(start.plusDays(FINISH_DAYS))).build();
+                .to(TIME.format(start.plusMinutes(finishWindowMinutes))).build();
         try {
             return groupBatchCalls(support.findBatchCallEvents(window));
         } catch (DataAccessException error) {
