@@ -44,7 +44,7 @@
             FROM LQ13_DataGovernance.interface_monitor_payload_all FINAL
             WHERE batch_date BETWEEN toDate(substring(#{startTime}, 1, 10))
                 AND toDate(fromUnixTimestamp64Milli(toUnixTimestamp64Milli(toDateTime64(#{endTime}, 3, 'Asia/Shanghai')) - 1, 'Asia/Shanghai'))
-                <if test="!chainMode">AND node_kind IN ('HTTP', 'UPSTREAM')</if>
+                <if test="!chainMode">AND node_kind IN ('HTTP', 'DOWNSTREAM', 'UPSTREAM')</if>
             <if test="batchId != null">AND batch_id = #{batchId}</if>
                 AND (positionCaseInsensitiveUTF8(ifNull(<include refid="decodedPayloadBody"/>, ''), #{keyword}) &gt; 0
                     OR <include refid="payloadHeaderMatch"><property name="headerColumn" value="request_headers"/></include>
@@ -102,7 +102,7 @@
                 (
                     SELECT batch_id FROM LQ13_DataGovernance.interface_monitor_event_all FINAL
                     WHERE <include refid="searchPeriod"/>
-                        AND metric_scope IN ('EXECUTION', 'UPSTREAM')
+                        AND metric_scope IN ('EXECUTION', 'DOWNSTREAM', 'UPSTREAM')
                     <include refid="interfaceMatch"/>
                     <include refid="errorMatch"/>
                     <if test="interfaceIds == null">
@@ -255,7 +255,7 @@
                 SELECT batch_id, trace_id, event_id, occurred_at, metric_scope, event_phase, '', ifNull(interface_id, ''),
                     if(metric_scope = 'EXECUTION' AND event_phase = 'FINISH', ifNull(cache_result, ''), ''), ifNull(error_message, ''), NULL
                 FROM LQ13_DataGovernance.interface_monitor_event_all FINAL
-                WHERE <include refid="pageWindows"/> AND metric_scope IN ('EXECUTION','UPSTREAM')
+                WHERE <include refid="pageWindows"/> AND metric_scope IN ('EXECUTION','DOWNSTREAM','UPSTREAM')
             )
             GROUP BY batch_id, trace_id, call_key
         ) GROUP BY batch_id, trace_id
@@ -301,12 +301,12 @@
             <if test="!includeRuleFailures">AND event_phase IN ('START', 'FINISH')</if>
             UNION ALL
             SELECT event_id, batch_id, occurred_at, trace_id, NULL, agent_id, agent_version, bbk_id, sap_id,
-                toString(metric_scope), toString(event_phase), toString(outcome), NULL, NULL, elapsed_millis, http_status,
+                if(metric_scope = 'UPSTREAM', 'DOWNSTREAM', toString(metric_scope)), toString(event_phase), toString(outcome), NULL, NULL, elapsed_millis, http_status,
                 interface_id, execution_id, if(metric_scope = 'EXECUTION', nullIf(execution_id, ''), attempt_id),
                 toString(cache_result), error_code, error_message, NULL, NULL, parent_attempt_id
             FROM LQ13_DataGovernance.interface_monitor_event_all FINAL
             WHERE <include refid="detailPeriod"/>
-                AND metric_scope IN ('EXECUTION', 'UPSTREAM')
+                AND metric_scope IN ('EXECUTION', 'DOWNSTREAM', 'UPSTREAM')
         ) AS events
         ORDER BY events.occurred_at, event_id
     </select>
@@ -342,7 +342,7 @@
             UNION ALL
             SELECT batch_id, occurred_at AS node_start, occurred_at AS node_end
             FROM LQ13_DataGovernance.interface_monitor_event_all FINAL
-            WHERE metric_scope IN ('EXECUTION', 'UPSTREAM') AND <include refid="timelineEnginePeriods"/>
+            WHERE metric_scope IN ('EXECUTION', 'DOWNSTREAM', 'UPSTREAM') AND <include refid="timelineEnginePeriods"/>
             UNION ALL
             SELECT batch_id, least(occurred_at, ifNull(started_at, occurred_at)) AS node_start,
                 greatest(occurred_at, ifNull(started_at, occurred_at)) AS node_end
@@ -376,7 +376,7 @@
         FROM LQ13_DataGovernance.interface_monitor_payload_all FINAL
         WHERE batch_date = toDate(#{batchDate})
             AND batch_id = #{batchId}
-            AND node_kind = #{nodeKind}
+            AND (node_kind = #{nodeKind} OR (#{nodeKind} = 'DOWNSTREAM' AND node_kind = 'UPSTREAM'))
             AND attempt_id = #{attemptId}
         ORDER BY direction
     </select>

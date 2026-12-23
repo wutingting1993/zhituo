@@ -5,7 +5,7 @@ import lombok.Builder;
 import lombok.Getter;
 import lombok.Setter;
 
-/** 页面展示的分组及两种执行口径。 */
+/** 页面展示的分组及接口执行、下游请求两种口径。 */
 @Getter
 @Builder
 @Setter
@@ -21,5 +21,5 @@ public class MonitorItemResponse {
     private MonitorBatchMetricResponse batch;
     private MonitorMetricsResponse execution;
     @JsonInclude(JsonInclude.Include.NON_NULL)
-    private MonitorMetricsResponse upstream;
+    private MonitorMetricsResponse downstream;
 }

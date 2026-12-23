@@ -34,7 +34,7 @@ public class MonitorMockData implements MonitorDataSupport {
     private static final String INTERFACE = "interface";
     private static final String EXPERT = "expert";
     private static final String EXECUTION = "EXECUTION";
-    private static final String UPSTREAM = "UPSTREAM";
+    private static final String DOWNSTREAM = "DOWNSTREAM";
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSS");
     private static final List<Traffic> TRAFFIC = ImmutableList.of(new Traffic("sample-assets", "客户资产查询", "sample-sales", "客户经营专家", 3700, 42, 166),
             new Traffic("sample-assets", "客户资产查询", "sample-wealth", "财富顾问专家", 2150, 30, 194),
@@ -136,7 +136,7 @@ public class MonitorMockData implements MonitorDataSupport {
         buckets.forEach((key, bucket) -> {
             result.add(metric(key, EXECUTION, bucket, start, end));
             if (bucket.upstream > 0) {
-                result.add(metric(key, UPSTREAM, bucket, start, end));
+                result.add(metric(key, DOWNSTREAM, bucket, start, end));
             }
         });
     }

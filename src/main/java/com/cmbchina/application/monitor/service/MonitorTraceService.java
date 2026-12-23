@@ -53,7 +53,7 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
     private static final int EXTERNAL_LOOKBACK_DAYS = 2;
     private static final int TERM_LIMIT = 256;
     private static final int MAX_BRANCHES = 45;
-    private static final Set<String> PAYLOAD_KINDS = ImmutableSet.of("HTTP", "UPSTREAM", "WORKFLOW", "SERVICE");
+    private static final Set<String> PAYLOAD_KINDS = ImmutableSet.of("HTTP", "DOWNSTREAM", "UPSTREAM", "WORKFLOW", "SERVICE");
     private static final Set<String> CACHE_STATUSES = ImmutableSet.of("ALL_HIT", "PARTIAL_HIT", "ALL_MISS", "READ_ERROR", "NOT_QUERIED");
     private static final Set<String> STATUSES = ImmutableSet.of("SUCCESS", "PARTIAL_FAILURE", "FAILURE", "CANCELLED", "PENDING");
     private static final Comparator<Event> HTTP_EVENT_ORDER = Comparator.comparing(Event::getOccurredAt)
@@ -170,11 +170,11 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
             }
             String expertId = detailExpert(entry, events);
             Map<String, NamedId> experts = !hasValue(expertId) ? Collections.emptyMap() : support.findExperts(Collections.singleton(expertId));
-            List<Event> upstream = events.stream().filter(event -> "UPSTREAM".equals(event.getKind()) && hasValue(event.getInterfaceId()))
+            List<Event> downstream = events.stream().filter(event -> isDownstream(event.getKind()) && hasValue(event.getInterfaceId()))
                     .collect(Collectors.toList());
-            Set<String> interfaceIds = upstream.stream().map(Event::getInterfaceId).collect(Collectors.toSet());
+            Set<String> interfaceIds = downstream.stream().map(Event::getInterfaceId).collect(Collectors.toSet());
             Map<String, String> addresses = support.findPublishedAddresses(interfaceIds);
-            upstream.forEach(event -> event.setInterfaceAddress(addresses.get(event.getInterfaceId())));
+            downstream.forEach(event -> event.setInterfaceAddress(addresses.get(event.getInterfaceId())));
             List<Event> callEvents = events.stream().filter(event -> event.getQueryIndex() == null).collect(Collectors.toList());
             Map<String, NamedId> interfaceNames = interfaces(events);
             events.stream().filter(event -> event.getQueryIndex() != null).forEach(event -> {
@@ -656,6 +656,10 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
 
     private boolean hasValue(String value) {
         return value != null && !value.isEmpty();
+    }
+
+    private boolean isDownstream(String kind) {
+        return "DOWNSTREAM".equals(kind) || "UPSTREAM".equals(kind);
     }
 
     private LocalDateTime parse(String timestamp) {
