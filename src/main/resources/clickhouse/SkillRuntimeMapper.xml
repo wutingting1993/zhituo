@@ -3,7 +3,7 @@
 <mapper namespace="com.cmbchina.infrastructure.monitor.dao.mapper.SkillRuntimeMapper">
     <!-- 模块复用工作流的 attempt_id，按任务类型分组。 -->
     <sql id="calls">
-        SELECT trace_id, agent_id, sap_id, batch_id, attempt_id, node_id, task_type AS typ,
+        SELECT trace_id, agent_id, sap_id, batch_id, attempt_id, node_id, upper(task_type) AS typ,
             argMax(nullIf(node_name,''),event_phase='FINISH') AS title, any(bbk_id) AS branch,
             any(parent_attempt_id) AS parent_id,
             min(started_at) AS began, maxIf(toNullable(occurred_at), event_phase='FINISH') AS stopped,
@@ -17,13 +17,13 @@
         FROM LQ13_DataGovernance.interface_monitor_event_all FINAL
         WHERE <include refid="com.cmbchina.infrastructure.monitor.dao.mapper.ChainStatisticsMapper.period"/>
             AND metric_scope='WORKFLOW' AND source='RMASSIST'
-            AND (task_type != 'MODULE' OR notEmpty(ifNull(node_id,'')))
+            AND (typ != 'MODULE' OR notEmpty(ifNull(node_id,'')))
             AND notEmpty(agent_id) AND notEmpty(ifNull(sap_id,'')) AND notEmpty(ifNull(attempt_id,''))
             <if test="agentId != null">AND agent_id=#{agentId}</if>
             <if test="traceId != null">AND trace_id=#{traceId}</if>
             <if test="batchId != null">AND batch_id=#{batchId}</if>
             <if test="sapId != null">AND sap_id=#{sapId}</if>
-        GROUP BY trace_id, agent_id, sap_id, batch_id, attempt_id, node_id, task_type
+        GROUP BY trace_id, agent_id, sap_id, batch_id, attempt_id, node_id, typ
     </sql>
     <sql id="tasks">
         SELECT trace_id, agent_id, sap_id, batch_id, kind, branch_id, entry_id, parent_id_final, final_status,
@@ -54,7 +54,7 @@
             HAVING countIf(root)>0 AND req >= toDateTime64(#{startTime},3,'Asia/Shanghai')
                 AND req &lt; toDateTime64(#{endTime},3,'Asia/Shanghai')
                 <if test="bbkId != null">AND branch_id=#{bbkId}</if>
-                <if test="taskType != null">AND kind=#{taskType}</if>
+                <if test="taskType != null">AND kind=upper(#{taskType})</if>
                 <if test="status != null">AND final_status=#{status}</if>
         )
     </sql>

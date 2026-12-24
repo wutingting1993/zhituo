@@ -549,13 +549,13 @@ JSON 请求，遵循本文件通用响应信封。业务口径见[技能运行�
 | agentId、traceId | string 可空 | 精确匹配专家、链路，ROUND 和 DETAIL 必填非空 |
 | sapId、batchId | string 可空 | 精确匹配工号和批次，DETAIL 必填非空 |
 | bbkId | string 可空 | 一级分行编号 |
-| taskType | string 可空 | LIST 或 PLAN。慢子任务的“名单”（初筛+精筛）和“方案”（个人方案）分别传 LIST、PLAN，独立查询各自的前 8 条 |
+| taskType | string 可空 | LIST 或 PLAN，值不区分大小写。慢子任务的“名单”（初筛+精筛）和“方案”（个人方案）分别传 LIST、PLAN，独立查询各自的前 8 条 |
 | status | string 可空 | SUCCESS、FAILURE、EMPTY、SKIPPED、CANCELLED，按入口最终结果过滤 |
 
 请求示例
 
 ```json
-{"view":"TASK","page":1,"startTime":"2026-12-17 00:00:00.000","endTime":"2026-12-18 00:00:00.000","taskType":"PLAN"}
+{"view":"TASK","page":1,"startTime":"2026-12-17 00:00:00.000","endTime":"2026-12-18 00:00:00.000","taskType":"pLaN"}
 ```
 
 成功时 data 为非空类型数组，无记录返回 []。每个元素如下。未使用的字符串、浮点字段允许为空或省略，未使用的计数为 0。
@@ -565,7 +565,7 @@ JSON 请求，遵循本文件通用响应信封。业务口径见[技能运行�
 | category、label | string 可空 | SUMMARY 的分类和值。TOTAL 总计、TYPE 任务类型、STATUS 最终结果（FAILURE 按 reason 拆为多行，其余逐状态统计，占比以当前筛选的 TOTAL.requests 为分母）、TREND_LIST 和 TREND_PLAN 的小时起点。MODULE 和 DETAIL 的 category 为完整 node_id，label 为埋点 node_name。同次执行优先使用 FINISH 的非空名称，其次取 START，汇总时按完整编码分组并取组内一个非空名称 |
 | traceId、agentId、agentName | string 可空 | 主任务及明细的链路、专家编号和存量名称，缺少名称时回退编号 |
 | sapId、batchId、bbkId、bbkName | string 可空 | 工号、子任务批次及入口分行编号、名称 |
-| taskType、status、reason | string 可空 | 任务类型、最终结果、失败分类或错误码。SUMMARY 中仅 STATUS 的 FAILURE 行按最终入口 failure_kind 分组，空值回退到 error_code，两者皆空则 reason 为空串，前端显示未记录原因 |
+| taskType、status、reason | string 可空 | 任务类型（统一返回大写）、最终结果、失败分类或错误码。SUMMARY 中仅 STATUS 的 FAILURE 行按最终入口 failure_kind 分组，空值回退到 error_code，两者皆空则 reason 为空串，前端显示未记录原因 |
 | attempt、parent | string 可空 | 入口调用或模块所属调用，方案的 parent 对应名单入口调用 |
 | started、ended | string 可空 | 上海时间，毫秒精度。主任务为时间跨度，子任务为入口时间，模块为模块时间 |
 | chains、managers、branches | int64 必返 | SUMMARY 的 TOTAL 返回去重主任务数 chains。MAIN 返回工号数 managers 和分行数 branches（缺失分行归为一组），各维度唯一时返回 sapId 或 bbkId、bbkName，多值时该维度留空。其余视角计数为 0 |
@@ -587,7 +587,7 @@ JSON 请求，遵循本文件通用响应信封。业务口径见[技能运行�
 
 ### 链路详情增量
 
-上述 POST /api/v1/interface-monitor/traces/detail 输入及错误码不变。模块事件返回 `kind=MODULE`、`taskType=MODULE`，复用工作流 attemptId，以 nodeId 区分模块。可空字段 taskType（string，LIST、PLAN、MODULE 或空字符串）及 tokens（int64，START 输入、FINISH 输出）随事件返回。cacheResult 在方案和模块 FINISH 可为 HIT 或 MISS。技能入口允许 EMPTY、SKIPPED，技术链路按正常结束处理，业务分开计数。模块不参与技术链路统计，无独立正文。
+上述 POST /api/v1/interface-monitor/traces/detail 输入及错误码不变。埋点 `task_type` 不区分大小写，返回的 `taskType` 统一为大写或空字符串。模块事件返回 `kind=MODULE`、`taskType=MODULE`，复用工作流 attemptId，以 nodeId 区分模块。可空字段 taskType（string，LIST、PLAN、MODULE 或空字符串）及 tokens（int64，START 输入、FINISH 输出）随事件返回。cacheResult 在方案和模块 FINISH 可为 HIT 或 MISS。技能入口允许 EMPTY、SKIPPED，技术链路按正常结束处理，业务分开计数。模块不参与技术链路统计，无独立正文。
 
 模块的 `nodeId` 由上游按 `${工作流id}_${模块id}` 拼接。执行链路直接显示模块埋点的 `nodeName`，优先取 FINISH，其次取 START，均无名称时显示完整 `nodeId`，不使用工作流配置名称。
 

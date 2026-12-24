@@ -8,10 +8,10 @@
 WITH calls AS (
  SELECT eventId AS eid, traceId, batchId, attemptId, parentAttemptId AS parentId, agentId, agentVersion,
         bbkId, sapId, channel, 'WORKFLOW' AS scopeName, nodeId AS codeId, nodeName AS title,
-        CASE WHEN isEntry THEN taskType ELSE '' END AS category,
+        CASE WHEN isEntry THEN UPPER(taskType) ELSE '' END AS category,
         startedAt AS beginTime, finishedAt AS endTime, elapsedMillis AS durationMs,
         inputTokens AS inCount, outputTokens AS outCount, outcome AS resultCode,
-        CASE WHEN isEntry AND taskType='PLAN' THEN reportCache ELSE '' END AS hit,
+        CASE WHEN isEntry AND UPPER(taskType)='PLAN' THEN reportCache ELSE '' END AS hit,
         failureKind AS reason, errorCode AS err, errorMessage AS detail
  FROM workflow_kafka
  UNION ALL
@@ -21,7 +21,7 @@ WITH calls AS (
         moduleCache, '', CAST(NULL AS STRING), CAST(NULL AS STRING)
  FROM workflow_kafka CROSS JOIN UNNEST(modules) AS m(moduleEventId,moduleKey,moduleName,moduleStart,
       moduleEnd,moduleMillis,moduleInput,moduleOutput,moduleCache,moduleOutcome)
- WHERE taskType='PLAN'
+ WHERE UPPER(taskType)='PLAN'
 ), phases AS (
  SELECT eid, traceId, batchId, attemptId, parentId, agentId, agentVersion, bbkId, sapId, channel,
         scopeName, codeId, title, category, beginTime, durationMs, inCount, outCount, resultCode,

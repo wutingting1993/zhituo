@@ -23,7 +23,7 @@ public class SkillRuntimeRequest {
     private String batchId;
     private String sapId;
     private String bbkId;
-    @Pattern(regexp = "LIST|PLAN")
+    @Pattern(regexp = "LIST|PLAN", flags = Pattern.Flag.CASE_INSENSITIVE)
     private String taskType;
     @Pattern(regexp = "SUCCESS|FAILURE|EMPTY|SKIPPED|CANCELLED")
     private String status;
