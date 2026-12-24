@@ -347,12 +347,17 @@ summary 和 points 的每项均返回下表字段，计数为非负 int64。buck
 | expertId、interfaceId | string | 可选，精确匹配专家 ID、接口 ID。有非空 ID 时优先使用 ID，同项的手输条件不参与匹配 |
 | workflowId | string | 可选，仅 chainMode 为 true 时参与筛选，精确匹配链路内 WORKFLOW 事件的 nodeId，排除模块；其他模式忽略 |
 | dataType | string 或 null | 仅链路模式支持，省略或 null 查全部，PROD 为正式，DEBUG 为调试。非法值或非链路模式传非空值返回 10000 |
+| minElapsedSeconds | integer 或 null | 可选，仅 `chainMode=true` 时可设。总耗时下限为非负整数秒。省略或 null 不限制耗时。非链路模式传非空值、负数、小数或换算为毫秒后超出 int64 范围时返回 10000 |
 | unattributedOnly | boolean | 可选，默认 false。为 true 时仅查询未归属链路（专家 ID 为空），与 `expert`、`expertId` 互斥；冲突返回 10000 |
 | keyword | string | 可选，按字面子串匹配请求体、响应体、请求头名称或值、响应头名称或值，忽略英文大小写 |
 | statuses | string[] | 可选，空数组或 null 查询全部状态。多值之间为或关系，可选 `SUCCESS`、`PARTIAL_FAILURE`、`FAILURE`、`CANCELLED`、`PENDING`，最多 5 项 |
 | cacheStatuses | string[] | 可选，取值为 `ALL_HIT`（全部命中）、`PARTIAL_HIT`（部分命中）、`ALL_MISS`（全部未命中）、`READ_ERROR`（缓存读取异常）、`NOT_QUERIED`（未查询缓存），最多 5 项。空数组或 null 查询全部。 |
 | pageNumber | integer | 可选，默认 1，最小 1。超出末页时返回最后一页 |
 | pageSize | integer | 可选，默认 10，范围 1–100 |
+
+总耗时筛选在计数和分页前执行，与其他条件取交集。指定下限时仅匹配 `timeRange.elapsedMillis >= minElapsedSeconds × 1000` 的链路。下限为 0 时保留 0 毫秒链路。没有有效总耗时的链路不匹配任何下限。批量耗时 `batchElapsedMillis` 不参与比较。
+
+查询至少 12 秒的链路示例 `{"chainMode":true,"startTime":"2026-12-15 16:54:00.000","endTime":"2026-12-15 16:56:00.000","minElapsedSeconds":12}`。响应结构不变，命中项片段为 `{"timeRange":{"startedAt":"2026-12-15 16:54:57.000","endedAt":"2026-12-15 16:55:09.000","elapsedMillis":12000}}`。下限改为 13 时该项不再匹配。
 
 快捷查询示例 `{"timeMode":"HOURS","duration":2}`，`{"timeMode":"YESTERDAY"}`，`{"timeMode":"DAY_BEFORE_YESTERDAY"}`。响应与下方自定义查询示例相同。
 
@@ -372,8 +377,8 @@ summary 和 points 的每项均返回下表字段，计数为非负 int64。buck
 
 | 时间字段 | 类型 | 口径 |
 | --- | --- | --- |
-| timeRange.startedAt、timeRange.endedAt | string | `timeRange` 非空时必填。北京时间 `yyyy-MM-dd HH:mm:ss.SSS`，取详情范围内全部可查询阶段的最早和最晚时间。阶段时间包括引擎事件发生时间，以及同一 `batchId`、`traceId` 的工作流和服务事件记录的实际开始时间与发生时间。 |
-| timeRange.elapsedMillis | integer | `timeRange` 非空时必填，最大时间减最小时间，单位毫秒。仅有一个时间点时为 0。时间范围与链路详情一致。 |
+| timeRange.startedAt、timeRange.endedAt | string | `timeRange` 非空时必填。北京时间 `yyyy-MM-dd HH:mm:ss.SSS`。链路模式按同一 `traceId + batchId` 取最早非模块入口时间和最后有效终态时间。默认批量模式取详情范围内全部可查询阶段的最早和最晚时间。 |
+| timeRange.elapsedMillis | integer | `timeRange` 非空时必填，结束时间减开始时间，单位毫秒。起止相同为 0。链路模式无有效终态或结束早于开始时 `timeRange` 为 null。 |
 | finish.elapsedMillis | integer 或 null | 仅默认批量模式表示所选入口的 HTTP 耗时（毫秒）。链路模式使用 列表字段 `batchElapsedMillis` 表示批量耗时，`timeRange.elapsedMillis` 仍为链路总耗时。 |
 
 有数据的批次响应字段示例 `{"timeRange":{"startedAt":"2026-12-15 16:54:57.000","endedAt":"2026-12-15 16:55:09.000","elapsedMillis":12000},"finish":{"elapsedMillis":4850}}`，这里只展示时间相关字段。链路时间范围以批量入口为锚点，读取窗口同详情接口。查询筛选和批量入口排序保持原有口径。

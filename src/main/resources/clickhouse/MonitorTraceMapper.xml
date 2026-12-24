@@ -162,6 +162,7 @@
             <if test="batchId != null">AND batch_id = #{batchId}</if>
             <if test="traceId != null">AND trace_id = #{traceId}</if>
             <if test="dataType != null">AND data_type = #{dataType}</if>
+            <if test="minElapsedMillis != null">AND elapsed_ms &gt;= #{minElapsedMillis}</if>
             <if test="expertIds != null">
                 AND agent_id IN <foreach collection="expertIds" item="id" open="(" separator="," close=")">#{id}</foreach>
             </if>
