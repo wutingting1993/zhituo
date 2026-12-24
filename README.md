@@ -5,8 +5,9 @@
 ## 本机启动
 
 ```bash
-export JAVA_HOME=/Users/natasha/data/code/api-config/.local-run/jdk8/zulu8.98.0.107-ca-jdk8.0.512-macosx_aarch64/Contents/Home
-export PATH="$JAVA_HOME/bin:$PATH"
+source "$HOME/.local/share/zhituo-toolchain/env.zsh"
+java -version
+mvn -version
 mvn -Dmaven.repo.local=.tool-cache/m2 spring-boot:run
 ```
 

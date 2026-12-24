@@ -5,8 +5,7 @@ import com.cmbchina.infrastructure.report.dao.po.ReportOrganizationPo;
 import com.cmbchina.domain.report.model.ReportQuery;
 import com.cmbchina.domain.report.support.ReportDataSupport;
 import com.cmbchina.domain.report.support.ReportQueryExecutor;
-import com.cmbchina.infrastructure.report.dao.mapper.LegacyReportMapper;
-import com.cmbchina.infrastructure.report.dao.mapper.ReportStatisticsMapper;
+import com.cmbchina.infrastructure.report.dao.mapper.ReportFilterMapper;
 import com.cmbchina.infrastructure.report.dao.mapper.ReportClickHouseMapper;
 import com.cmbchina.infrastructure.report.dao.converter.ReportDataConverter;
 import com.cmbchina.infrastructure.report.dao.po.ReportPlanSkillPo;
@@ -29,10 +28,7 @@ public class ReportDataSupportImpl implements ReportDataSupport {
     private static final int BATCH_SIZE = 200;
 
     @Autowired
-    private LegacyReportMapper legacyMapper;
-
-    @Autowired
-    private ReportStatisticsMapper statisticsMapper;
+    private ReportFilterMapper filterMapper;
 
     @Autowired
     private ReportClickHouseMapper clickHouseMapper;
@@ -56,11 +52,11 @@ public class ReportDataSupportImpl implements ReportDataSupport {
             queries.add(() -> clickHouseMapper.aggregateStats(query, dimension, includeActions));
         }
         List<List<ReportStatisticsPo>> rows = queryExecutor.execute(queries);
-        Map<com.cmbchina.domain.report.model.ReportDimension, List<com.cmbchina.domain.report.model.ReportAggregate>> result =
-                Maps.newLinkedHashMap();
+        Map<com.cmbchina.domain.report.model.ReportDimension, List<com.cmbchina.domain.report.model.ReportAggregate>> result = Maps
+                .newLinkedHashMap();
         for (int index = 0; index < dimensions.size(); index++) {
-            result.put(dimensions.get(index), rows.get(index).stream().map(this::aggregatePo).map(ReportDataConverter::aggregate)
-                    .collect(Collectors.toList()));
+            result.put(dimensions.get(index),
+                    rows.get(index).stream().map(this::aggregatePo).map(ReportDataConverter::aggregate).collect(Collectors.toList()));
         }
         return result;
     }
@@ -83,8 +79,8 @@ public class ReportDataSupportImpl implements ReportDataSupport {
     }
 
     @Override
-    public com.cmbchina.domain.report.model.ReportBranchPage branchPage(ReportQuery query, String sortKey, String sortDir,
-            int pageNo, int pageSize, boolean includeRankings) {
+    public com.cmbchina.domain.report.model.ReportBranchPage branchPage(ReportQuery query, String sortKey, String sortDir, int pageNo, int pageSize,
+            boolean includeRankings) {
         List<ReportStatisticsPo> rows = clickHouseMapper.branchPage(query, sortKey, sortDir, ((long) pageNo - 1) * pageSize, pageSize);
         long total = clickHouseMapper.branchCount(query);
         List<ReportStatisticsPo> rankings = includeRankings ? clickHouseMapper.branchRankings(query) : Lists.newArrayList();
@@ -93,8 +89,8 @@ public class ReportDataSupportImpl implements ReportDataSupport {
                 .sorted(java.util.Comparator.comparingLong(ReportStatisticsPo::getTopRank)).collect(Collectors.toList()));
         List<ReportAggregate> bottomRows = aggregates(rankings.stream().filter(row -> row.getBottomRank() <= 10)
                 .sorted(java.util.Comparator.comparingLong(ReportStatisticsPo::getBottomRank)).collect(Collectors.toList()));
-        return com.cmbchina.domain.report.model.ReportBranchPage.builder().total(total).rows(pageRows).topRows(topRows)
-                .bottomRows(bottomRows).build();
+        return com.cmbchina.domain.report.model.ReportBranchPage.builder().total(total).rows(pageRows).topRows(topRows).bottomRows(bottomRows)
+                .build();
     }
 
     private List<ReportAggregate> aggregates(List<ReportStatisticsPo> rows) {
@@ -102,22 +98,20 @@ public class ReportDataSupportImpl implements ReportDataSupport {
     }
 
     private ReportAggregatePo aggregatePo(ReportStatisticsPo row) {
-        return ReportAggregatePo.builder().key(row.getKey()).secondKey(row.getSecondKey()).day(row.getDay())
-                .bbkId(row.getBbkId()).bbkName(row.getBbkName()).orgId(row.getOrgId()).orgName(row.getOrgName())
-                .sapId(row.getSapId()).userName(row.getUserName()).level(row.getLevel()).planId(row.getPlanId())
-                .skillId(row.getSkillId()).skillName(row.getSkillName()).planCount(row.getPlanCount()).skillCount(row.getSkillCount())
-                .taskCount(row.getTaskCount()).recommendedCustomerCount(row.getRecommendedCustomerCount())
+        return ReportAggregatePo.builder().key(row.getKey()).secondKey(row.getSecondKey()).day(row.getDay()).bbkId(row.getBbkId())
+                .bbkName(row.getBbkName()).orgId(row.getOrgId()).orgName(row.getOrgName()).sapId(row.getSapId()).userName(row.getUserName())
+                .level(row.getLevel()).planId(row.getPlanId()).skillId(row.getSkillId()).skillName(row.getSkillName()).planCount(row.getPlanCount())
+                .skillCount(row.getSkillCount()).taskCount(row.getTaskCount()).recommendedCustomerCount(row.getRecommendedCustomerCount())
                 .viewedCustomerCount(row.getViewedCustomerCount()).insightCustomerCount(row.getInsightCustomerCount())
-                .actionCustomerCount(row.getActionCustomerCount())
-                .callCustomerCount(row.getCallCustomerCount()).viewClickCount(row.getViewClickCount())
-                .insightClickCount(row.getInsightClickCount()).callClickCount(row.getCallClickCount())
-                .contactedCustomerCount(row.getContactedCustomerCount())
-                .userCount(row.getUserCount()).coveredSubBranchCount(row.getCoveredSubBranchCount()).build();
+                .actionCustomerCount(row.getActionCustomerCount()).callCustomerCount(row.getCallCustomerCount())
+                .viewClickCount(row.getViewClickCount()).insightClickCount(row.getInsightClickCount()).callClickCount(row.getCallClickCount())
+                .contactedCustomerCount(row.getContactedCustomerCount()).userCount(row.getUserCount())
+                .coveredSubBranchCount(row.getCoveredSubBranchCount()).build();
     }
 
     @Override
     public List<ReportOrganization> findFilterOrganizations() {
-        return legacyMapper.filterOrganizations().stream().map(row -> ReportOrganization.builder().bbkId(row.getBbkId()).bbkName(row.getBbkName())
+        return filterMapper.filterOrganizations().stream().map(row -> ReportOrganization.builder().bbkId(row.getBbkId()).bbkName(row.getBbkName())
                 .orgId(row.getOrgId()).orgName(row.getOrgName()).build()).collect(Collectors.toList());
     }
 
@@ -125,12 +119,12 @@ public class ReportDataSupportImpl implements ReportDataSupport {
     public List<com.cmbchina.domain.report.model.ReportSkillOption> findFilterSkills(String bbkId, String orgId) {
         Map<String, ReportSkillOptionPo> skills = Maps.newTreeMap();
         if (bbkId == null && orgId == null) {
-            for (ReportSkillOptionPo row : statisticsMapper.filterSkills()) {
+            for (ReportSkillOptionPo row : filterMapper.filterSkills()) {
                 skills.put(row.getId(), row);
             }
         } else {
-            for (List<ReportPlanSkillPo> batch : Lists.partition(legacyMapper.filterPlanSkills(bbkId, orgId), BATCH_SIZE)) {
-                for (ReportSkillOptionPo row : statisticsMapper.filterTaskSkills(batch)) {
+            for (List<ReportPlanSkillPo> batch : Lists.partition(filterMapper.filterPlanSkills(bbkId, orgId), BATCH_SIZE)) {
+                for (ReportSkillOptionPo row : filterMapper.filterTaskSkills(batch)) {
                     skills.merge(row.getId(), row, this::skillName);
                 }
             }
@@ -152,7 +146,7 @@ public class ReportDataSupportImpl implements ReportDataSupport {
 
     @Override
     public List<String> findFilterLevels() {
-        return legacyMapper.filterLevels();
+        return filterMapper.filterLevels();
     }
 
     @Override

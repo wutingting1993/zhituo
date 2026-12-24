@@ -1,6 +1,25 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.cmbchina.infrastructure.report.dao.mapper.ReportStatisticsMapper">
+<mapper namespace="com.cmbchina.infrastructure.report.dao.mapper.ReportFilterMapper">
+  <select id="filterOrganizations" resultType="com.cmbchina.infrastructure.report.dao.po.ReportOrganizationPo">
+    SELECT first_bbk_id AS bbk_id, MIN(NULLIF(first_bbk_nm, '')) AS bbk_name,
+      org_id, MIN(NULLIF(org_nm, '')) AS org_name
+    FROM jkh_user_inf WHERE first_bbk_id IS NOT NULL AND first_bbk_id != ''
+    GROUP BY first_bbk_id, org_id ORDER BY first_bbk_id, org_id
+  </select>
+  <select id="filterLevels" resultType="string">
+    SELECT DISTINCT pst_lvl FROM jkh_user_inf
+    WHERE pst_lvl IS NOT NULL AND pst_lvl != '' ORDER BY pst_lvl
+  </select>
+  <select id="filterPlanSkills" resultType="com.cmbchina.infrastructure.report.dao.po.ReportPlanSkillPo">
+    SELECT DISTINCT p.id AS plan_id, s.scene_id AS skill_id
+    FROM swe_wealth_plans p JOIN swe_wealth_plan_scenes s ON s.plan_id = p.id
+    <where>
+      <if test="bbkId != null">AND p.bbk_id = #{bbkId}</if>
+      <if test="orgId != null">AND p.bbk_org_id = #{orgId}</if>
+    </where>
+  </select>
+
   <select id="filterSkills" resultType="com.cmbchina.infrastructure.report.dao.po.ReportSkillOptionPo">
     SELECT skill_id AS id, MIN(NULLIF(cn_name, '')) AS name
     FROM swe_marketplace_skills
@@ -18,3 +37,4 @@
     GROUP BY k.skill_id ORDER BY k.skill_id
   </select>
 </mapper>
+

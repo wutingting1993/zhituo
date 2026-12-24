@@ -5,8 +5,8 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[2]
-MAPPER_XML = ROOT / "src/main/resources/mapper/report/ReportStatisticsMapper.xml"
-MAPPER_JAVA = ROOT / "src/main/java/com/cmbchina/infrastructure/report/dao/mapper/ReportStatisticsMapper.java"
+MAPPER_XML = ROOT / "src/main/resources/mapper/report/ReportFilterMapper.xml"
+MAPPER_JAVA = ROOT / "src/main/java/com/cmbchina/infrastructure/report/dao/mapper/ReportFilterMapper.java"
 DATA_SUPPORT = ROOT / "src/main/java/com/cmbchina/infrastructure/report/supportimpl/ReportDataSupportImpl.java"
 EXECUTION_SERVICE = ROOT / "src/main/java/com/cmbchina/application/report/service/ExecutionReportApplicationServiceImpl.java"
 REPORT_SERVICE = ROOT / "src/main/java/com/cmbchina/application/report/service/ReportApplicationServiceImpl.java"
@@ -72,7 +72,7 @@ class ReportStatisticsMapperTest(unittest.TestCase):
     @unittest.skipUnless(MAPPER_XML.exists() and MAPPER_JAVA.exists(), "mapper has not been implemented")
     def test_mapper_statement_ids_match_java_methods(self):
         selects = {node.attrib["id"] for node in self.root if node.tag == "select"}
-        methods = set(re.findall(r"(?:List<Report(?:Statistics|SkillOption)Po>|long)\s+(\w+)\s*\(", self.java_text))
+        methods = set(re.findall(r"List<[^>]+>\s+(\w+)\s*\(", self.java_text))
         self.assertEqual(selects, methods)
 
     @unittest.skipUnless(MAPPER_XML.exists(), "mapper has not been implemented")
@@ -83,7 +83,7 @@ class ReportStatisticsMapperTest(unittest.TestCase):
             self.assertRegex(sql, r"(?:k\.)?skill_id AS id")
             self.assertRegex(sql, r"NULLIF\((?:k\.)?cn_name, ''\)")
             self.assertNotIn("skill_name", sql)
-            self.assertIn("statisticsMapper." + statement + "(", self.support_text)
+            self.assertIn("filterMapper." + statement + "(", self.support_text)
             self.assertNotIn("legacyMapper." + statement + "(", self.support_text)
 
     @unittest.skipUnless(MAPPER_XML.exists(), "mapper has not been implemented")
@@ -121,7 +121,7 @@ class ReportStatisticsMapperTest(unittest.TestCase):
             self.assertNotIn("row_number()", self.expanded_sql(name).lower())
         self.assertNotIn("created_at", lowered)
         self.assertNotRegex(lowered, r"sence_id\s+in\s*<foreach")
-        self.assertRegex(self.java_text, r"interface\s+ReportStatisticsMapper")
+        self.assertRegex(self.java_text, r"interface\s+ReportFilterMapper")
 
     def test_branches_use_database_order_and_paging(self):
         sql = self.expanded_sql("branchPage")

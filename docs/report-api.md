@@ -24,7 +24,7 @@
 
 ## 统计实现说明
 
-PlanReportNext 页面使用的 `/reports/summary`、`/reports/execution-overview`、`/reports/execution-branches`（含查看率 TOP10 和需关注支行）、`/reports/execution-branches/managers`、`/reports/execution-branches/skills`、`/reports/execution-export`、`/reports/execution-trend` 由 `ReportClickHouseMapper` 查询 ClickHouse 分布式表 `zhituo_skill_detail_all FINAL`。查询按请求日期及分行、支行、等级、技能条件过滤，在各响应粒度独立精确去重；总计不累加分组去重值。`/reports/filters` 的分行、支行、技能和等级候选项仍由现有 TDsql/MySQL Mapper 查询。`ReportStatisticsMapper` 与 `LegacyReportMapper` 仅保留 `/reports/filters` 使用的候选项查询。
+PlanReportNext 页面使用的 `/reports/summary`、`/reports/execution-overview`、`/reports/execution-branches`（含查看率 TOP10 和需关注支行）、`/reports/execution-branches/managers`、`/reports/execution-branches/skills`、`/reports/execution-export`、`/reports/execution-trend` 由 `ReportClickHouseMapper` 查询 ClickHouse 分布式表 `zhituo_skill_detail_all FINAL`。查询按请求日期及分行、支行、等级、技能条件过滤，在各响应粒度独立精确去重；总计不累加分组去重值。`/reports/filters` 的分行、支行、技能和等级候选项仍由现有 TDsql/MySQL Mapper 查询。`ReportFilterMapper` 统一承载 `/reports/filters` 使用的机构、等级、规划关联技能、全局技能和任务关联技能候选项查询。
 
 | 接口 | CK Mapper 查询 |
 | --- | --- |
@@ -35,7 +35,7 @@ PlanReportNext 页面使用的 `/reports/summary`、`/reports/execution-overview
 | `POST /reports/execution-branches/skills` | `aggregateStats(TOTAL, SKILL)`、`organization` |
 | `POST /reports/execution-export` | 一次请求内并行执行 `aggregateStats(BRANCH, EXPORT_SKILL, EXPORT_MANAGER, EXPORT_MANAGER_SKILL)`；全部数据直接从 ClickHouse 聚合，不逐支行调用下钻接口 |
 | `POST /reports/execution-trend` | `aggregateStats(DAY)` |
-| `POST /reports/filters` | 保持原有候选项 Mapper 查询，不调用 ClickHouse |
+| `POST /reports/filters` | 使用 `ReportFilterMapper` 查询候选项；机构、等级读取 `jkh_user_inf`，不调用 ClickHouse |
 
 ClickHouse 查询参数通过 MyBatis 绑定。分支行排序字段由 XML 内固定白名单映射；分页、榜单和下钻汇总分别执行独立查询。当前尚未连接目标 ClickHouse 实例，查询结果及执行计划需在目标环境验证。CK 加工未写入的未执行排程无法由宽表查询恢复。
 

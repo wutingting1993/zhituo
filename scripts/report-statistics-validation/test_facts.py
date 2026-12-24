@@ -9,7 +9,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[2]
-XML = ROOT / "src/main/resources/mapper/report/ReportStatisticsMapper.xml"
+XML = ROOT / "src/main/resources/mapper/report/ReportFilterMapper.xml"
 
 
 class RenderedFactTest(unittest.TestCase):
