@@ -39,6 +39,9 @@ public class ReportAggregatePo {
     private long actionCustomerCount;
     private long insightCustomerCount;
     private long callCustomerCount;
+    private long viewClickCount;
+    private long insightClickCount;
+    private long callClickCount;
     private long myCount;
     private long branchCount;
     private long presidentCount;

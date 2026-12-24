@@ -43,7 +43,7 @@
   <sql id="counts">
     uniqExactIf(zhituo_skill_detail_all.plan_id, notEmpty(zhituo_skill_detail_all.plan_id)) AS plan_count,
     uniqExactIf(zhituo_skill_detail_all.skill_id, notEmpty(zhituo_skill_detail_all.skill_id)) AS skill_count,
-    uniqExactIf(concat(zhituo_skill_detail_all.trace_id, zhituo_skill_detail_all.cust_uid), notEmpty(zhituo_skill_detail_all.trace_id) AND notEmpty(zhituo_skill_detail_all.cust_uid)) AS task_count,
+    uniqExactIf(tuple(zhituo_skill_detail_all.skill_id, zhituo_skill_detail_all.job_id, zhituo_skill_detail_all.execute_date, zhituo_skill_detail_all.cust_uid), notEmpty(zhituo_skill_detail_all.skill_id) AND notEmpty(zhituo_skill_detail_all.job_id) AND notEmpty(zhituo_skill_detail_all.cust_uid)) AS task_count,
     uniqExactIf(zhituo_skill_detail_all.cust_uid, notEmpty(zhituo_skill_detail_all.cust_uid)) AS recommended_customer_count,
     uniqExactIf(zhituo_skill_detail_all.sap_id, notEmpty(zhituo_skill_detail_all.sap_id) AND notEmpty(zhituo_skill_detail_all.cust_uid)) AS user_count
   </sql>
@@ -64,10 +64,14 @@
           uniqExactIf(zhituo_skill_detail_all.click_cust_uid, notEmpty(zhituo_skill_detail_all.click_cust_uid) AND zhituo_skill_detail_all.click_type = 'plan') AS viewed_customer_count,
           uniqExactIf(zhituo_skill_detail_all.click_cust_uid, notEmpty(zhituo_skill_detail_all.click_cust_uid) AND zhituo_skill_detail_all.click_type = 'insight') AS insight_customer_count,
           uniqExactIf(zhituo_skill_detail_all.click_cust_uid, notEmpty(zhituo_skill_detail_all.click_cust_uid) AND zhituo_skill_detail_all.click_type = 'phone') AS call_customer_count,
+          uniqExactIf(zhituo_skill_detail_all.click_id, notEmpty(zhituo_skill_detail_all.click_id) AND zhituo_skill_detail_all.click_type = 'plan') AS view_click_count,
+          uniqExactIf(zhituo_skill_detail_all.click_id, notEmpty(zhituo_skill_detail_all.click_id) AND zhituo_skill_detail_all.click_type = 'insight') AS insight_click_count,
+          uniqExactIf(zhituo_skill_detail_all.click_id, notEmpty(zhituo_skill_detail_all.click_id) AND zhituo_skill_detail_all.click_type = 'phone') AS call_click_count,
           uniqExactIf(zhituo_skill_detail_all.contact_cust_uid, notEmpty(zhituo_skill_detail_all.contact_cust_uid) AND zhituo_skill_detail_all.click_type IN ('plan', 'insight', 'phone')) AS contacted_customer_count
         </when>
         <otherwise>
-          0 AS action_customer_count, 0 AS viewed_customer_count, 0 AS insight_customer_count, 0 AS call_customer_count, 0 AS contacted_customer_count
+          0 AS action_customer_count, 0 AS viewed_customer_count, 0 AS insight_customer_count, 0 AS call_customer_count,
+          0 AS view_click_count, 0 AS insight_click_count, 0 AS call_click_count, 0 AS contacted_customer_count
         </otherwise>
       </choose>
     <include refid="factFrom"/>
@@ -78,7 +82,7 @@
     SELECT 'TOTAL' AS `key`, '' AS second_key,
       uniqExactIf(plan_id, notEmpty(plan_id)) AS plan_count,
       uniqExactIf(skill_id, notEmpty(skill_id)) AS skill_count,
-      uniqExactIf(concat(trace_id, cust_uid), notEmpty(trace_id) AND notEmpty(cust_uid)) AS task_count,
+      uniqExactIf(tuple(skill_id, job_id, execute_date, cust_uid), notEmpty(skill_id) AND notEmpty(job_id) AND notEmpty(cust_uid)) AS task_count,
       uniqExactIf(cust_uid, notEmpty(cust_uid)) AS recommended_customer_count,
       uniqExactIf(tuple(first_bbk_id, org_id), notEmpty(first_bbk_id) AND notEmpty(org_id)) AS covered_sub_branch_count,
       uniqExactIf(sap_id, notEmpty(sap_id) AND notEmpty(cust_uid)) AS user_count,
@@ -97,11 +101,14 @@
   <sql id="branchCounts">
     SELECT first_bbk_id AS bbk_id, min(first_bbk_nm) AS bbk_name, org_id, min(org_nm) AS org_name,
       uniqExactIf(skill_id, notEmpty(skill_id)) AS skill_count,
-      uniqExactIf(concat(trace_id, cust_uid), notEmpty(trace_id) AND notEmpty(cust_uid)) AS task_count,
+      uniqExactIf(tuple(skill_id, job_id, execute_date, cust_uid), notEmpty(skill_id) AND notEmpty(job_id) AND notEmpty(cust_uid)) AS task_count,
       uniqExactIf(cust_uid, notEmpty(cust_uid)) AS recommended_customer_count,
       uniqExactIf(click_cust_uid, notEmpty(click_cust_uid) AND click_type = 'plan') AS viewed_customer_count,
       uniqExactIf(click_cust_uid, notEmpty(click_cust_uid) AND click_type = 'insight') AS insight_customer_count,
       uniqExactIf(click_cust_uid, notEmpty(click_cust_uid) AND click_type = 'phone') AS call_customer_count,
+      uniqExactIf(click_id, notEmpty(click_id) AND click_type = 'plan') AS view_click_count,
+      uniqExactIf(click_id, notEmpty(click_id) AND click_type = 'insight') AS insight_click_count,
+      uniqExactIf(click_id, notEmpty(click_id) AND click_type = 'phone') AS call_click_count,
       uniqExactIf(contact_cust_uid, notEmpty(contact_cust_uid) AND click_type IN ('plan', 'insight', 'phone')) AS contacted_customer_count
     <include refid="factFrom"/>
     GROUP BY first_bbk_id, org_id
@@ -124,7 +131,8 @@
   </sql>
   <select id="branchPage" resultType="com.cmbchina.infrastructure.report.dao.po.ReportStatisticsPo">
     SELECT 'BRANCH' AS `key`, '' AS second_key, bbk_id, bbk_name, org_id, org_name, skill_count, task_count,
-      recommended_customer_count, viewed_customer_count, insight_customer_count, call_customer_count, contacted_customer_count
+      recommended_customer_count, viewed_customer_count, insight_customer_count, call_customer_count,
+      view_click_count, insight_click_count, call_click_count, contacted_customer_count
     FROM (<include refid="branchCounts"/>) AS branches
     ORDER BY <include refid="branchOrder"/>
     LIMIT #{pageSize} OFFSET #{offset}
@@ -135,7 +143,7 @@
   <select id="branchRankings" resultType="com.cmbchina.infrastructure.report.dao.po.ReportStatisticsPo">
     SELECT 'BRANCH' AS `key`, '' AS second_key, bbk_id, bbk_name, org_id, org_name, skill_count, task_count,
       recommended_customer_count, viewed_customer_count, insight_customer_count, call_customer_count,
-      contacted_customer_count, top_rank, bottom_rank
+      view_click_count, insight_click_count, call_click_count, contacted_customer_count, top_rank, bottom_rank
     FROM (
       SELECT *,
         row_number() OVER (ORDER BY CAST(viewed_customer_count AS Decimal(38, 18)) / recommended_customer_count DESC,

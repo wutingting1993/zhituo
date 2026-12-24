@@ -2,19 +2,12 @@ package com.cmbchina.application.report.service;
 import com.cmbchina.application.report.api.ExecutionReportApplicationService;
 import com.cmbchina.application.report.api.dto.ExecutionTrendPoint;
 import com.cmbchina.application.report.api.dto.ExecutionTrendResponse;
-import com.cmbchina.application.report.api.dto.SkillParticipationRequest;
-import com.cmbchina.application.report.api.dto.SkillParticipationRow;
-import com.cmbchina.application.report.api.dto.SkillParticipationResponse;
-import com.cmbchina.application.report.api.dto.AttentionBranchRow;
-import com.cmbchina.application.report.api.dto.AttentionBranchesResponse;
 import com.cmbchina.application.report.api.dto.ExecutionBranchRow;
 import com.cmbchina.application.report.api.dto.ExecutionExportResponse;
 import com.cmbchina.application.report.api.dto.ExecutionManagerSkillRow;
 import com.cmbchina.application.report.api.dto.ExecutionBranchesRequest;
 import com.cmbchina.application.report.api.dto.ExecutionBranchesResponse;
-import com.cmbchina.application.report.api.dto.ExecutionBranchRankingsResponse;
 import com.cmbchina.domain.report.model.ReportBranchPage;
-import com.cmbchina.domain.report.model.ReportBranchRankings;
 import com.cmbchina.application.report.api.dto.ExecutionDetailsRequest;
 import com.cmbchina.application.report.api.dto.ExecutionLossResponse;
 import com.cmbchina.application.report.api.dto.ExecutionManagerDetailsResponse;
@@ -40,7 +33,6 @@ import com.cmbchina.domain.report.support.ReportQueryExecutor;
 import com.cmbchina.infrastructure.common.ResponseEnum;
 import com.cmbchina.infrastructure.common.exception.BusinessException;
 import com.google.common.collect.Lists;
-import com.google.common.collect.Maps;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.Comparator;
@@ -53,8 +45,6 @@ import org.springframework.stereotype.Service;
 /** 复用存量执行链路，按机构、人员和技能独立去重。 */
 @Service
 public class ExecutionReportApplicationServiceImpl implements ExecutionReportApplicationService {
-    private static final int DEFAULT_PARTICIPATION_TOP_N = 5;
-    private static final int ATTENTION_LIMIT = 10;
     private static final List<String> SORT_KEYS = java.util.Collections.unmodifiableList(
             Lists.newArrayList("skillCount", "taskCount", "recommendedCustomerCount", "viewRate", "insightRate", "callRate", "contactRate"));
     @Autowired
@@ -65,7 +55,7 @@ public class ExecutionReportApplicationServiceImpl implements ExecutionReportApp
 
     @Override
     public ExecutionTrendResponse trend(ReportSummaryRequest request) {
-        Map<LocalDate, ExecutionMetrics> daily = data.aggregates(query(request), ReportDimension.DAY, false, false).stream()
+        Map<LocalDate, ExecutionMetrics> daily = data.aggregates(query(request), ReportDimension.DAY).stream()
                 .collect(Collectors.toMap(ReportAggregate::getDay, ReportAggregate::getMetrics));
         List<ExecutionTrendPoint> points = Lists.newArrayList();
         LocalDate day = request.getStartDate();
@@ -77,60 +67,6 @@ public class ExecutionReportApplicationServiceImpl implements ExecutionReportApp
             day = day.plusDays(1);
         }
         return ExecutionTrendResponse.builder().dailyPoints(points).build();
-    }
-
-    @Override
-    public SkillParticipationResponse participation(SkillParticipationRequest request) {
-        String key = request.getSortKey() == null ? "participantCount" : request.getSortKey();
-        int topN = request.getTopN() == null ? DEFAULT_PARTICIPATION_TOP_N : request.getTopN();
-        if (!Lists.newArrayList("participantCount", "participationRate", "assignedManagerCount").contains(key)) {
-            throw invalid("技能参与度排序字段不支持");
-        }
-        ReportQuery filters = query(request.getFilters());
-        List<SkillParticipationRow> rows = data.participation(filters).stream()
-                .map(row -> SkillParticipationRow.builder().skillId(row.getKey()).skillName(row.getRelation().getSkillName())
-                        .participantCount(row.getParticipantCount()).assignedManagerCount(row.getAssignedManagerCount())
-                        .participationRate(ExecutionCalculations.rate(row.getParticipantCount(), row.getAssignedManagerCount())).build())
-                .collect(Collectors.toList());
-        rows.sort(participationComparator(key).thenComparing(SkillParticipationRow::getSkillId));
-        return SkillParticipationResponse.builder().rows(Lists.newArrayList(rows.subList(0, Math.min(topN, rows.size())))).build();
-    }
-
-    private Comparator<SkillParticipationRow> participationComparator(String key) {
-        if ("participationRate".equals(key)) {
-            return (left, right) -> ExecutionCalculations.compare(right.getParticipantCount(), right.getAssignedManagerCount(),
-                    left.getParticipantCount(), left.getAssignedManagerCount());
-        }
-        return "assignedManagerCount".equals(key)
-                ? Comparator.comparingLong(SkillParticipationRow::getAssignedManagerCount).reversed()
-                : Comparator.comparingLong(SkillParticipationRow::getParticipantCount).reversed();
-    }
-
-    @Override
-    public AttentionBranchesResponse attention(ReportSummaryRequest request) {
-        ReportQuery currentQuery = query(ReportSummaryRequest.builder().startDate(request.getStartDate()).endDate(request.getEndDate())
-                .bbkId(request.getBbkId()).build());
-        List<AttentionBranchRow> rows = Lists.newArrayList();
-        for (ReportAggregate group : data.aggregates(currentQuery, ReportDimension.BRANCH, false, false)) {
-            ExecutionMetrics current = group.getMetrics();
-            ReportStatistics stats = current.getStatistics();
-            if (stats.getRecommendedCustomerCount() > 0) {
-                ExecutionMetricsResponse metrics = response(current);
-                rows.add(AttentionBranchRow.builder().bbkId(group.getRelation().getBbkId()).bbkName(group.getRelation().getBbkName())
-                        .orgId(group.getRelation().getOrgId()).orgName(group.getRelation().getOrgName())
-                        .recommendedCustomerCount(stats.getRecommendedCustomerCount()).viewCustomerCount(stats.getViewedCustomerCount())
-                        .contactCustomerCount(stats.getContactedCustomerCount()).viewRate(metrics.getViewRate()).contactRate(metrics.getContactRate())
-                        .build());
-            }
-        }
-        rows.sort((left, right) -> {
-            int result = ExecutionCalculations.compare(left.getViewCustomerCount(), left.getRecommendedCustomerCount(),
-                    right.getViewCustomerCount(), right.getRecommendedCustomerCount());
-            return result != 0 ? result : Comparator.comparingLong(AttentionBranchRow::getRecommendedCustomerCount).reversed()
-                    .thenComparing(AttentionBranchRow::getBbkId).thenComparing(AttentionBranchRow::getOrgId).compare(left, right);
-        });
-        return AttentionBranchesResponse.builder().totalCount(rows.size())
-                .rows(Lists.newArrayList(rows.subList(0, Math.min(ATTENTION_LIMIT, rows.size())))).build();
     }
 
     @Override
@@ -157,7 +93,7 @@ public class ExecutionReportApplicationServiceImpl implements ExecutionReportApp
     }
 
     private ExecutionMetrics total(ReportQuery query) {
-        List<ReportAggregate> rows = data.aggregates(query, ReportDimension.TOTAL, false, false);
+        List<ReportAggregate> rows = data.aggregates(query, ReportDimension.TOTAL);
         return rows.isEmpty() ? emptyMetrics() : rows.get(0).getMetrics();
     }
 
@@ -186,7 +122,8 @@ public class ExecutionReportApplicationServiceImpl implements ExecutionReportApp
         return ExecutionMetricsResponse.builder().taskCount(s.getTaskCount())
                 .recommendedCustomerCount(customers).viewCustomerCount(s.getViewedCustomerCount())
                 .insightCustomerCount(metrics.getInsightCustomerCount()).callCustomerCount(metrics.getCallCustomerCount())
-                .contactCustomerCount(s.getContactedCustomerCount()).viewRate(ExecutionCalculations.rate(s.getViewedCustomerCount(), customers))
+                .viewClickCount(metrics.getViewClickCount()).insightClickCount(metrics.getInsightClickCount())
+                .callClickCount(metrics.getCallClickCount()).contactCustomerCount(s.getContactedCustomerCount()).viewRate(ExecutionCalculations.rate(s.getViewedCustomerCount(), customers))
                 .insightRate(ExecutionCalculations.rate(metrics.getInsightCustomerCount(), customers))
                 .callRate(ExecutionCalculations.rate(metrics.getCallCustomerCount(), customers))
                 .contactRate(ExecutionCalculations.rate(s.getContactedCustomerCount(), customers)).build();
@@ -262,19 +199,9 @@ public class ExecutionReportApplicationServiceImpl implements ExecutionReportApp
                 .skillName(relation.getSkillName()).taskCount(metrics.getTaskCount())
                 .recommendedCustomerCount(metrics.getRecommendedCustomerCount()).viewCustomerCount(metrics.getViewCustomerCount())
                 .insightCustomerCount(metrics.getInsightCustomerCount()).callCustomerCount(metrics.getCallCustomerCount())
-                .contactCustomerCount(metrics.getContactCustomerCount()).viewRate(metrics.getViewRate())
+                .viewClickCount(metrics.getViewClickCount()).insightClickCount(metrics.getInsightClickCount())
+                .callClickCount(metrics.getCallClickCount()).contactCustomerCount(metrics.getContactCustomerCount()).viewRate(metrics.getViewRate())
                 .insightRate(metrics.getInsightRate()).callRate(metrics.getCallRate()).contactRate(metrics.getContactRate()).build();
-    }
-
-    @Override
-    public ExecutionBranchRankingsResponse branchRankings(ReportSummaryRequest request) {
-        ReportQuery validated = query(request);
-        ReportBranchRankings rankings = data.branchRankings(validated);
-        return ExecutionBranchRankingsResponse.builder()
-                .topRows(rankings.getTopRows().stream().map(group -> branchRow(group.getRelation(), group.getMetrics()))
-                        .collect(Collectors.toList()))
-                .bottomRows(rankings.getBottomRows().stream().map(group -> branchRow(group.getRelation(), group.getMetrics()))
-                        .collect(Collectors.toList())).build();
     }
 
     private ExecutionBranchRow branchRow(ReportRelation relation, ExecutionMetrics current) {
@@ -299,7 +226,7 @@ public class ExecutionReportApplicationServiceImpl implements ExecutionReportApp
                 () -> data.findOrganization(scopedQuery));
         Future<List<ReportAggregate>> optionsQuery = null;
         try {
-            optionsQuery = queryExecutor.submit(() -> data.aggregateOptions(scopedQuery, ReportDimension.MANAGER_SKILL, false, false));
+            optionsQuery = queryExecutor.submit(() -> data.aggregateOptions(scopedQuery, ReportDimension.MANAGER_SKILL));
             Map<ReportDimension, List<ReportAggregate>> dimensionData = data.aggregateDimensions(scopedQuery,
                     Lists.newArrayList(ReportDimension.TOTAL, ReportDimension.MANAGER), true);
             ReportOrganization organization = queryExecutor.await(organizationQuery);
@@ -338,7 +265,8 @@ public class ExecutionReportApplicationServiceImpl implements ExecutionReportApp
                 .viewCustomerCount(metrics.getViewCustomerCount())
                 .insightCustomerCount(metrics.getInsightCustomerCount())
                 .callCustomerCount(metrics.getCallCustomerCount())
-                .contactCustomerCount(metrics.getContactCustomerCount())
+                .viewClickCount(metrics.getViewClickCount()).insightClickCount(metrics.getInsightClickCount())
+                .callClickCount(metrics.getCallClickCount()).contactCustomerCount(metrics.getContactCustomerCount())
                 .viewRate(metrics.getViewRate()).insightRate(metrics.getInsightRate()).callRate(metrics.getCallRate())
                 .contactRate(metrics.getContactRate()).build();
     }
@@ -380,7 +308,9 @@ public class ExecutionReportApplicationServiceImpl implements ExecutionReportApp
                 .managerCount(summary.getUserCount()).taskCount(summary.getTaskCount())
                 .recommendedCustomerCount(metrics.getRecommendedCustomerCount())
                 .viewCustomerCount(metrics.getViewCustomerCount()).insightCustomerCount(metrics.getInsightCustomerCount())
-                .callCustomerCount(metrics.getCallCustomerCount()).contactCustomerCount(metrics.getContactCustomerCount())
+                .callCustomerCount(metrics.getCallCustomerCount()).viewClickCount(metrics.getViewClickCount())
+                .insightClickCount(metrics.getInsightClickCount()).callClickCount(metrics.getCallClickCount())
+                .contactCustomerCount(metrics.getContactCustomerCount())
                 .viewRate(metrics.getViewRate()).insightRate(metrics.getInsightRate()).callRate(metrics.getCallRate())
                 .contactRate(metrics.getContactRate()).planCount(summary.getPlanCount()).build();
     }

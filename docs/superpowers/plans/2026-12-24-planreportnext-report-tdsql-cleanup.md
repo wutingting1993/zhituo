@@ -4,7 +4,7 @@
 
 **Goal:** Remove obsolete report endpoints and their TDsql query chains while preserving every endpoint and filter query used by PlanReportNext.
 
-**Architecture:** Delete the legacy planning coverage/details/sources and skill participation application paths, plus the replaced standalone attention endpoint. Keep `/filters`, summary, execution APIs and the ClickHouse branch `topRows`/`bottomRows` query. Reduce MyBatis mapper interfaces/XML to the remaining live SQL and update the API contract.
+**Architecture:** Delete the legacy planning coverage/details/sources and skill participation application paths, plus replaced standalone attention and branch rankings endpoints. Keep `/filters`, summary, execution APIs and the ClickHouse branch rankings query embedded in `/execution-branches`. Reduce MyBatis mapper interfaces/XML to the remaining live SQL and update the API contract.
 
 **Tech Stack:** Java, Spring MVC, MyBatis XML, ClickHouse, Markdown.
 
@@ -14,7 +14,7 @@
 
 - `src/main/java/com/cmbchina/adapter/report/web/ReportController.java`: remove obsolete HTTP mappings and injected coverage service.
 - `src/main/java/com/cmbchina/application/report/api/PlanCoverageApplicationService.java`, `src/main/java/com/cmbchina/application/report/service/PlanCoverageApplicationServiceImpl.java`: delete obsolete planning endpoints implementation.
-- `src/main/java/com/cmbchina/application/report/api/ExecutionReportApplicationService.java`, `src/main/java/com/cmbchina/application/report/service/ExecutionReportApplicationServiceImpl.java`: remove skill participation and standalone attention methods and imports; retain `bottomRows` through branch rankings.
+- `src/main/java/com/cmbchina/application/report/api/ExecutionReportApplicationService.java`, `src/main/java/com/cmbchina/application/report/service/ExecutionReportApplicationServiceImpl.java`: remove skill participation, standalone attention, and standalone rankings methods and imports; retain `bottomRows` through `/execution-branches`.
 - `src/main/java/com/cmbchina/domain/report/support/ReportDataSupport.java` and `src/main/java/com/cmbchina/infrastructure/report/supportimpl/ReportDataSupportImpl.java`: remove obsolete legacy read methods and simplify aggregate signatures used by ClickHouse-only callers.
 - `src/main/java/com/cmbchina/infrastructure/report/dao/mapper/LegacyReportMapper.java` and `src/main/resources/mapper/report/LegacyReportMapper.xml`: retain only the filter support queries still used by `/filters` (`filterPlanSkills`, `filterTaskSkills`, `filterLevels`, `filterOrganizations`).
 - `src/main/java/com/cmbchina/infrastructure/report/dao/mapper/ReportStatisticsMapper.java` and `src/main/resources/mapper/report/ReportStatisticsMapper.xml`: retain only global filter skill lookup methods (`filterSkills`, `filterTaskSkills`).
@@ -25,10 +25,10 @@
 
 **Files:** Controller, application interfaces/services and obsolete endpoint DTOs listed above.
 
-- [ ] Remove the five mappings `/plan-coverage`, `/plan-coverage/details`, `/plan-sources`, `/skill-participation`, and `/attention-branches` from `ReportController`.
+- [ ] Remove the six mappings `/plan-coverage`, `/plan-coverage/details`, `/plan-sources`, `/skill-participation`, `/attention-branches`, and `/execution-branch-rankings` from `ReportController`.
 - [ ] Remove the coverage service injection and obsolete method imports.
 - [ ] Remove `PlanCoverageApplicationService` and its implementation.
-- [ ] Remove participation and attention methods from `ExecutionReportApplicationService` and its implementation, including participation-only sorting helpers/constants/imports. Keep execution branch rankings and its bottomRows response.
+- [x] Remove participation, attention, and standalone rankings methods from `ExecutionReportApplicationService` and its implementation, including participation-only sorting helpers/constants/imports. Keep the branch rankings mapper query used by `execution-branches` for topRows and bottomRows.
 - [ ] Search all Java sources for the removed types/methods and delete only orphan DTO/model/PO/converter files confirmed unused.
 - [ ] Run `rg -n 'plan-coverage|plan-sources|skill-participation|attention-branches|participation\(' src/main/java` and inspect that remaining matches are none for removed routes/services.
 

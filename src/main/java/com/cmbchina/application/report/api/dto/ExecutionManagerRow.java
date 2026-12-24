@@ -26,6 +26,9 @@ public class ExecutionManagerRow {
     private long viewCustomerCount;
     private long insightCustomerCount;
     private long callCustomerCount;
+    private long viewClickCount;
+    private long insightClickCount;
+    private long callClickCount;
     private long contactCustomerCount;
     private BigDecimal viewRate;
     private BigDecimal insightRate;

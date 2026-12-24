@@ -12,5 +12,8 @@ public class ExecutionMetrics {
     private long actionCustomerCount;
     private long insightCustomerCount;
     private long callCustomerCount;
+    private long viewClickCount;
+    private long insightClickCount;
+    private long callClickCount;
 
 }
