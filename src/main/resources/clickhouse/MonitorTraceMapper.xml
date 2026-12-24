@@ -43,6 +43,9 @@
     <sql id="engineBatchCall">
         entrypoint IN <include refid="engineBatchPaths"/> AND event_phase IN ('START', 'FINISH')
     </sql>
+    <sql id="batchCallMillis">
+        if(event_phase = 'FINISH' AND latency_scope = 'HTTP', elapsed_millis, NULL)
+    </sql>
     <sql id="batchTimelineEvent">
         (<include refid="engineBatchCall"/> OR event_phase IN ('RULE_LOOKUP_FAILED', 'RULE_PARSE_FAILED'))
     </sql>
@@ -157,6 +160,7 @@
         </where>
     </sql>
     <sql id="filteredChains">
+        <bind name="filterBatchElapsed" value="minBatchElapsedMillis != null"/>
         FROM (<include refid="com.cmbchina.infrastructure.monitor.dao.mapper.ChainStatisticsMapper.chains"/>) AS roots
         <where>
             <if test="batchId != null">AND batch_id = #{batchId}</if>
@@ -265,7 +269,7 @@
             FROM (
                 SELECT batch_id, trace_id, event_id, occurred_at, 'HTTP' AS kind, event_phase AS phase,
                     ifNull(attempt_id, '') AS call_key, '' AS api, '' AS cache, ifNull(error_message, '') AS message,
-                    if(event_phase = 'FINISH' AND latency_scope = 'HTTP', elapsed_millis, NULL) AS millis
+                    <include refid="batchCallMillis"/> AS millis
                 FROM LQ13_DataGovernance.interface_monitor_batch_event_all FINAL
                 WHERE <include refid="pageWindows"/> AND <include refid="engineBatchCall"/>
                 UNION ALL

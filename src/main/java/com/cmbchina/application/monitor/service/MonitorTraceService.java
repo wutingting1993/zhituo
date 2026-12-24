@@ -357,21 +357,20 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
         }
     }
 
-    private Long minElapsedMillis(Query query) {
-        BigDecimal seconds = query.getMinElapsedSeconds();
+    private Long minElapsedMillis(boolean chainMode, BigDecimal seconds, String label) {
         if (seconds == null) {
             return null;
         }
-        if (!query.isChainMode()) {
-            throw invalid("总耗时下限仅支持链路模式");
+        if (!chainMode) {
+            throw invalid(label + "仅支持链路模式");
         }
         if (seconds.signum() < 0 || seconds.scale() > 0) {
-            throw invalid("总耗时下限必须为非负整数秒");
+            throw invalid(label + "必须为非负整数秒");
         }
         try {
             return seconds.scaleByPowerOfTen(MILLIS_SCALE).longValueExact();
         } catch (ArithmeticException error) {
-            throw new BusinessException(ResponseEnum.VALIDATION_ERROR.getCode(), "总耗时下限超出范围", error);
+            throw new BusinessException(ResponseEnum.VALIDATION_ERROR.getCode(), label + "超出范围", error);
         }
     }
 
@@ -389,10 +388,12 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
         }
         validateSelections(query.getStatuses(), STATUSES, "请求状态无效");
         validateDataType(query);
-        query.setMinElapsedMillis(minElapsedMillis(query));
+        query.setMinElapsedMillis(minElapsedMillis(query.isChainMode(), query.getMinElapsedSeconds(), "总耗时下限"));
+        query.setMinBatchElapsedMillis(minElapsedMillis(query.isChainMode(), query.getMinBatchElapsedSeconds(), "批量耗时下限"));
         validateSelections(query.getCacheStatuses(), CACHE_STATUSES, "缓存结果无效");
         query.setPageNumber(pageNumber);
         query.setPageSize(limit);
+        query.setFinishWindowMinutes(finishWindowMinutes);
         query.setEventsUntil(TIME.format(end.plusMinutes(finishWindowMinutes)));
         query.setTraceId(term(query.getTraceId()));
         query.setBatchId(term(query.getBatchId()));

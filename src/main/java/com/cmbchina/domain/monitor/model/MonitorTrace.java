@@ -32,6 +32,7 @@ public final class MonitorTrace {
         private List<String> statuses;
         private String dataType;
         private BigDecimal minElapsedSeconds;
+        private BigDecimal minBatchElapsedSeconds;
         private List<String> cacheStatuses;
         private String expert;
         private String expertId;
@@ -50,6 +51,10 @@ public final class MonitorTrace {
         private List<String> interfaceIds;
         @JsonIgnore
         private Long minElapsedMillis;
+        @JsonIgnore
+        private Long minBatchElapsedMillis;
+        @JsonIgnore
+        private long finishWindowMinutes;
         @JsonIgnore
         private String eventsUntil;
         @JsonIgnore

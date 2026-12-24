@@ -348,6 +348,7 @@ summary 和 points 的每项均返回下表字段，计数为非负 int64。buck
 | workflowId | string | 可选，仅 chainMode 为 true 时参与筛选，精确匹配链路内 WORKFLOW 事件的 nodeId，排除模块；其他模式忽略 |
 | dataType | string 或 null | 仅链路模式支持，省略或 null 查全部，PROD 为正式，DEBUG 为调试。非法值或非链路模式传非空值返回 10000 |
 | minElapsedSeconds | integer 或 null | 可选，仅 `chainMode=true` 时可设。总耗时下限为非负整数秒。省略或 null 不限制耗时。非链路模式传非空值、负数、小数或换算为毫秒后超出 int64 范围时返回 10000 |
+| minBatchElapsedSeconds | integer 或 null | 可选，仅 `chainMode=true` 时可设。批量耗时下限为非负整数秒。省略或 null 不限制批量耗时。非链路模式传非空值、负数、小数或换算为毫秒后超出 int64 范围时返回 10000 |
 | unattributedOnly | boolean | 可选，默认 false。为 true 时仅查询未归属链路（专家 ID 为空），与 `expert`、`expertId` 互斥；冲突返回 10000 |
 | keyword | string | 可选，按字面子串匹配请求体、响应体、请求头名称或值、响应头名称或值，忽略英文大小写 |
 | statuses | string[] | 可选，空数组或 null 查询全部状态。多值之间为或关系，可选 `SUCCESS`、`PARTIAL_FAILURE`、`FAILURE`、`CANCELLED`、`PENDING`，最多 5 项 |
@@ -355,7 +356,11 @@ summary 和 points 的每项均返回下表字段，计数为非负 int64。buck
 | pageNumber | integer | 可选，默认 1，最小 1。超出末页时返回最后一页 |
 | pageSize | integer | 可选，默认 10，范围 1–100 |
 
-总耗时筛选在计数和分页前执行，与其他条件取交集。指定下限时仅匹配 `timeRange.elapsedMillis >= minElapsedSeconds × 1000` 的链路。下限为 0 时保留 0 毫秒链路。没有有效总耗时的链路不匹配任何下限。批量耗时 `batchElapsedMillis` 不参与比较。
+两个耗时条件均在计数和分页前执行，与其他条件取交集。总耗时按 `timeRange.elapsedMillis >= minElapsedSeconds × 1000` 比较，批量耗时按 `batchElapsedMillis >= minBatchElapsedSeconds × 1000` 比较。指定下限时排除对应耗时为空的链路，下限为 0 时保留实际耗时为 0 毫秒的链路。
+
+批量耗时按同一 `traceId + batchId` 从链路入口开始统计，截止到入口时间加配置的终态窗口（不含截止时刻）。仅累计上述接口引擎批量入口中 `latency_scope=HTTP` 且耗时非空的 FINISH。同一 `attempt_id` 按发生时间、事件 ID 取首个有效值，无调用标识的历史终态逐条累加。并行调用仍累加。
+
+组合查询示例 `{"chainMode":true,"startTime":"2026-12-15 16:54:00.000","endTime":"2026-12-15 16:56:00.000","minBatchElapsedSeconds":4,"minElapsedSeconds":12}`。响应项片段为 `{"batchElapsedMillis":4850,"timeRange":{"startedAt":"2026-12-15 16:54:57.000","endedAt":"2026-12-15 16:55:09.000","elapsedMillis":12000}}`。批量耗时下限改为 5 时该项不再匹配。
 
 查询至少 12 秒的链路示例 `{"chainMode":true,"startTime":"2026-12-15 16:54:00.000","endTime":"2026-12-15 16:56:00.000","minElapsedSeconds":12}`。响应结构不变，命中项片段为 `{"timeRange":{"startedAt":"2026-12-15 16:54:57.000","endedAt":"2026-12-15 16:55:09.000","elapsedMillis":12000}}`。下限改为 13 时该项不再匹配。
 
