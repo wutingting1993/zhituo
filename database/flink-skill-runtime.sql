@@ -16,7 +16,7 @@ WITH calls AS (
  FROM workflow_kafka
  UNION ALL
  SELECT moduleEventId, traceId, batchId, attemptId, CAST(NULL AS STRING), agentId, agentVersion,
-        bbkId, sapId, channel, 'MODULE', moduleKey, moduleName, 'PLAN',
+        bbkId, sapId, channel, 'WORKFLOW', moduleKey, moduleName, 'MODULE',
         moduleStart, moduleEnd, moduleMillis, moduleInput, moduleOutput, moduleOutcome,
         moduleCache, '', CAST(NULL AS STRING), CAST(NULL AS STRING)
  FROM workflow_kafka CROSS JOIN UNNEST(modules) AS m(moduleEventId,moduleKey,moduleName,moduleStart,

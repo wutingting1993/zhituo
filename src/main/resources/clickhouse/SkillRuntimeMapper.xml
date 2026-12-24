@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.cmbchina.infrastructure.monitor.dao.mapper.SkillRuntimeMapper">
-    <!-- 入口才有工作流类型，模块复用所属调用的 attempt_id。 -->
+    <!-- 模块复用工作流的 attempt_id，按任务类型分组。 -->
     <sql id="calls">
-        SELECT trace_id, agent_id, sap_id, batch_id, attempt_id, node_id, metric_scope,
-            any(node_name) AS title, any(bbk_id) AS branch, max(task_type) AS typ,
+        SELECT trace_id, agent_id, sap_id, batch_id, attempt_id, node_id, task_type AS typ,
+            any(node_name) AS title, any(bbk_id) AS branch,
             any(parent_attempt_id) AS parent_id,
             min(started_at) AS began, maxIf(toNullable(occurred_at), event_phase='FINISH') AS stopped,
             argMaxIf(outcome, tuple(occurred_at,event_id), event_phase='FINISH') AS result,
@@ -16,14 +16,14 @@
             count(tokens) AS coverage
         FROM LQ13_DataGovernance.interface_monitor_event_all FINAL
         WHERE <include refid="com.cmbchina.infrastructure.monitor.dao.mapper.ChainStatisticsMapper.period"/>
-            AND metric_scope IN ('WORKFLOW','MODULE') AND source='RMASSIST'
-            AND (metric_scope='WORKFLOW' OR notEmpty(ifNull(node_id,'')))
+            AND metric_scope='WORKFLOW' AND source='RMASSIST'
+            AND (task_type != 'MODULE' OR notEmpty(ifNull(node_id,'')))
             AND notEmpty(agent_id) AND notEmpty(ifNull(sap_id,'')) AND notEmpty(ifNull(attempt_id,''))
             <if test="agentId != null">AND agent_id=#{agentId}</if>
             <if test="traceId != null">AND trace_id=#{traceId}</if>
             <if test="batchId != null">AND batch_id=#{batchId}</if>
             <if test="sapId != null">AND sap_id=#{sapId}</if>
-        GROUP BY trace_id, agent_id, sap_id, batch_id, attempt_id, node_id, metric_scope
+        GROUP BY trace_id, agent_id, sap_id, batch_id, attempt_id, node_id, task_type
     </sql>
     <sql id="tasks">
         SELECT trace_id, agent_id, sap_id, batch_id, kind, branch_id, entry_id, parent_id_final, final_status,
@@ -31,8 +31,8 @@
             if(kind='PLAN' AND NOT report_hit, module_ms, root_ms) AS ms
             <if test="view == 'MODULE' or view == 'DETAIL'">, records</if>
         FROM (
-            WITH metric_scope='WORKFLOW' AND typ IN ('LIST','PLAN') AS root,
-                metric_scope='MODULE' AS part, tuple(ifNull(stopped,began),attempt_id) AS ordering
+            WITH typ IN ('LIST','PLAN') AS root,
+                typ='MODULE' AS part, tuple(ifNull(stopped,began),attempt_id) AS ordering
             SELECT trace_id, agent_id, sap_id, batch_id,
                 minIf(began,root) AS req, maxIf(stopped,root) AS done,
                 argMaxIf(typ,ordering,root) AS kind, argMaxIf(branch,ordering,root) AS branch_id,
@@ -115,7 +115,7 @@
                     <otherwise>ORDER BY req DESC</otherwise>
                 </choose>
                 ,trace_id,agent_id,sap_id,batch_id
-                <choose><when test="view == 'SLOW'">LIMIT 5</when><otherwise>LIMIT #{offset},21</otherwise></choose>
+                <choose><when test="view == 'SLOW'">LIMIT 8</when><otherwise>LIMIT #{offset},21</otherwise></choose>
             </otherwise>
         </choose>
     </select>

@@ -50,9 +50,9 @@ demo-batch-101
 | `trace_id` | `Nullable(String)` | 上游 Trace ID | 本方案必填。继承上游上下文。 | `demo-trace-01` |
 | `attempt_id` | `Nullable(String)` | 本次节点执行 ID | 工作流、下游服务和下游请求必填。`START`、`FINISH` 和正文行共用。引擎内部 `EXECUTION` 在详情统一映射 `execution_id` 为 `attemptId`。 | `demo-wf-attempt-01` |
 | `parent_attempt_id` | `Nullable(String)` | 父节点的执行 ID | 新增列。子节点的开始、结束填同一个父 ID，入口工作流或旧数据可为 `NULL`。 | `demo-wf-child-01` |
-| `task_type` | `LowCardinality(String)` | LIST、PLAN、空字符串 | 名单与方案入口写类型，模块为 PLAN，普通内部工作流留空。 | PLAN |
+| `task_type` | `LowCardinality(String)` | LIST、PLAN、MODULE、空字符串 | 名单入口写 LIST，方案入口写 PLAN，模块写 MODULE，普通内部工作流留空。 | PLAN |
 | `tokens` | `Nullable(UInt64)` | 非负整数 | START 输入、FINISH 输出，未采集为空。 | 120 |
-| `metric_scope` | `LowCardinality(String)` | `WORKFLOW`、`SERVICE`、`MODULE`、`EXECUTION`、`DOWNSTREAM` | 分别表示工作流、下游服务、技能模块、配置接口执行和实际下游 HTTP 请求。历史行可能为 `UPSTREAM`，消费时按 `DOWNSTREAM` 处理。 | `WORKFLOW` |
+| `metric_scope` | `LowCardinality(String)` | `WORKFLOW`、`SERVICE`、`EXECUTION`、`DOWNSTREAM` | 分别表示工作流（含模块）、下游服务、配置接口执行和实际下游 HTTP 请求。历史行可能为 `UPSTREAM`，消费时按 `DOWNSTREAM` 处理。 | `WORKFLOW` |
 | `event_phase` | `LowCardinality(String)` | `START`、`FINISH` | 必填。实际开始或执行终态。 | `START` |
 | `started_at` | `DateTime64(3, 'Asia/Shanghai')` | 北京时间，毫秒精度 | 必填。同一次调用的开始、结束事件都填实际开始时间。 | `2026-12-15 23:59:58.100` |
 | `outcome` | `LowCardinality(String)` | `SUCCESS`、`FAILURE`、`CANCELLED`、技能入口 `EMPTY`、`SKIPPED`、空字符串 | `START` 填空字符串，`FINISH` 填实际结果。 | `FAILURE` |
