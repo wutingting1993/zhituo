@@ -115,7 +115,7 @@
                     <otherwise>ORDER BY req DESC</otherwise>
                 </choose>
                 ,trace_id,agent_id,sap_id,batch_id
-                <choose><when test="view == 'SLOW'">LIMIT 5</when><otherwise>LIMIT #{offset},21</otherwise></choose>
+                <choose><when test="view == 'SLOW'">LIMIT 8</when><otherwise>LIMIT #{offset},21</otherwise></choose>
             </otherwise>
         </choose>
     </select>
