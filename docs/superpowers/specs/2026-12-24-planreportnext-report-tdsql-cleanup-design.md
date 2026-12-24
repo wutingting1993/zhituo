@@ -8,9 +8,9 @@
 
 ## 设计
 
-- 移除 `/plan-coverage`、`/plan-coverage/details`、`/plan-sources` 和 `/skill-participation` HTTP 路由，以及相应应用服务、请求/响应 DTO、领域支持方法和仅供这些接口使用的查询转换代码。
+- 移除 `/plan-coverage`、`/plan-coverage/details`、`/plan-sources`、`/skill-participation` 和 `/attention-branches` HTTP 路由，以及相应应用服务、请求/响应 DTO、领域支持方法和仅供这些接口使用的查询转换代码。
 - 从 `LegacyReportMapper` 和 `ReportStatisticsMapper` 删除只服务旧规划/参与度接口的 TDSql 方法及 XML SQL；保留 `/filters` 仍使用的机构、等级、技能查询方法。
-- 保留当前页面使用的 `/filters`、`/summary`、执行概览、支行执行及下钻、执行走势和导出功能。保留 `/attention-branches`，它不属于 TDSql 查询链；保留 ClickHouse Mapper 和当前任务数、点击次数口径。
+- 保留当前页面使用的 `/filters`、`/summary`、执行概览、支行执行及下钻、执行走势和导出功能。需关注榜由 `/execution-branches` 的 `bottomRows` 返回，因此移除独立 `/attention-branches` 路由和其重复的 ClickHouse 聚合服务方法，但保留 `bottomRows` 查询。保留 ClickHouse Mapper 和当前任务数、点击次数口径。
 - 更新 `docs/report-api.md`，移除已删除接口的契约说明和仅用于这些接口的历史内容；不改旧版前端备份和非报表模块。
 
 ## 验收
@@ -21,4 +21,4 @@
 
 ## 范围边界
 
-本次不迁移 `/filters` 到 ClickHouse，不删除其 TDSql 查询；不改 `/attention-branches`；不清理 ClickHouse 查询；不修改 PlanReportNext 页面或旧版 PlanReport 备份。
+本次不迁移 `/filters` 到 ClickHouse，不删除其 TDSql 查询；不删除 `/execution-branches` 的 `bottomRows`；不清理其他 ClickHouse 查询；不修改 PlanReportNext 页面或旧版 PlanReport 备份。
