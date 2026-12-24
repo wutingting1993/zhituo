@@ -24,7 +24,7 @@
 
 ## 统计实现说明
 
-PlanReportNext 页面展示的数据接口 `/reports/summary`、`/reports/execution-overview`、`/reports/execution-branches`（含查看率 TOP10 和需关注支行）、`/reports/execution-branch-rankings`、`/reports/attention-branches`、`/reports/execution-branches/managers`、`/reports/execution-branches/skills`、`/reports/execution-trend` 由 `ReportClickHouseMapper` 查询 ClickHouse 分布式表 `zhituo_skill_detail_all FINAL`。查询按请求日期及分行、支行、等级、技能条件过滤，在各响应粒度独立精确去重；总计不累加分组去重值。`/reports/filters` 的分行、支行、技能和等级候选项仍由现有 TDsql/MySQL Mapper 查询。旧 `ReportStatisticsMapper` 与 `LegacyReportMapper` 文件保留，规划及其他既有查询继续沿用其原实现。
+PlanReportNext 页面展示的数据接口 `/reports/summary`、`/reports/execution-overview`、`/reports/execution-branches`（含查看率 TOP10 和需关注支行）、`/reports/execution-branch-rankings`、`/reports/attention-branches`、`/reports/execution-branches/managers`、`/reports/execution-branches/skills`、`/reports/execution-export`、`/reports/execution-trend` 由 `ReportClickHouseMapper` 查询 ClickHouse 分布式表 `zhituo_skill_detail_all FINAL`。查询按请求日期及分行、支行、等级、技能条件过滤，在各响应粒度独立精确去重；总计不累加分组去重值。`/reports/filters` 的分行、支行、技能和等级候选项仍由现有 TDsql/MySQL Mapper 查询。旧 `ReportStatisticsMapper` 与 `LegacyReportMapper` 文件保留，规划及其他既有查询继续沿用其原实现。
 
 | 接口 | CK Mapper 查询 |
 | --- | --- |
@@ -35,6 +35,7 @@ PlanReportNext 页面展示的数据接口 `/reports/summary`、`/reports/execut
 | `POST /reports/attention-branches` | `aggregateStats(BRANCH)` |
 | `POST /reports/execution-branches/managers` | `aggregateStats(TOTAL, MANAGER)`、`aggregateOptions(MANAGER_SKILL)`、`organization` |
 | `POST /reports/execution-branches/skills` | `aggregateStats(TOTAL, SKILL)`、`organization` |
+| `POST /reports/execution-export` | 一次请求内并行执行 `aggregateStats(BRANCH, EXPORT_SKILL, EXPORT_MANAGER, EXPORT_MANAGER_SKILL)`；全部数据直接从 ClickHouse 聚合，不逐支行调用下钻接口 |
 | `POST /reports/execution-trend` | `aggregateStats(DAY)` |
 | `POST /reports/filters` | 保持原有候选项 Mapper 查询，不调用 ClickHouse |
 
@@ -623,7 +624,7 @@ filters使用bbkId和orgId联动技能，两者同时传时取交集，支持仅
 **规则**：先在数据库按完整筛选聚合支行计数，再数据库排序并LIMIT/OFFSET分页，不在Java内全量排序或截页。七个约定字段支持升降序，默认查看率倒序。null比率在两种方向中均排最后；查看率同值时先按推荐客户数倒序，再按分行编号、支行编号升序，与排行榜保持一致；其他排序字段同值时按分行编号、支行编号升序。机构均值、差值和颜色状态不再返回。
 
 
-分页总数、当前页与可选高低榜从同一条SQL的支行聚合CTE读取；计数通过META行返回，空结果或请求页越界仍返回total，不触发补总数查询，不自动改写请求页码。数量及率值口径不变；率按高精度DECIMAL商排序，展示百分比仍由后端计算并保留两位。前端筛选、排序、刷新或每页条数改变均回第一页；Excel导出在点击时逐页拉取全部支行结果。
+分页总数、当前页与可选高低榜从同一条SQL的支行聚合CTE读取；计数通过META行返回，空结果或请求页越界仍返回total，不触发补总数查询，不自动改写请求页码。数量及率值口径不变；率按高精度DECIMAL商排序，展示百分比仍由后端计算并保留两位。前端筛选、排序、刷新或每页条数改变均回第一页；Excel导出仅调用execution-export批量取数，不调用支行分页及下钻接口。
 
 ### 3.6.1 支行查看率高低榜
 
@@ -1261,3 +1262,37 @@ curl -X POST 'http://localhost:8080/api/v1/reports/execution-branches/skills' \
 ## 2026-12-15 排行榜统一筛选与合并查询
 
 新页面首次加载、筛选变化、重置或刷新使用POST /api/v1/reports/execution-branches，传includeRankings=true。Mapper的branchView只声明一次不可合并的GROUP BY支行聚合CTE，当前页、高低榜和总数均引用该结果，最多返回pageSize+21条内部记录（含1条总数记录及最多20条榜单记录）。页面得到的是分别组装的rows、topRows、bottomRows，不将总数记录暴露到业务数组。翻页、变更条数或排序且筛选范围已成功加载榜单时，includeRankings=false，仅获取当前页和总数。所有原有排序、分页校验及统一错误码不变。
+
+
+## 执行视角批量导出
+
+POST /api/v1/reports/execution-export。成功为HTTP 200、code=200、success=true；失败沿用统一错误码，参数错误为10000。请求复用ReportSummaryRequest，日期必填，日期倒置、非法日期、多个技能等校验与execution-overview相同；不接收pageNo/pageSize或下钻scope参数。
+
+请求示例：
+```json
+{"startDate":"2026-12-01","endDate":"2026-12-22","bbkId":"D1","skillIds":[]}
+```
+
+| 请求字段 | 类型 | 必填/可空 | 说明 |
+| --- | --- | --- | --- |
+| startDate/endDate | string(date) | 必填，不可空 | 闭区间执行日期 |
+| bbkId/orgId/level | string | 可选，可空 | 分行、支行、等级；空字符串视为未传 |
+| skillIds | string[] | 可选，可空 | 零或一个技能编号 |
+
+响应data包含四个非空数组，无数据为[]，任一聚合查询失败不返回部分结果。固定执行四次CK聚合，均查询zhituo_skill_detail_all FINAL并套用相同过滤；不会按支行数量增加查询。四个粒度分别为分行+支行、分行+支行+技能、分行+支行+工号、分行+支行+工号+技能；各粒度独立精确去重，不能用细粒度累加替代汇总。
+
+| 响应数组 | 行字段及类型 |
+| --- | --- |
+| data.branches | 与3.6的rows一致 |
+| data.skills | 与3.8的rows一致，增加可空string bbkId/bbkName/orgId/orgName |
+| data.managers | 与3.7的rows一致，增加可空string bbkId/bbkName/orgId/orgName；skills为当前经理所在支行的技能列表 |
+| data.managerSkills | 可空string bbkId/bbkName/orgId/orgName/sapId/userName/level/skillId/skillName；非空int64 taskCount/recommendedCustomerCount/viewCustomerCount/insightCustomerCount/callCustomerCount/contactCustomerCount；可空number viewRate/insightRate/callRate/contactRate |
+
+上述数量无数据为0；率为行为客户数÷推荐客户数×100，保留两位，分母为0返回null。客户经理技能行使用经理与技能组合的独立计数，不复制经理汇总。行为字段使用CK click_type=plan/insight/phone，接触使用contact_cust_uid。新增机构字段也随原经理/技能下钻rows返回，原字段含义不变。
+
+成功响应示例：
+```json
+{"code":200,"message":"成功","success":true,"data":{"branches":[],"skills":[],"managers":[],"managerSkills":[]}}
+```
+
+前端仅一次请求获取上述数据并生成四个sheet；不再使用分页批大小200，不受表格当前页影响。目标CK的执行计划、内存和大范围耗时尚需部署环境验证。

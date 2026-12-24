@@ -8,6 +8,8 @@ import com.cmbchina.application.report.api.dto.SkillParticipationResponse;
 import com.cmbchina.application.report.api.dto.AttentionBranchRow;
 import com.cmbchina.application.report.api.dto.AttentionBranchesResponse;
 import com.cmbchina.application.report.api.dto.ExecutionBranchRow;
+import com.cmbchina.application.report.api.dto.ExecutionExportResponse;
+import com.cmbchina.application.report.api.dto.ExecutionManagerSkillRow;
 import com.cmbchina.application.report.api.dto.ExecutionBranchesRequest;
 import com.cmbchina.application.report.api.dto.ExecutionBranchesResponse;
 import com.cmbchina.application.report.api.dto.ExecutionBranchRankingsResponse;
@@ -231,6 +233,40 @@ public class ExecutionReportApplicationServiceImpl implements ExecutionReportApp
     }
 
     @Override
+    public ExecutionExportResponse export(ReportSummaryRequest request) {
+        Map<ReportDimension, List<ReportAggregate>> groups = data.aggregateDimensions(query(request),
+                Lists.newArrayList(ReportDimension.BRANCH, ReportDimension.EXPORT_SKILL, ReportDimension.EXPORT_MANAGER,
+                        ReportDimension.EXPORT_MANAGER_SKILL), false);
+        Map<String, List<ExecutionSkillOption>> options = groups.get(ReportDimension.EXPORT_MANAGER_SKILL).stream()
+                .collect(Collectors.groupingBy(ReportAggregate::getKey, Collectors.mapping(skill -> ExecutionSkillOption.builder()
+                        .skillId(skill.getRelation().getSkillId()).skillName(skill.getRelation().getSkillName()).build(),
+                        Collectors.toList())));
+        List<ExecutionManagerRow> managers = groups.get(ReportDimension.EXPORT_MANAGER).stream()
+                .map(group -> managerRow(group, options.getOrDefault(group.getKey(), Lists.newArrayList())))
+                .collect(Collectors.toList());
+        List<ExecutionManagerSkillRow> managerSkills = groups.get(ReportDimension.EXPORT_MANAGER_SKILL).stream()
+                .map(group -> managerSkillRow(group)).collect(Collectors.toList());
+        return ExecutionExportResponse.builder()
+                .branches(groups.get(ReportDimension.BRANCH).stream()
+                        .map(group -> branchRow(group.getRelation(), group.getMetrics())).collect(Collectors.toList()))
+                .skills(groups.get(ReportDimension.EXPORT_SKILL).stream().map(this::skillRow).collect(Collectors.toList()))
+                .managers(managers).managerSkills(managerSkills).build();
+    }
+
+    private ExecutionManagerSkillRow managerSkillRow(ReportAggregate group) {
+        ReportRelation relation = group.getRelation();
+        ExecutionMetricsResponse metrics = response(group.getMetrics());
+        return ExecutionManagerSkillRow.builder().bbkId(relation.getBbkId()).bbkName(relation.getBbkName())
+                .orgId(relation.getOrgId()).orgName(relation.getOrgName()).sapId(relation.getSapId())
+                .userName(relation.getUserName()).level(relation.getLevel()).skillId(relation.getSkillId())
+                .skillName(relation.getSkillName()).taskCount(metrics.getTaskCount())
+                .recommendedCustomerCount(metrics.getRecommendedCustomerCount()).viewCustomerCount(metrics.getViewCustomerCount())
+                .insightCustomerCount(metrics.getInsightCustomerCount()).callCustomerCount(metrics.getCallCustomerCount())
+                .contactCustomerCount(metrics.getContactCustomerCount()).viewRate(metrics.getViewRate())
+                .insightRate(metrics.getInsightRate()).callRate(metrics.getCallRate()).contactRate(metrics.getContactRate()).build();
+    }
+
+    @Override
     public ExecutionBranchRankingsResponse branchRankings(ReportSummaryRequest request) {
         ReportQuery validated = query(request);
         ReportBranchRankings rankings = data.branchRankings(validated);
@@ -295,7 +331,8 @@ public class ExecutionReportApplicationServiceImpl implements ExecutionReportApp
     private ExecutionManagerRow managerRow(ReportAggregate group, List<ExecutionSkillOption> skills) {
         ReportRelation first = group.getRelation();
         ExecutionMetricsResponse metrics = response(group.getMetrics());
-        return ExecutionManagerRow.builder().sapId(first.getSapId()).userName(first.getUserName()).level(first.getLevel()).skills(skills)
+        return ExecutionManagerRow.builder().bbkId(first.getBbkId()).bbkName(first.getBbkName()).orgId(first.getOrgId())
+                .orgName(first.getOrgName()).sapId(first.getSapId()).userName(first.getUserName()).level(first.getLevel()).skills(skills)
                 .taskCount(metrics.getTaskCount())
                 .recommendedCustomerCount(metrics.getRecommendedCustomerCount())
                 .viewCustomerCount(metrics.getViewCustomerCount())
@@ -338,7 +375,8 @@ public class ExecutionReportApplicationServiceImpl implements ExecutionReportApp
         ReportRelation first = group.getRelation();
         ReportStatistics summary = group.getMetrics().getStatistics();
         ExecutionMetricsResponse metrics = response(group.getMetrics());
-        return ExecutionSkillRow.builder().skillId(first.getSkillId()).skillName(first.getSkillName())
+        return ExecutionSkillRow.builder().bbkId(first.getBbkId()).bbkName(first.getBbkName()).orgId(first.getOrgId())
+                .orgName(first.getOrgName()).skillId(first.getSkillId()).skillName(first.getSkillName())
                 .managerCount(summary.getUserCount()).taskCount(summary.getTaskCount())
                 .recommendedCustomerCount(metrics.getRecommendedCustomerCount())
                 .viewCustomerCount(metrics.getViewCustomerCount()).insightCustomerCount(metrics.getInsightCustomerCount())

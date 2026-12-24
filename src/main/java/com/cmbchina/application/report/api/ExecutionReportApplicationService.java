@@ -11,6 +11,7 @@ import com.cmbchina.application.report.api.dto.ExecutionTrendResponse;
 import com.cmbchina.application.report.api.dto.SkillParticipationRequest;
 import com.cmbchina.application.report.api.dto.SkillParticipationResponse;
 import com.cmbchina.application.report.api.dto.AttentionBranchesResponse;
+import com.cmbchina.application.report.api.dto.ExecutionExportResponse;
 /** 执行视角报表用例。 */
 public interface ExecutionReportApplicationService {
     /** 获取所选区间每日执行走势。 */
@@ -36,4 +37,7 @@ public interface ExecutionReportApplicationService {
 
     /** 获取支行技能明细。 */
     ExecutionSkillDetailsResponse skills(ExecutionDetailsRequest request);
+
+    /** 获取执行视角 Excel 导出的四种聚合粒度。 */
+    ExecutionExportResponse export(ReportSummaryRequest request);
 }

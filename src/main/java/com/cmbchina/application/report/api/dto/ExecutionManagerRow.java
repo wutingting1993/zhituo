@@ -12,6 +12,10 @@ import com.google.common.collect.Lists;
 @Setter
 @Builder
 public class ExecutionManagerRow {
+    private String bbkId;
+    private String bbkName;
+    private String orgId;
+    private String orgName;
     private String sapId;
     private String userName;
     private String level;

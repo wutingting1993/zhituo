@@ -9,6 +9,10 @@ import java.math.BigDecimal;
 @Setter
 @Builder
 public class ExecutionSkillRow {
+    private String bbkId;
+    private String bbkName;
+    private String orgId;
+    private String orgName;
     private String skillId;
     private String skillName;
     private long managerCount;

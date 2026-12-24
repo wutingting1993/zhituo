@@ -11,6 +11,7 @@ import com.cmbchina.application.report.api.dto.ExecutionDetailsRequest;
 import com.cmbchina.application.report.api.dto.ExecutionManagerDetailsResponse;
 import com.cmbchina.application.report.api.dto.ExecutionOverviewResponse;
 import com.cmbchina.application.report.api.dto.ExecutionSkillDetailsResponse;
+import com.cmbchina.application.report.api.dto.ExecutionExportResponse;
 import com.cmbchina.application.report.api.PlanCoverageApplicationService;
 import com.cmbchina.application.report.api.dto.PlanCoverageResponse;
 import com.cmbchina.application.report.api.dto.PlanDetailsRequest;
@@ -87,6 +88,12 @@ public class ReportController {
     @PostMapping("/execution-branches/skills")
     public Result<ExecutionSkillDetailsResponse> executionSkills(@Valid @RequestBody ExecutionDetailsRequest request) {
         return Result.success(execution.skills(request));
+    }
+
+    /** 批量获取执行视角 Excel 导出数据。 */
+    @PostMapping("/execution-export")
+    public Result<ExecutionExportResponse> executionExport(@Valid @RequestBody ReportSummaryRequest request) {
+        return Result.success(execution.export(request));
     }
 
     /** 获取规划来源结构排名分行。 */

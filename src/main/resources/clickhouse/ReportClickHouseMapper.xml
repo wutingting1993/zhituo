@@ -18,6 +18,9 @@
       <when test="dimension.name() == 'SKILL'">zhituo_skill_detail_all.skill_id AS `key`, '' AS second_key</when>
       <when test="dimension.name() == 'PLAN'">zhituo_skill_detail_all.plan_id AS `key`, '' AS second_key</when>
       <when test="dimension.name() == 'PLAN_SKILL'">zhituo_skill_detail_all.plan_id AS `key`, zhituo_skill_detail_all.skill_id AS second_key</when>
+      <when test="dimension.name() == 'EXPORT_SKILL'">toString(tuple(zhituo_skill_detail_all.first_bbk_id, zhituo_skill_detail_all.org_id, zhituo_skill_detail_all.skill_id)) AS `key`, '' AS second_key</when>
+      <when test="dimension.name() == 'EXPORT_MANAGER'">toString(tuple(zhituo_skill_detail_all.first_bbk_id, zhituo_skill_detail_all.org_id, zhituo_skill_detail_all.sap_id)) AS `key`, '' AS second_key</when>
+      <when test="dimension.name() == 'EXPORT_MANAGER_SKILL'">toString(tuple(zhituo_skill_detail_all.first_bbk_id, zhituo_skill_detail_all.org_id, zhituo_skill_detail_all.sap_id)) AS `key`, zhituo_skill_detail_all.skill_id AS second_key</when>
       <otherwise>'TOTAL' AS `key`, '' AS second_key</otherwise>
     </choose>
   </sql>
@@ -31,6 +34,9 @@
       <when test="dimension.name() == 'SKILL'">zhituo_skill_detail_all.skill_id</when>
       <when test="dimension.name() == 'PLAN'">zhituo_skill_detail_all.plan_id</when>
       <when test="dimension.name() == 'PLAN_SKILL'">zhituo_skill_detail_all.plan_id, zhituo_skill_detail_all.skill_id</when>
+      <when test="dimension.name() == 'EXPORT_SKILL'">zhituo_skill_detail_all.first_bbk_id, zhituo_skill_detail_all.org_id, zhituo_skill_detail_all.skill_id</when>
+      <when test="dimension.name() == 'EXPORT_MANAGER'">zhituo_skill_detail_all.first_bbk_id, zhituo_skill_detail_all.org_id, zhituo_skill_detail_all.sap_id</when>
+      <when test="dimension.name() == 'EXPORT_MANAGER_SKILL'">zhituo_skill_detail_all.first_bbk_id, zhituo_skill_detail_all.org_id, zhituo_skill_detail_all.sap_id, zhituo_skill_detail_all.skill_id</when>
       <otherwise>tuple()</otherwise>
     </choose>
   </sql>
