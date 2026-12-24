@@ -61,8 +61,8 @@ demo-batch-101
 | `http_status` | `Nullable(UInt16)` | 实际收到的 HTTP 状态码 | 有 HTTP 响应时填写，其余填 `NULL`。HTTP 状态与业务结果分别记录。 | `200` |
 | `error_code` | `Nullable(String)` | 实际错误码 | 可空。失败且有稳定错误码时填写。 | `TIMEOUT` |
 | `error_message` | `Nullable(String)` | 脱敏后的错误摘要 | 可空。失败且有可记录的错误时填写。 | `服务处理超时` |
-| `node_id` | `Nullable(String)` | 工作流定义 ID、模块编码或服务操作标识 | 新增列。外部节点必填，取稳定的定义或操作标识。 | `wf-customer-review`、`risk-service.check` |
-| `node_name` | `Nullable(String)` | 工作流名称或服务操作名称 | 新增列。可空，有名称时记录执行当时的值。 | `客户核验工作流`、`风险服务检查` |
+| `node_id` | `Nullable(String)` | 工作流定义 ID、模块编码或服务操作标识 | 外部节点必填。模块由上游将工作流 ID 与模块 ID 用下划线连接后写入，监控按完整值区分模块。 | `wf-customer-review`、`wf-customer-review_PROFILE`、`risk-service.check` |
+| `node_name` | `Nullable(String)` | 工作流、模块或服务操作名称 | 可空，记录执行当时的名称。模块直接使用埋点名称，不查询工作流配置。 | `客户核验工作流`、`客户画像`、`风险服务检查` |
 | `interface_id` | `String` | 外部节点填空字符串 | 现有引擎配置接口字段。 | `''` |
 | `execution_id` | `String` | 外部节点填空字符串 | 现有引擎批内共享接口执行字段。 | `''` |
 | `cache_result` | `LowCardinality(String)` | 方案入口或模块 FINISH 填 HIT/MISS，其余外部节点填空字符串 | 与接口缓存按 scope 隔离。 | `''` |

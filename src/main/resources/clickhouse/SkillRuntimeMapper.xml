@@ -4,7 +4,7 @@
     <!-- 模块复用工作流的 attempt_id，按任务类型分组。 -->
     <sql id="calls">
         SELECT trace_id, agent_id, sap_id, batch_id, attempt_id, node_id, task_type AS typ,
-            any(node_name) AS title, any(bbk_id) AS branch,
+            argMax(nullIf(node_name,''),event_phase='FINISH') AS title, any(bbk_id) AS branch,
             any(parent_attempt_id) AS parent_id,
             min(started_at) AS began, maxIf(toNullable(occurred_at), event_phase='FINISH') AS stopped,
             argMaxIf(outcome, tuple(occurred_at,event_id), event_phase='FINISH') AS result,

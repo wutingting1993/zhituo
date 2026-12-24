@@ -562,7 +562,7 @@ JSON 请求，遵循本文件通用响应信封。业务口径见[技能运行�
 
 | 响应字段 | 类型 | 含义 |
 |---|---|---|
-| category、label | string 可空 | SUMMARY 的分类和值。TOTAL 总计、TYPE 任务类型、STATUS 最终结果（FAILURE 按 reason 拆为多行，其余逐状态统计，占比以当前筛选的 TOTAL.requests 为分母）、TREND_LIST 和 TREND_PLAN 的小时起点。MODULE 和 DETAIL 为模块编码、名称 |
+| category、label | string 可空 | SUMMARY 的分类和值。TOTAL 总计、TYPE 任务类型、STATUS 最终结果（FAILURE 按 reason 拆为多行，其余逐状态统计，占比以当前筛选的 TOTAL.requests 为分母）、TREND_LIST 和 TREND_PLAN 的小时起点。MODULE 和 DETAIL 的 category 为完整 node_id，label 为埋点 node_name。同次执行优先使用 FINISH 的非空名称，其次取 START，汇总时按完整编码分组并取组内一个非空名称 |
 | traceId、agentId、agentName | string 可空 | 主任务及明细的链路、专家编号和存量名称，缺少名称时回退编号 |
 | sapId、batchId、bbkId、bbkName | string 可空 | 工号、子任务批次及入口分行编号、名称 |
 | taskType、status、reason | string 可空 | 任务类型、最终结果、失败分类或错误码。SUMMARY 中仅 STATUS 的 FAILURE 行按最终入口 failure_kind 分组，空值回退到 error_code，两者皆空则 reason 为空串，前端显示未记录原因 |
@@ -589,4 +589,6 @@ JSON 请求，遵循本文件通用响应信封。业务口径见[技能运行�
 
 上述 POST /api/v1/interface-monitor/traces/detail 输入及错误码不变。模块事件返回 `kind=MODULE`、`taskType=MODULE`，复用工作流 attemptId，以 nodeId 区分模块。可空字段 taskType（string，LIST、PLAN、MODULE 或空字符串）及 tokens（int64，START 输入、FINISH 输出）随事件返回。cacheResult 在方案和模块 FINISH 可为 HIT 或 MISS。技能入口允许 EMPTY、SKIPPED，技术链路按正常结束处理，业务分开计数。模块不参与技术链路统计，无独立正文。
 
-事件片段示例 `{"eventId":"M1-FINISH","batchId":"B02","traceId":"T01","kind":"MODULE","attemptId":"A02","nodeId":"PROFILE","nodeName":"画像","taskType":"MODULE","phase":"FINISH","outcome":"SUCCESS","cacheResult":"MISS","tokens":300,"occurredAt":"2026-12-17 09:00:01.000"}`。
+模块的 `nodeId` 由上游按 `${工作流id}_${模块id}` 拼接。执行链路直接显示模块埋点的 `nodeName`，优先取 FINISH，其次取 START，均无名称时显示完整 `nodeId`，不使用工作流配置名称。
+
+事件片段示例 `{"eventId":"M1-FINISH","batchId":"B02","traceId":"T01","kind":"MODULE","attemptId":"A02","nodeId":"wf-customer-review_PROFILE","nodeName":"客户画像","taskType":"MODULE","phase":"FINISH","outcome":"SUCCESS","cacheResult":"MISS","tokens":300,"occurredAt":"2026-12-17 09:00:01.000"}`。
