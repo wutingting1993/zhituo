@@ -21,9 +21,9 @@ public class ReportQuery {
     private List<String> customerUpgradeSkillIds;
     private LocalDate startDate;
     private LocalDate endDate;
-    /** 接触链路保险组独立筛选。 */
+    /** null保留首次默认语义，空集合表示显式选择全部保险范围。 */
     public List<String> getInsuranceSkillIds() {
-        return Collections.unmodifiableList(insuranceSkillIds == null ? Lists.newArrayList() : Lists.newArrayList(insuranceSkillIds));
+        return insuranceSkillIds == null ? null : Collections.unmodifiableList(Lists.newArrayList(insuranceSkillIds));
     }
 
     /** 接触链路客群提升组独立筛选。 */

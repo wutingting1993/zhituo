@@ -61,12 +61,12 @@ public class ContactTraceAccumulator {
                 .build();
     }
 
-    /** 两组独立筛选；保险默认配置首项，客群提升默认全部配置。 */
+    /** 两组独立筛选；保险缺省时默认配置首项，显式空集合与客群提升缺省均使用全部配置。 */
     public static Map<String, List<String>> selectGroups(Map<String, List<String>> groups, List<String> insurance, List<String> customerUpgrade) {
         Map<String, List<String>> result = Maps.newLinkedHashMap();
         List<String> insuranceSkills = groups.get("1");
         List<String> defaultInsurance = configured(insuranceSkills) ? Lists.newArrayList(insuranceSkills.get(0)) : Lists.newArrayList();
-        result.put("1", selectGroup(insuranceSkills, insurance == null || insurance.isEmpty() ? defaultInsurance : insurance, "保险领域专家"));
+        result.put("1", selectGroup(insuranceSkills, insurance == null ? defaultInsurance : insurance, "保险领域专家"));
         result.put("2", selectGroup(groups.get("2"), customerUpgrade, "客群提升领域专家"));
         return result;
     }
