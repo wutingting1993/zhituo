@@ -1,6 +1,9 @@
 package quality;
 
 import com.tngtech.archunit.core.domain.JavaClass;
+import com.tngtech.archunit.core.domain.JavaField;
+import com.tngtech.archunit.core.domain.JavaConstructor;
+import com.tngtech.archunit.core.domain.JavaModifier;
 import com.tngtech.archunit.core.domain.JavaClasses;
 import com.tngtech.archunit.core.domain.Dependency;
 import com.tngtech.archunit.core.importer.ClassFileImporter;
@@ -94,10 +97,38 @@ public class ArchitectureTest {
             if (forbiddenLayer(source, dest, target.getPackageName())) {
                 errors.add(dependency.getDescription());
             }
-            if (concreteService(target) && !origin.equals(target)) {
+            if (concreteService(target) && !origin.equals(target) && !implicitOuterReference(dependency)) {
                 errors.add("Depend on service interface: " + dependency.getDescription());
             }
         }
+    }
+
+    /** 仅排除匿名类中编译器生成的外部实例字段及其构造参数类型。 */
+    private boolean implicitOuterReference(Dependency dependency) {
+        JavaClass origin = dependency.getOriginClass();
+        JavaClass target = dependency.getTargetClass();
+        if (!origin.isAnonymousClass() || !origin.getEnclosingClass().filter(target::equals).isPresent()) {
+            return false;
+        }
+        for (JavaField field : origin.getFields()) {
+            if (field.getName().startsWith("this$") && field.getModifiers().contains(JavaModifier.SYNTHETIC) && field.getRawType().equals(target)) {
+                return dependency.getDescription().startsWith(field.getDescription() + " has type <") || implicitOuterParameter(dependency);
+            }
+        }
+        return false;
+    }
+
+    /** 外部实例参数必须位于首位，且没有同类型的额外业务参数。 */
+    private boolean implicitOuterParameter(Dependency dependency) {
+        JavaClass target = dependency.getTargetClass();
+        for (JavaConstructor constructor : dependency.getOriginClass().getConstructors()) {
+            List<JavaClass> parameters = constructor.getRawParameterTypes();
+            if (!parameters.isEmpty() && parameters.get(0).equals(target) && Collections.frequency(parameters, target) == 1
+                    && dependency.getDescription().startsWith(constructor.getDescription() + " has parameter of type <" + target.getName() + ">")) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** 判断禁止的依赖方向。 */

@@ -54,7 +54,16 @@ public class ContactTraceDataSupportImpl implements ContactTraceDataSupport {
     }
 
     @Override
+    public Map<String, List<String>> skillGroups() {
+        Map<String, List<String>> result = Maps.newLinkedHashMap();
+        groups.forEach((category, skills) -> result.put(category, Lists.newArrayList(skills)));
+        return result;
+    }
+
+    @Override
     public ContactTraceStatistics trace(ReportQuery query) {
+        Map<String, List<String>> selectedGroups = ContactTraceAccumulator.selectGroups(groups, query.getInsuranceSkillIds(),
+                query.getCustomerUpgradeSkillIds());
         ContactTraceAccumulator accumulator = new ContactTraceAccumulator();
         int processed = 0;
         LocalDate day = query.getStartDate();
@@ -65,7 +74,7 @@ public class ContactTraceDataSupportImpl implements ContactTraceDataSupport {
             if (processed > MAX_CONTACTS) {
                 throw tooManyRows("接触数据量较大，请缩小日期或机构范围后重试");
             }
-            Map<List<String>, ContactTraceEvidence> evidence = evidence(contacts, day);
+            Map<List<String>, ContactTraceEvidence> evidence = evidence(contacts, day, selectedGroups);
             for (ContactTraceContact contact : contacts) {
                 accumulator.accept(contact, evidence.get(key(contact)));
             }
@@ -79,12 +88,13 @@ public class ContactTraceDataSupportImpl implements ContactTraceDataSupport {
                 .contactTime(row.getContactTime()).build();
     }
 
-    private Map<List<String>, ContactTraceEvidence> evidence(List<ContactTraceContact> contacts, LocalDate day) {
+    private Map<List<String>, ContactTraceEvidence> evidence(List<ContactTraceContact> contacts, LocalDate day,
+            Map<String, List<String>> selectedGroups) {
         Map<List<String>, ContactTraceEvidence> result = Maps.newHashMap();
         Set<List<String>> keys = Sets.newHashSet();
         Set<String> managers = Sets.newHashSet();
         for (ContactTraceContact contact : contacts) {
-            List<String> skills = groups.get(contact.getCategory());
+            List<String> skills = selectedGroups.get(contact.getCategory());
             if (skills != null && ContactTraceAccumulator.configured(skills) && !contact.getSapId().isEmpty()) {
                 keys.add(key(contact));
                 managers.add(contact.getSapId());
@@ -93,8 +103,8 @@ public class ContactTraceDataSupportImpl implements ContactTraceDataSupport {
         if (keys.isEmpty()) {
             return result;
         }
-        List<String> groupOne = activeSkills("1");
-        List<String> groupTwo = activeSkills("2");
+        List<String> groupOne = activeSkills(selectedGroups, "1");
+        List<String> groupTwo = activeSkills(selectedGroups, "2");
         Set<String> allSkills = Sets.newHashSet(groupOne);
         allSkills.addAll(groupTwo);
         ContactTraceSkillQueryPo query = ContactTraceSkillQueryPo.builder().day(day).skillIds(Lists.newArrayList(allSkills))
@@ -104,8 +114,8 @@ public class ContactTraceDataSupportImpl implements ContactTraceDataSupport {
         return result;
     }
 
-    private List<String> activeSkills(String category) {
-        List<String> skills = groups.get(category);
+    private List<String> activeSkills(Map<String, List<String>> selectedGroups, String category) {
+        List<String> skills = selectedGroups.get(category);
         return ContactTraceAccumulator.configured(skills) ? skills : Lists.newArrayList();
     }
 

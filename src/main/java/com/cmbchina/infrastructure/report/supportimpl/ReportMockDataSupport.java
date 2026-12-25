@@ -44,7 +44,7 @@ public class ReportMockDataSupport implements ReportDataSupport, ContactTraceDat
     private static final String LEVEL_3 = "L3";
 
     private static final Branch SHANGHAI = new Branch("B01", "上海分行");
-    private static final Branch BEIJING = new Branch("B02", "北京分行");
+    private static final Branch BEIJING = new Branch("110", "北京分行");
     private static final Branch SHENZHEN = new Branch("B03", "深圳分行");
     private static final Branch HANGZHOU = new Branch("B04", "杭州分行");
     private static final Branch CHENGDU = new Branch("B05", "成都分行");
@@ -99,30 +99,41 @@ public class ReportMockDataSupport implements ReportDataSupport, ContactTraceDat
             new Manager("M023", "唐宁", LEVEL_1, CHENGHUA, ImmutableList.of(FUND)),
             new Manager("M024", "方圆", LEVEL_2, CHENGHUA, ImmutableList.of(INSURANCE, ALLOCATION)));
 
-    /** 接触链路使用同一机构与经理集合，忽略页面技能筛选，不访问数据库。 */
+    @Override
+    public Map<String, List<String>> skillGroups() {
+        Map<String, List<String>> groups = Maps.newLinkedHashMap();
+        groups.put("1", ImmutableList.of(INSURANCE.id, PENSION.id));
+        groups.put("2", ImmutableList.of(WEALTH.id, ALLOCATION.id));
+        return groups;
+    }
+
+    /** 接触链路使用同一机构与经理集合，技能在模拟配置组内筛选，不访问数据库。 */
     @Override
     public ContactTraceStatistics trace(ReportQuery query) {
         ContactTraceAccumulator accumulator = new ContactTraceAccumulator();
-        Map<String, List<String>> groups = Maps.newLinkedHashMap();
-        groups.put("1", ImmutableList.of("MOCK_INSURANCE_1", "MOCK_INSURANCE_2"));
-        groups.put("2", ImmutableList.of("MOCK_UPGRADE_1", "MOCK_UPGRADE_2"));
+        Map<String, List<String>> groups = skillGroups();
+        Map<String, List<String>> selectedGroups = ContactTraceAccumulator.selectGroups(groups, query.getInsuranceSkillIds(),
+                query.getCustomerUpgradeSkillIds());
         for (Manager manager : MANAGERS) {
             if (!matchesQuery(query, manager)) {
                 continue;
             }
             for (LocalDate day = query.getStartDate(); !day.isAfter(query.getEndDate()); day = day.plusDays(1)) {
                 for (String category : groups.keySet()) {
-                    mockTraceContacts(accumulator, manager, day, category);
+                    mockTraceContacts(accumulator, manager, day, category, selectedGroups.get(category));
                 }
             }
         }
         return accumulator.result(groups);
     }
 
-    private static void mockTraceContacts(ContactTraceAccumulator accumulator, Manager manager, LocalDate day, String category) {
+    private static void mockTraceContacts(ContactTraceAccumulator accumulator, Manager manager, LocalDate day, String category, List<String> skills) {
         Random random = new Random(seed(manager.sapId, "contact-" + category, day.toEpochDay()));
         int count = 16 + random.nextInt(17);
         int shift = (int) Math.floorMod(day.toEpochDay(), 48);
+        List<String> configuredSkills = "1".equals(category)
+                ? ImmutableList.of(INSURANCE.id, PENSION.id)
+                : ImmutableList.of(WEALTH.id, ALLOCATION.id);
         for (int index = 0; index < count; index++) {
             String customer = "MOCK_CONTACT_" + manager.sapId + "_" + ((index + shift) % 48);
             ContactTraceContact contact = ContactTraceContact.builder().custUid(customer).sapId(manager.sapId).category(category)
@@ -130,7 +141,8 @@ public class ReportMockDataSupport implements ReportDataSupport, ContactTraceDat
             int kind = random.nextInt(4);
             ContactTraceEvidence evidence = ContactTraceEvidence.builder().custUid(customer).sapId(manager.sapId).covered(kind != 3)
                     .clickTime(kind == 0 ? day.atTime(9, 0) : kind == 2 ? contact.getContactTime().plusMinutes(1) : null).build();
-            accumulator.accept(contact, evidence);
+            String skill = configuredSkills.get(index % configuredSkills.size());
+            accumulator.accept(contact, skills.contains(skill) ? evidence : null);
         }
     }
 

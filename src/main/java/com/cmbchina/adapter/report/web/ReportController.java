@@ -33,6 +33,12 @@ public class ReportController {
     @Autowired
     private ExecutionReportApplicationService execution;
 
+    /** 独立读取范围配置，统计查询失败时仍可调整范围。 */
+    @PostMapping("/contact-trace/scopes")
+    public Result<java.util.List<com.cmbchina.application.report.api.dto.ContactTraceScopeResponse>> contactTraceScopes() {
+        return Result.success(contactTrace.scopes());
+    }
+
     /** 按真实接触日期追踪技能覆盖及点击关联。 */
     @PostMapping("/contact-trace")
     public Result<com.cmbchina.application.report.api.dto.ContactTraceResponse> contactTrace(

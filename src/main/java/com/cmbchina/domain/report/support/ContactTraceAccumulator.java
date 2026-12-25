@@ -4,6 +4,8 @@ import com.cmbchina.domain.report.model.ContactTraceCategory;
 import com.cmbchina.domain.report.model.ContactTraceContact;
 import com.cmbchina.domain.report.model.ContactTraceEvidence;
 import com.cmbchina.domain.report.model.ContactTraceStatistics;
+import com.cmbchina.infrastructure.common.ResponseEnum;
+import com.cmbchina.infrastructure.common.exception.BusinessException;
 import com.google.common.collect.Lists;
 import com.google.common.collect.Maps;
 import com.google.common.collect.Sets;
@@ -57,6 +59,26 @@ public class ContactTraceAccumulator {
         }
         return ContactTraceStatistics.builder().totalCustomerCount(total.size()).unclassifiedCustomerCount(unclassified.size()).categories(categories)
                 .build();
+    }
+
+    /** 两组独立筛选；保险默认配置首项，客群提升默认全部配置。 */
+    public static Map<String, List<String>> selectGroups(Map<String, List<String>> groups, List<String> insurance, List<String> customerUpgrade) {
+        Map<String, List<String>> result = Maps.newLinkedHashMap();
+        List<String> insuranceSkills = groups.get("1");
+        List<String> defaultInsurance = configured(insuranceSkills) ? Lists.newArrayList(insuranceSkills.get(0)) : Lists.newArrayList();
+        result.put("1", selectGroup(insuranceSkills, insurance == null || insurance.isEmpty() ? defaultInsurance : insurance, "保险领域专家"));
+        result.put("2", selectGroup(groups.get("2"), customerUpgrade, "客群提升领域专家"));
+        return result;
+    }
+
+    private static List<String> selectGroup(List<String> skills, List<String> selected, String groupName) {
+        if (selected == null || selected.isEmpty()) {
+            return skills;
+        }
+        if (!configured(skills) || !skills.containsAll(selected)) {
+            throw new BusinessException(ResponseEnum.VALIDATION_ERROR.getCode(), "所选技能须属于" + groupName + "配置范围", null);
+        }
+        return Lists.newArrayList(Sets.newLinkedHashSet(selected));
     }
 
     /** 占位值或空配置均不能用于判定客户未覆盖。 */

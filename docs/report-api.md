@@ -821,4 +821,6 @@ POST /api/v1/reports/execution-export。成功为HTTP 200、code=200、success=t
 
 ## 真实接触链路追踪
 
-新增 `POST /api/v1/reports/contact-trace`，独立使用接触日期、分行、支行、客户经理级别筛选。完整契约、错误和示例见 [接触链路接口](report-contact-trace-api.md)。
+新增 `POST /api/v1/reports/contact-trace`，独立使用接触日期、分行、支行、客户经理级别筛选；可选 insuranceSkillIds、customerUpgradeSkillIds 分别限定在对应技能组配置内，两组独立筛选，缺省或空数组使用本组全部配置，仅影响本组技能证据。完整契约、错误和示例见 [接触链路接口](report-contact-trace-api.md)。
+
+接触链路另提供 `POST /api/v1/reports/contact-trace/scopes`，独立读取两组配置范围，无请求参数、不访问业务明细；完整字段和示例见 [接触链路接口](report-contact-trace-api.md#独立加载领域专家范围)。
