@@ -17,7 +17,9 @@ import java.util.function.Function;
 final class MonitorListSort {
     private static final String STARTED_COUNT = "started_count";
     private static final String EXECUTION = "execution";
-    private static final String UPSTREAM = "upstream";
+    private static final String DOWNSTREAM = "downstream";
+    private static final String LEGACY_UPSTREAM = "upstream";
+    private static final String DOWNSTREAM_P95_MILLIS = "downstream_p95_millis";
     private static final String ASC = "asc";
     private static final String DESC = "desc";
     private static final Map<String, Function<MonitorMetricsResponse, Number>> EXECUTION_METRICS = ImmutableMap
@@ -26,6 +28,8 @@ final class MonitorListSort {
             .put("active_second_p95_success_tps", MonitorMetricsResponse::getActiveSecondP95SuccessTps)
             .put("peak_qps", MonitorMetricsResponse::getPeakQps).put("error_rate", MonitorMetricsResponse::getErrorRate)
             .put("p95_millis", MonitorMetricsResponse::getP95Millis).put("cache_hit_rate", MonitorMetricsResponse::getCacheHitRate).build();
+    private static final Set<String> INTERFACE_METRICS = ImmutableSet.<String>builder().addAll(EXECUTION_METRICS.keySet()).add(DOWNSTREAM_P95_MILLIS)
+            .build();
     private static final String BATCH_STARTED_COUNT = "batch_started_count";
     private static final Map<String, Function<MonitorBatchMetricResponse, Number>> BATCH_METRICS = ImmutableMap
             .<String, Function<MonitorBatchMetricResponse, Number>>builder().put(BATCH_STARTED_COUNT, MonitorBatchMetricResponse::getStartedCount)
@@ -40,8 +44,11 @@ final class MonitorListSort {
     }
 
     static Comparator<MonitorItemResponse> interfaces(MonitorQuery request) {
-        String key = key(request, STARTED_COUNT, EXECUTION_METRICS.keySet());
+        String key = key(request, STARTED_COUNT, INTERFACE_METRICS);
         rejectScope(request);
+        if (DOWNSTREAM_P95_MILLIS.equals(key)) {
+            return order(MonitorMetricsResponse::getP95Millis, MonitorItemResponse::getDownstream, request);
+        }
         return order(EXECUTION_METRICS.get(key), MonitorItemResponse::getExecution, request);
     }
 
@@ -54,12 +61,13 @@ final class MonitorListSort {
     static Comparator<MonitorItemResponse> comparison(MonitorQuery request) {
         String key = key(request, STARTED_COUNT, COMPARISON_METRICS);
         String scope = request.getSortScope();
-        if (scope != null && !EXECUTION.equals(scope) && !UPSTREAM.equals(scope)) {
+        if (scope != null && !EXECUTION.equals(scope) && !DOWNSTREAM.equals(scope) && !LEGACY_UPSTREAM.equals(scope)) {
             throw invalidSort();
         }
         // 同一口径的占比共享分母，按次数即可得到相同顺序。
         return order(EXECUTION_METRICS.get(SHARE.equals(key) ? STARTED_COUNT : key),
-                UPSTREAM.equals(scope) ? MonitorItemResponse::getUpstream : MonitorItemResponse::getExecution, request);
+                DOWNSTREAM.equals(scope) || LEGACY_UPSTREAM.equals(scope) ? MonitorItemResponse::getDownstream : MonitorItemResponse::getExecution,
+                request);
     }
 
     private static String key(MonitorQuery request, String fallback, Set<String> allowed) {

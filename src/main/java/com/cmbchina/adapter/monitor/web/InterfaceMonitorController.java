@@ -7,12 +7,15 @@ import com.cmbchina.application.monitor.api.dto.MonitorBatchResponse;
 import com.cmbchina.application.monitor.api.dto.MonitorRefresh;
 import com.cmbchina.application.monitor.api.dto.MonitorQueryResponse;
 import com.cmbchina.application.monitor.api.MonitorTraceApplicationService;
+import com.cmbchina.domain.monitor.model.MonitorTrace.BatchCall;
 import com.cmbchina.domain.monitor.model.MonitorTrace.Cursor;
 import com.cmbchina.domain.monitor.model.MonitorTrace.Detail;
+import com.cmbchina.domain.monitor.model.MonitorTrace.NamedId;
 import com.cmbchina.domain.monitor.model.MonitorTrace.Page;
 import com.cmbchina.domain.monitor.model.MonitorTrace.Payload;
 import com.cmbchina.domain.monitor.model.MonitorTrace.PayloadQuery;
 import com.cmbchina.domain.monitor.model.MonitorTrace.Query;
+import com.cmbchina.domain.monitor.model.MonitorTrace.SuggestionQuery;
 import java.util.List;
 import javax.validation.Valid;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -79,6 +82,18 @@ public class InterfaceMonitorController {
         return Result.success(traceService.query(request));
     }
 
+    /** 查询请求链路筛选的专家或接口候选项。 */
+    @PostMapping("/traces/suggestions")
+    public Result<List<NamedId>> traceSuggestions(@RequestBody SuggestionQuery request) {
+        return Result.success(traceService.suggestions(request));
+    }
+
+    /** 按链路入口查询批量调用明细。 */
+    @PostMapping("/traces/batch-calls")
+    public Result<List<BatchCall>> batchCalls(@Valid @RequestBody Cursor locator) {
+        return Result.success(traceService.batchCalls(locator));
+    }
+
     /** 查询一个批次的完整链路。 */
     @PostMapping("/traces/detail")
     public Result<Detail> traceDetail(@RequestBody Cursor locator) {
@@ -91,7 +106,7 @@ public class InterfaceMonitorController {
         return Result.success(traceService.payloads(query));
     }
 
-    /** 将手动更新请求交给现有离线任务接口。 */
+    /** 提交后台离线更新任务，成功响应表示任务已接收。 */
     @PostMapping("/refresh")
     public Result<Void> refresh(@Valid @RequestBody MonitorRefresh request) {
         service.refresh(request);

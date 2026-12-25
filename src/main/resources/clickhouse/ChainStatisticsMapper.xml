@@ -1,0 +1,116 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.cmbchina.infrastructure.monitor.dao.mapper.ChainStatisticsMapper">
+    <sql id="period">
+        occurred_date BETWEEN toDate(substring(#{startTime}, 1, 10))
+            AND toDate(substring(#{eventsUntil}, 1, 10))
+        AND occurred_at &gt;= toDateTime64(#{startTime}, 3, 'Asia/Shanghai')
+        AND occurred_at &lt; toDateTime64(#{eventsUntil}, 3, 'Asia/Shanghai')
+        AND notEmpty(ifNull(trace_id, '')) AND notEmpty(batch_id)
+    </sql>
+
+    <!-- 所有带 batch_id 和 trace_id 的事件均可形成链路，最早事件作为链路入口。 -->
+    <sql id="chains">
+        SELECT trace_id, batch_id, attributed_agent AS agent_id, entry.1 AS root_start,
+            entry.2 AS root_event_id, entry.3 AS root_attempt_id, entry.4 AS root_kind,
+            root_bbk_id, root_sap_id, data_type,
+            if(has_finish, terminal.1, NULL) AS root_end,
+            if(has_finish, terminal.2, NULL) AS root_finish_id,
+            nullIf(failure_message, '') AS root_error_message,
+            multiIf(has_success AND has_failure, 'PARTIAL_FAILURE', has_failure, 'FAILURE',
+                has_success, 'SUCCESS', has_finish, 'CANCELLED', 'PENDING') AS root_status,
+            if(root_end &gt;= root_start, toUnixTimestamp64Milli(root_end) - toUnixTimestamp64Milli(root_start), NULL) AS elapsed_ms,
+            interface_ids
+        FROM
+        (
+            WITH phase IN ('RULE_LOOKUP_FAILED', 'RULE_PARSE_FAILED') AS rule_failed,
+                rule_failed OR (phase = 'FINISH' AND result IN ('FAILURE', 'FAILED', 'PARTIAL_FAILURE')) AS is_failure,
+                phase = 'FINISH' AND result IN ('SUCCESS', 'PARTIAL_FAILURE', 'EMPTY', 'SKIPPED') AS is_success,
+                is_failure OR is_success OR (phase = 'FINISH' AND result = 'CANCELLED') AS is_finish
+            SELECT trace_key AS trace_id, batch_id,
+                argMinIf(tuple(start_at, event_id, attempt, kind), tuple(start_at, event_id), kind != 'MODULE') AS entry,
+                argMinIf(bbk, tuple(kind = 'MODULE', start_at, event_id), bbk != '') AS root_bbk_id,
+                argMinIf(sap, tuple(kind = 'MODULE', start_at, event_id), sap != '') AS root_sap_id,
+                if(max(is_debug) = 1, 'DEBUG', 'PROD') AS data_type,
+                argMaxIf(tuple(occurred_at, event_id), tuple(occurred_at, event_id), is_finish) AS terminal,
+                argMaxIf(error_text, tuple(occurred_at, event_id), is_failure AND error_text != '') AS failure_message,
+                countIf(is_success) &gt; 0 AS has_success,
+                countIf(is_failure) &gt; 0 AS has_failure,
+                countIf(is_finish) &gt; 0 AS has_finish,
+                argMinIf(expert, tuple(kind = 'MODULE', start_at, occurred_at, event_id), expert != '') AS attributed_agent,
+                groupUniqArrayIf(api, kind = 'EXECUTION' AND phase = 'START' AND api != '') AS interface_ids
+                <if test="filterBatchElapsed">
+                    , arraySort(arrayFilter(call -&gt; call.1 &lt; addMinutes(entry.1, #{finishWindowMinutes}),
+                        groupArrayIf(tuple(occurred_at, event_id, attempt, assumeNotNull(batch_millis)),
+                            isNotNull(batch_millis)))) AS batch_calls
+                </if>
+            FROM
+            (
+                WITH upper(trimBoth(toString(metric_scope))) AS scope
+                SELECT assumeNotNull(trace_id) AS trace_key, batch_id, event_id, occurred_at, ifNull(started_at, occurred_at) AS start_at,
+                    if(scope = 'WORKFLOW' AND upper(trimBoth(task_type)) = 'MODULE', 'MODULE', scope) AS kind,
+                    if(kind = 'MODULE', '', upper(trimBoth(toString(event_phase)))) AS phase, ifNull(attempt_id, '') AS attempt,
+                    trimBoth(ifNull(agent_id, '')) AS expert, ifNull(interface_id, '') AS api, ifNull(error_message, '') AS error_text,
+                    upper(trimBoth(ifNull(toString(outcome), ''))) AS result, upper(trimBoth(ifNull(source, ''))) = 'DEBUG' AS is_debug,
+                    trimBoth(ifNull(bbk_id, '')) AS bbk, trimBoth(ifNull(sap_id, '')) AS sap
+                    <if test="filterBatchElapsed">, NULL AS batch_millis</if>
+                FROM LQ13_DataGovernance.interface_monitor_event_all FINAL
+                WHERE <include refid="com.cmbchina.infrastructure.monitor.dao.mapper.ChainStatisticsMapper.period"/>
+                    AND scope != 'MODULE'
+                UNION ALL
+                SELECT assumeNotNull(trace_id) AS trace_key, batch_id, event_id, occurred_at, occurred_at AS start_at,
+                    'HTTP' AS kind, upper(trimBoth(toString(event_phase))) AS phase, ifNull(attempt_id, '') AS attempt, trimBoth(ifNull(agent_id, '')) AS expert, '' AS api,
+                    ifNull(error_message, '') AS error_text, upper(trimBoth(ifNull(toString(outcome), ''))) AS result, 0 AS is_debug,
+                    trimBoth(ifNull(bbk_id, '')) AS bbk, trimBoth(ifNull(sap_id, '')) AS sap
+                    <if test="filterBatchElapsed">
+                        , if(entrypoint IN <include refid="com.cmbchina.infrastructure.monitor.dao.mapper.MonitorTraceMapper.engineBatchPaths"/>,
+                            <include refid="com.cmbchina.infrastructure.monitor.dao.mapper.MonitorTraceMapper.batchCallMillis"/>, NULL)
+                    </if>
+                FROM LQ13_DataGovernance.interface_monitor_batch_event_all FINAL
+                WHERE <include refid="com.cmbchina.infrastructure.monitor.dao.mapper.ChainStatisticsMapper.period"/>
+            )
+            GROUP BY trace_key, batch_id
+            HAVING countIf(kind != 'MODULE') &gt; 0
+                AND entry.1 &gt;= toDateTime64(#{startTime}, 3, 'Asia/Shanghai')
+                AND entry.1 &lt; toDateTime64(#{endTime}, 3, 'Asia/Shanghai')
+                <if test="filterBatchElapsed">
+                    <!-- 与列表汇总一致：同一调用取首个有效耗时，无调用标识的历史终态逐条累加。 -->
+                    AND notEmpty(batch_calls)
+                    AND arraySum((call, seq) -&gt; if(call.3 = '' OR seq = 1, call.4, 0),
+                        batch_calls, arrayEnumerateUniq(arrayMap(call -&gt; call.3, batch_calls))) &gt;= #{minBatchElapsedMillis}
+                </if>
+        )
+    </sql>
+
+    <select id="aggregate" resultType="com.cmbchina.domain.monitor.model.ChainAggregate">
+        <bind name="filterBatchElapsed" value="false"/>
+        WITH root_status IN ('SUCCESS', 'FAILURE', 'PARTIAL_FAILURE') AND isNotNull(elapsed_ms)
+            AND dimension.1 IN ('summary','minute','expert') AS sampled
+        SELECT dimension.1 AS category, dimension.2 AS group_key, dimension.3 AS interface_id,
+            count() AS total, countIf(root_status = 'SUCCESS') AS success,
+            countIf(root_status IN ('FAILURE', 'PARTIAL_FAILURE')) AS failure, countIf(root_status = 'CANCELLED') AS cancelled,
+            countIf(root_status = 'PENDING') AS pending, toUInt64(0) AS unknown_count,
+            countIf(sampled) AS elapsed_samples,
+            if(elapsed_samples = 0, NULL, avgIf(assumeNotNull(elapsed_ms), sampled)) AS avg_millis,
+            if(dimension.1 NOT IN ('minute', 'expert') OR elapsed_samples = 0, NULL,
+                quantileExactIf(0.90)(assumeNotNull(elapsed_ms), sampled AND dimension.1 IN ('minute', 'expert'))) AS p90_millis,
+            if(elapsed_samples = 0, NULL, quantileExactIf(0.95)(assumeNotNull(elapsed_ms), sampled)) AS p95_millis
+        FROM
+        (
+            SELECT root_status, elapsed_ms,
+                arrayJoin(arrayConcat(
+                    [('summary', '', ''), ('minute', formatDateTime(
+                        if(toDateTime64(#{endTime}, 3, 'Asia/Shanghai') &gt; addDays(toDateTime64(#{startTime}, 3, 'Asia/Shanghai'), 1),
+                            toStartOfDay(root_start, 'Asia/Shanghai'), toStartOfMinute(root_start)),
+                        '%Y-%m-%d %H:%M:00.000', 'Asia/Shanghai'), ''),
+                        ('expert', agent_id, '')],
+                    arrayMap(id -&gt; ('interface', '', id), interface_ids),
+                    arrayMap(id -&gt; ('expertInterface', agent_id, id), interface_ids)
+                )) AS dimension
+            FROM (<include refid="chains"/>)
+            <if test="expertId != null and expertId != ''">WHERE agent_id = #{expertId}</if>
+        )
+        GROUP BY dimension
+        ORDER BY category, total DESC, group_key, interface_id
+    </select>
+</mapper>

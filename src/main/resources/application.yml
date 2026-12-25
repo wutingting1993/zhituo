@@ -23,6 +23,7 @@ app:
     clickhouse-jdbc-url: ${CLICKHOUSE_JDBC_URL:}
     clickhouse-user: ${CLICKHOUSE_USER:default}
     clickhouse-password: ${CLICKHOUSE_PASSWORD:}
+    trace-finish-window-minutes: ${TRACE_FINISH_WINDOW_MINUTES:10}
   report:
     contact-trace:
       insurance-skill-ids: ${CONTACT_TRACE_INSURANCE_SKILL_IDS:insurance, insurance-2}

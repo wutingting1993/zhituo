@@ -1,0 +1,3284 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>技能运行监控 · 交互预览</title>
+<style>
+  :root {
+    --canvas: #f1f5fa;
+    --surface: #ffffff;
+    --surface-2: #fbfdff;
+    --subtle: #f5f8fc;
+    --border: #dfe6ef;
+    --border-soft: #edf1f6;
+    --border-strong: #c8d2e0;
+    --text: #112035;
+    --text-2: #46566c;
+    --muted: #7f8da1;
+    --primary: #2f5fe8;
+    --primary-hover: #244fd0;
+    --primary-soft: #eef3ff;
+    --primary-ring: rgba(47, 95, 232, 0.14);
+    --success: #1e7a5a;
+    --success-soft: #e9f6f1;
+    --warning: #a9651f;
+    --warning-soft: #fdf4e7;
+    --error: #c1434c;
+    --error-soft: #fceff0;
+    --radius: 12px;
+    --radius-sm: 8px;
+    --shadow-card: 0 1px 2px rgba(16, 32, 54, 0.04), 0 18px 36px -28px rgba(16, 32, 54, 0.3);
+    --shadow-pop: 0 14px 36px rgba(16, 32, 54, 0.14);
+    --mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    background:
+      radial-gradient(1100px 520px at 92% -12%, rgba(47, 95, 232, 0.09), transparent 62%),
+      radial-gradient(700px 380px at -6% 2%, rgba(30, 122, 90, 0.05), transparent 58%),
+      var(--canvas);
+    color: var(--text);
+    font-family: "Microsoft YaHei", "PingFang SC", "Helvetica Neue", sans-serif;
+    font-size: 13px;
+    line-height: 1.55;
+    -webkit-font-smoothing: antialiased;
+  }
+  body.no-scroll { overflow: hidden; }
+  button, select, input { font-family: inherit; }
+  button:focus-visible, select:focus-visible, input:focus-visible, .drawer:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 2px;
+  }
+  .hidden { display: none !important; }
+  .page { max-width: 1440px; margin: 0 auto; padding: 22px 24px 36px; }
+  h1, h2, h3 { margin: 0; font-weight: 600; }
+  h1 { font-size: 23px; line-height: 1.3; letter-spacing: -0.01em; color: var(--text); }
+  h2 { font-size: 14.5px; line-height: 1.4; color: var(--text); }
+  .muted { color: var(--muted); }
+  .mono { font-family: var(--mono); font-size: 11.5px; }
+  .sub { color: var(--muted); font-size: 12px; font-weight: 400; }
+
+  /* 顶部 */
+  .page-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
+  .title-line { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .preview-badge {
+    display: inline-flex; align-items: center; height: 22px; padding: 0 9px;
+    border-radius: 999px; background: var(--primary-soft); border: 1px solid #cedbf9;
+    color: var(--primary-hover); font-size: 11px; font-weight: 600; letter-spacing: .03em;
+  }
+  .page-desc { margin: 6px 0 0; color: #64748b; font-size: 12.5px; }
+  .header-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 10px; flex-shrink: 0; }
+  .channel {
+    display: inline-flex; align-items: center; gap: 7px; min-height: 32px; padding: 0 12px;
+    border: 1px solid #cfdcf8; background: rgba(238, 243, 255, 0.85); color: var(--primary-hover);
+    border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap;
+  }
+  .channel::before {
+    content: ""; width: 7px; height: 7px; border-radius: 50%;
+    background: var(--success); box-shadow: 0 0 0 3px rgba(30, 122, 90, 0.14);
+  }
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    height: 32px; padding: 0 13px; border: 1px solid var(--border-strong);
+    background: var(--surface); color: var(--text); border-radius: var(--radius-sm);
+    font-size: 12.5px; cursor: pointer; white-space: nowrap;
+    box-shadow: 0 1px 1px rgba(16, 32, 54, 0.03);
+    transition: border-color .15s ease, color .15s ease, background .15s ease, box-shadow .15s ease;
+  }
+  .btn:hover:not(:disabled) { border-color: #9cb4e8; color: var(--primary); background: #f8faff; }
+  .btn:disabled { opacity: .55; cursor: not-allowed; }
+  .btn.small { height: 28px; padding: 0 10px; border-radius: 7px; font-size: 12px; }
+  #refreshBtn { border-color: #c8d8f8; color: var(--primary); font-weight: 600; }
+  #refreshBtn:hover:not(:disabled) { border-color: var(--primary); background: var(--primary-soft); }
+  .btn.loading .refresh-icon { animation: spin 1s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* 筛选 */
+  .toolbar {
+    display: flex; align-items: center; gap: 8px; flex-wrap: nowrap;
+    padding: 10px 12px; margin-bottom: 14px; background: rgba(255, 255, 255, 0.92);
+    border: 1px solid var(--border); border-radius: var(--radius);
+    box-shadow: 0 1px 2px rgba(16, 32, 54, 0.03);
+    overflow-x: auto; scrollbar-width: none;
+  }
+  .toolbar::-webkit-scrollbar { height: 0; }
+  .toolbar-group { display: flex; align-items: center; gap: 6px 10px; flex-wrap: nowrap; flex-shrink: 0; }
+  #rangeSeg .seg { padding: 4px 9px; font-size: 12px; }
+  .segmented { display: inline-flex; background: #edf1f7; border-radius: 8px; padding: 3px; }
+  .seg {
+    border: none; background: transparent; padding: 4px 13px; font-size: 12.5px;
+    line-height: 1.4; border-radius: 6px; cursor: pointer; color: var(--text-2);
+    white-space: nowrap; transition: color .15s ease, background .15s ease;
+  }
+  .seg:hover { color: var(--text); }
+  .seg.active { background: #fff; color: var(--primary); font-weight: 600; box-shadow: 0 1px 2px rgba(16, 32, 54, 0.1); }
+  .range-box {
+    display: inline-flex; align-items: center; gap: 5px; height: 32px; padding: 0 9px;
+    border: 1px solid var(--border-strong); border-radius: var(--radius-sm);
+    background: var(--surface); color: var(--text-2); font-size: 11.5px;
+    font-variant-numeric: tabular-nums; white-space: nowrap; cursor: pointer;
+    font-family: inherit;
+  }
+  .range-box:hover { border-color: var(--primary); color: var(--primary); }
+  .range-box .range-caret { color: var(--muted); transition: transform .15s ease; }
+  .range-box[aria-expanded="true"] .range-caret { transform: rotate(180deg); }
+  .range-popover {
+    position: fixed; z-index: 40; width: 332px; padding: 12px 14px 14px;
+    background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+    box-shadow: var(--shadow-pop);
+  }
+  .range-popover-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+  .range-popover-head strong { color: var(--text); font-size: 13px; font-weight: 600; }
+  .range-popover-head span { color: var(--muted); font-size: 11px; }
+  .range-popover-grid { display: flex; flex-direction: column; gap: 8px; }
+  .range-field { display: flex; flex-direction: column; gap: 4px; color: var(--text-2); font-size: 11.5px; }
+  .range-field input {
+    height: 32px; padding: 0 8px; border: 1px solid var(--border-strong);
+    border-radius: var(--radius-sm); background: var(--surface); color: var(--text);
+    font-family: inherit; font-size: 12px;
+  }
+  .range-error { margin-top: 8px; color: var(--error); font-size: 11.5px; }
+  .range-popover-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+  .btn.primary { background: var(--primary); border-color: var(--primary); color: #fff; }
+  .btn.primary:hover:not(:disabled) { background: var(--primary-hover); border-color: var(--primary-hover); color: #fff; }
+  .field { display: inline-flex; align-items: center; gap: 5px; color: var(--text-2); font-size: 11.5px; white-space: nowrap; }
+  .field select, .field input {
+    height: 32px; border: 1px solid var(--border-strong);
+    border-radius: var(--radius-sm); background-color: var(--surface); color: var(--text);
+    font-size: 12px; outline: none; transition: border-color .15s ease, box-shadow .15s ease;
+  }
+  .field select {
+    appearance: none; -webkit-appearance: none; cursor: pointer; max-width: 180px;
+    padding: 0 28px 0 10px;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%237f8da1' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    background-repeat: no-repeat; background-position: right 9px center;
+  }
+  .field input { width: 150px; padding: 0 9px; }
+  .field input::placeholder { color: var(--muted); }
+  .field input:hover, .field select:hover { border-color: #9fb2cf; }
+  .field input:focus, .field select:focus {
+    border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-ring);
+  }
+
+  /* 指标（三块摘要：总计 / 初筛+精筛 / 个人报告） */
+  .metrics {
+    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px;
+    margin-bottom: 14px; align-items: stretch;
+  }
+  .metric-group {
+    --group-accent: #334155;
+    --group-wash: rgba(51, 65, 85, 0.07);
+    --metric-muted: #66758b;
+    position: relative; min-width: 0; display: flex; flex-direction: column;
+    padding: 16px 18px 15px; overflow: hidden;
+    border: 1px solid #e3e9f2; border-radius: 14px;
+    background:
+      radial-gradient(120% 85% at 100% 0%, var(--group-wash), transparent 58%),
+      linear-gradient(180deg, #ffffff 0%, #fbfcff 100%);
+    box-shadow: 0 1px 2px rgba(16, 32, 54, 0.03), 0 14px 34px -28px rgba(16, 32, 54, 0.35);
+  }
+  .metric-group.total { --group-accent: #334155; --group-wash: rgba(51, 65, 85, 0.07); }
+  .metric-group.list { --group-accent: #94a3b8; --group-wash: rgba(148, 163, 184, 0.13); }
+  .metric-group.plan { --group-accent: var(--primary); --group-wash: rgba(47, 95, 232, 0.09); }
+  .metric-group::before {
+    content: ""; position: absolute; top: 0; left: 18px; width: 34px; height: 2px;
+    border-radius: 0 0 2px 2px; background: var(--group-accent); opacity: .9;
+  }
+  .metric-group-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    margin-bottom: 13px;
+  }
+  .metric-group-title { display: flex; align-items: center; gap: 7px; min-width: 0; }
+  .metric-group-dot { width: 7px; height: 7px; border-radius: 50%; flex: 0 0 7px; background: var(--group-accent); }
+  .metric-group-title h3 { margin: 0; color: #1b2a44; font-size: 13px; font-weight: 600; white-space: nowrap; }
+  .m-label { display: block; color: var(--text-2); font-size: 11.5px; font-weight: 500; }
+  .m-sub { font-style: normal; }
+  .metric-foot-head .m-label { color: inherit; font-size: inherit; font-weight: inherit; }
+  .metric-hero { min-width: 0; }
+  .metric-hero > .m-value {
+    display: block; margin-top: 4px; color: #0f2035; font-size: 34px; line-height: 1.05;
+    font-weight: 700; letter-spacing: -0.02em; font-variant-numeric: tabular-nums;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .metric-hero > .m-sub {
+    display: block; margin-top: 6px; color: var(--metric-muted); font-size: 11.5px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .metric-hero-dual { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .dual-item { min-width: 0; padding-right: 14px; }
+  .dual-item + .dual-item { padding-left: 16px; padding-right: 0; border-left: 1px solid var(--border-soft); }
+  .dual-item .m-label { color: var(--metric-muted); font-size: 11px; }
+  .dual-item .m-value {
+    display: block; margin-top: 4px; color: #0f2035; font-size: 25px; line-height: 1.08;
+    font-weight: 700; letter-spacing: -0.02em; font-variant-numeric: tabular-nums;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .dual-item .m-sub {
+    display: block; margin-top: 3px; color: var(--metric-muted); font-size: 10.5px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .dual-meter { height: 4px; margin-top: 7px; border-radius: 999px; background: var(--border-soft); overflow: hidden; }
+  .dual-meter i { display: block; height: 100%; border-radius: 999px; background: var(--success); }
+  .dual-item + .dual-item .dual-meter i { background: var(--primary); }
+  .metric-rail {
+    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+    margin-top: 13px; padding-top: 12px; border-top: 1px solid var(--border-soft);
+  }
+  .metric-rail-item { min-width: 0; padding: 0 11px; border-left: 1px solid var(--border-soft); }
+  .metric-rail-item:first-child { padding-left: 0; border-left: 0; }
+  .metric-rail-item:last-child { padding-right: 0; }
+  .metric-rail-item .m-label {
+    display: block; color: var(--metric-muted); font-size: 10.5px; font-weight: 500;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .metric-rail-item .m-value {
+    display: block; margin-top: 3px; color: var(--text); font-size: 15px; font-weight: 600;
+    line-height: 1.25; font-variant-numeric: tabular-nums;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .metric-rail-item .m-sub {
+    display: block; margin-top: 2px; color: var(--metric-muted); font-size: 10.5px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .metric-foot { margin-top: auto; padding-top: 13px; }
+  .metric-foot-head {
+    display: flex; align-items: baseline; justify-content: space-between; gap: 10px;
+    color: var(--metric-muted); font-size: 10.5px;
+  }
+  .metric-foot-head span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .metric-foot-head strong {
+    color: var(--text-2); font-size: 10.5px; font-weight: 600;
+    font-variant-numeric: tabular-nums; white-space: nowrap;
+  }
+  .metric-foot-value {
+    margin-top: 4px; color: #0f2035; font-size: 20px; font-weight: 700;
+    letter-spacing: -0.015em; line-height: 1.2; font-variant-numeric: tabular-nums;
+  }
+  .metric-meter {
+    display: flex; height: 5px; margin-top: 8px; border-radius: 999px;
+    overflow: hidden; background: var(--border-soft);
+  }
+  .metric-meter i { display: block; height: 100%; border-radius: 999px; }
+  .metric-meter.split { gap: 2px; background: transparent; }
+  .metric-meter.split i:first-child { background: var(--primary); }
+  .metric-meter.split i:last-child { background: #b8c5dc; }
+
+  /* 卡片 */
+  .card { min-width: 0; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow-card); }
+  .card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 15px 16px 0; }
+  .card-head .sub { display: block; margin-top: 3px; font-size: 11.5px; color: var(--muted); }
+  .chart-grid { display: grid; grid-template-columns: minmax(0, 1.75fr) minmax(300px, 1fr); gap: 14px; margin-bottom: 14px; align-items: stretch; }
+  .chart-card { display: flex; flex-direction: column; min-height: 360px; }
+  .chart-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; padding: 10px 16px 0; font-size: 11.5px; color: var(--text-2); min-height: 26px; }
+  .legend-item { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+  .legend-swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; flex: 0 0 auto; }
+  .legend-swatch.line { width: 16px; height: 0; border-top: 2px solid; border-radius: 0; background: transparent; }
+  .legend-swatch.line.dashed { border-top-style: dashed; }
+  .chart-wrap { position: relative; flex: 1; margin: 2px 8px 10px; padding: 0 4px; }
+  .chart-wrap.is-empty { min-height: 220px; }
+  #trendChart { display: block; width: 100%; height: auto; }
+  #trendChart text { font-family: inherit; }
+  .chart-empty {
+    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    padding: 20px; text-align: center; color: var(--muted); font-size: 12.5px;
+  }
+  .chart-tooltip {
+    position: absolute; z-index: 5; pointer-events: none; min-width: 168px; max-width: 250px;
+    padding: 10px 12px; background: #fff; border: 1px solid var(--border-strong);
+    border-radius: 10px; box-shadow: var(--shadow-pop);
+    font-size: 11.5px; color: var(--text-2);
+  }
+  .chart-tooltip .tt-title { margin-bottom: 5px; color: var(--text); font-weight: 600; font-size: 12px; }
+  .tt-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; line-height: 1.75; white-space: nowrap; }
+  .tt-row .tt-label { display: inline-flex; align-items: center; gap: 5px; }
+  .tt-dot { display: inline-block; width: 7px; height: 7px; border-radius: 2px; flex: 0 0 auto; }
+  .tt-row strong { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+
+  /* 环形图基础 */
+  .donut { position: relative; width: 136px; height: 136px; flex: 0 0 136px; }
+  .donut svg { display: block; width: 100%; height: 100%; }
+  .donut-center { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; pointer-events: none; }
+  .donut-center strong { font-size: 21px; line-height: 1.1; font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums; }
+  .donut-center span { margin-top: 3px; font-size: 11px; color: var(--muted); }
+  .failure-card { display: flex; flex-direction: column; }
+  .failure-body { flex: 1; min-height: 0; display: flex; align-items: center; gap: 16px; padding: 12px 16px 10px; }
+  .failure-donut { width: 108px; height: 108px; flex: 0 0 108px; }
+  .failure-donut .donut-center strong { font-size: 22px; }
+  .failure-legend {
+    flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 11px;
+    max-height: 236px; overflow-y: auto; padding-right: 4px;
+    scrollbar-width: thin; scrollbar-color: #d3dbe7 transparent;
+  }
+  .failure-legend::-webkit-scrollbar { width: 6px; }
+  .failure-legend::-webkit-scrollbar-track { background: transparent; }
+  .failure-legend::-webkit-scrollbar-thumb { background: #d3dbe7; border-radius: 999px; }
+  .failure-legend::-webkit-scrollbar-thumb:hover { background: #b9c6d9; }
+  .failure-legend-item { min-width: 0; }
+  .failure-legend-row { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 12px; color: var(--text-2); }
+  .failure-legend-dot { width: 8px; height: 8px; border-radius: 2px; flex: 0 0 8px; margin-right: 1px; }
+  .failure-legend-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .failure-legend-count { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .failure-legend-share { color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .failure-legend-bar { height: 5px; margin-top: 5px; border-radius: 4px; background: #eff3f8; overflow: hidden; }
+  .failure-legend-bar i { display: block; height: 100%; border-radius: 4px; }
+  .failure-legend-empty { color: var(--muted); font-size: 12px; }
+  .failure-card #failureList { flex: 0 0 auto; display: block; }
+  .failure-card .dist-summary { margin-top: 0; }
+
+  /* 辅助列表 */
+  .insight-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 14px; margin-bottom: 14px; }
+  .list-card { display: flex; flex-direction: column; padding-bottom: 9px; }
+  .list-card .card-head { padding-bottom: 8px; }
+  .rank-list { display: flex; flex-direction: column; padding: 2px 10px; }
+  .rank-row {
+    display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px;
+    border: 0; border-radius: 9px; background: transparent; color: inherit;
+    font-size: 12px; text-align: left; cursor: pointer; transition: background .15s ease;
+  }
+  .rank-row:hover { background: #f4f8ff; }
+  .rank-idx {
+    display: inline-flex; align-items: center; justify-content: center; flex: 0 0 20px;
+    width: 20px; height: 20px; border-radius: 6px; background: #f1f5fa;
+    color: var(--text-2); font-size: 11px; font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+  .rank-row:first-child .rank-idx { background: var(--primary-soft); color: var(--primary); }
+  .rank-main { flex: 1; min-width: 0; }
+  .rank-main .primary { display: block; font-family: var(--mono); font-size: 11.5px; font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .rank-main .secondary { display: block; margin-top: 1px; color: var(--muted); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .rank-value { flex: 0 0 auto; text-align: right; }
+  .rank-value strong { display: block; color: var(--text); font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .rank-value span { display: block; margin-top: 1px; color: var(--muted); font-size: 11px; white-space: nowrap; }
+  .dist-list { display: flex; flex-direction: column; gap: 12px; padding: 10px 16px 10px; }
+  .dist-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 5px; font-size: 12px; color: var(--text-2); }
+  .dist-head strong { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .dist-track { height: 7px; border-radius: 4px; background: #eff3f8; overflow: hidden; }
+  .dist-fill { height: 100%; border-radius: 4px; background: linear-gradient(90deg, #d7656c, var(--error)); }
+  .dist-summary {
+    display: flex; flex-wrap: wrap; gap: 5px 14px; margin-top: 8px;
+    padding: 10px 16px 14px; border-top: 1px solid var(--border-soft);
+    color: var(--muted); font-size: 11.5px;
+  }
+  .dist-summary strong { color: var(--text-2); font-weight: 600; font-variant-numeric: tabular-nums; }
+  #moduleStats { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .module-stats {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-content: start;
+    gap: 0 18px; flex: 1; min-height: 0; max-height: 238px; overflow-y: auto;
+    padding: 4px 12px 10px 16px; scrollbar-width: thin; scrollbar-color: #d3dbe7 transparent;
+  }
+  .module-stats::-webkit-scrollbar { width: 6px; }
+  .module-stats::-webkit-scrollbar-track { background: transparent; }
+  .module-stats::-webkit-scrollbar-thumb { background: #d3dbe7; border-radius: 999px; }
+  .module-stats::-webkit-scrollbar-thumb:hover { background: #b9c6d9; }
+  .module-stats .module-row { margin: 0; }
+  .module-row { padding: 8px 6px; margin: 0 -6px; border-bottom: 1px solid var(--border-soft); border-radius: 8px; transition: background .15s ease; }
+  .module-row:hover { background: var(--subtle); }
+  .module-row:last-child { border-bottom: 0; }
+  .module-row-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+  .module-row-name { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+  .module-row-name strong { overflow: hidden; color: var(--text); font-size: 12.5px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+  .module-row-name code { overflow: hidden; color: var(--muted); font-family: var(--mono); font-size: 10.5px; text-overflow: ellipsis; white-space: nowrap; }
+  .module-row-value { flex: 0 0 auto; color: var(--text); font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .module-row-sub { display: flex; flex-wrap: wrap; gap: 3px 12px; margin-top: 3px; color: var(--muted); font-size: 11px; }
+  .empty-mini { padding: 26px 14px 30px; text-align: center; color: var(--muted); font-size: 12px; }
+
+  /* 标签 */
+  .tag {
+    display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 4px;
+    border: 1px solid transparent; font-size: 11.5px; line-height: 18px; white-space: nowrap;
+  }
+  .tag.ok { background: var(--success-soft); color: var(--success); border-color: #cfe6db; }
+  .tag.err { background: var(--error-soft); color: var(--error); border-color: #efd2d4; }
+  .tag.warn { background: var(--warning-soft); color: var(--warning); border-color: #ecd9bd; }
+  .tag.info { background: var(--primary-soft); color: #244fd0; border-color: #cedbf9; }
+  .tag.gray { background: #eff3f8; color: #5f6b7a; border-color: #e3e7ed; }
+  .tag.plain { background: #fff; color: var(--text-2); border-color: var(--border-strong); }
+
+  /* 表格 */
+  .table-card { margin-bottom: 14px; overflow: hidden; }
+  .table-head { align-items: center; padding: 14px 16px; border-bottom: 1px solid var(--border-soft); flex-wrap: wrap; }
+  .table-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .list-views-card { margin-bottom: 14px; overflow: hidden; }
+  .list-views-head { align-items: center; padding: 14px 16px; border-bottom: 1px solid var(--border-soft); flex-wrap: wrap; }
+  .list-views-actions { display: flex; align-items: center; justify-content: flex-end; gap: 12px; flex-wrap: wrap; min-width: 0; }
+  .table-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { padding: 9px 10px; text-align: left; vertical-align: middle; border-bottom: 1px solid var(--border-soft); }
+  thead th { background: #f5f8fc; color: var(--text-2); font-size: 11.5px; font-weight: 600; letter-spacing: .015em; white-space: nowrap; border-bottom: 1px solid var(--border); }
+  tbody tr { cursor: pointer; transition: background .12s ease; }
+  tbody tr:hover { background: #f7faff; }
+  tbody tr:hover td:first-child { box-shadow: inset 3px 0 0 var(--primary); }
+  tbody tr:last-child td { border-bottom: none; }
+  #detailTable { min-width: 1316px; table-layout: fixed; }
+  .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .center { text-align: center; }
+  .token-cell { display: flex; flex-direction: column; align-items: flex-end; gap: 1px; }
+  .token-cell .sub-line { color: var(--muted); font-size: 11px; }
+  .nowrap { white-space: nowrap; }
+  .stack { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+  .primary-line { font-size: 12.5px; font-weight: 600; color: var(--text); }
+  .sub-line { color: var(--muted); font-size: 11.5px; }
+  .ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #detailBody td { min-width: 0; }
+  .table-empty { padding: 34px 16px 38px; text-align: center; color: var(--muted); font-size: 12.5px; }
+  .empty-title { color: var(--text); font-size: 13px; font-weight: 600; margin-bottom: 4px; }
+  .empty-sub { font-size: 12px; color: var(--muted); }
+  .table-foot {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+    padding: 12px 16px; border-top: 1px solid var(--border-soft); color: var(--muted); font-size: 12px;
+  }
+  .foot-hint { color: var(--muted); font-size: 11.5px; }
+  .pager { display: inline-flex; align-items: center; gap: 4px; }
+  .page-btn {
+    min-width: 30px; height: 30px; padding: 0 9px; border: 1px solid var(--border-strong);
+    border-radius: 7px; background: #fff; color: var(--text-2);
+    font-size: 12px; cursor: pointer; white-space: nowrap; transition: border-color .15s ease, color .15s ease, background .15s ease;
+  }
+  .page-btn:hover:not(:disabled) { border-color: var(--primary); color: var(--primary); }
+  .page-btn.current { border-color: var(--primary); background: var(--primary-soft); color: var(--primary); font-weight: 600; }
+  .page-btn:disabled { opacity: .45; cursor: not-allowed; }
+  .page-ellipsis { padding: 0 2px; color: var(--muted); }
+
+  /* 口径说明 */
+  .guide-card { overflow: hidden; }
+  .guide-toggle {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    width: 100%; padding: 13px 16px; border: 0; background: transparent;
+    color: var(--text); font-size: 13px; font-weight: 600; text-align: left; cursor: pointer;
+    transition: background .15s ease;
+  }
+  .guide-toggle:hover { background: var(--subtle); }
+  .guide-toggle .guide-hint { margin-left: 8px; color: var(--muted); font-size: 11.5px; font-weight: 400; }
+  .guide-toggle svg { flex: 0 0 auto; color: var(--muted); transition: transform .15s ease; }
+  .guide-toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
+  .guide-body {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 24px;
+    padding: 14px 16px 16px; border-top: 1px solid var(--border-soft);
+  }
+  .guide-item strong { display: block; margin-bottom: 2px; color: var(--text); font-size: 12px; font-weight: 600; }
+  .guide-item span { display: block; color: var(--text-2); font-size: 12px; line-height: 1.65; }
+  .guide-item.wide { grid-column: 1 / -1; }
+
+  /* 抽屉 */
+  .drawer-mask { position: fixed; inset: 0; z-index: 20; background: rgba(10, 22, 40, 0.42); backdrop-filter: blur(2px); }
+  .drawer {
+    position: fixed; top: 0; right: 0; bottom: 0; z-index: 21; width: 580px; max-width: 94vw;
+    display: flex; flex-direction: column; background: #fff; outline: none;
+    box-shadow: -16px 0 40px rgba(10, 22, 40, 0.18);
+    transform: translateX(104%); visibility: hidden;
+    transition: transform .18s ease, visibility .18s;
+  }
+  .drawer.open { transform: translateX(0); visibility: visible; }
+  .drawer-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 17px 20px 15px; border-bottom: 1px solid var(--border-soft); background: linear-gradient(180deg, #fbfdff 0%, #fff 100%); }
+  .drawer-head .eyebrow { display: block; margin-bottom: 4px; color: var(--primary); font-size: 11px; font-weight: 600; letter-spacing: .08em; }
+  .drawer-head h2 { margin: 0; font-family: var(--mono); font-size: 16.5px; font-weight: 600; color: var(--text); word-break: break-all; }
+  .icon-btn {
+    display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto;
+    width: 30px; height: 30px; padding: 0; border: 0; border-radius: 8px;
+    background: transparent; color: var(--muted); cursor: pointer; transition: background .15s ease, color .15s ease;
+  }
+  .icon-btn:hover { background: var(--subtle); color: var(--text); }
+  .drawer-body { flex: 1; padding: 14px 20px 24px; overflow: auto; }
+  .drawer-tags { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; margin-bottom: 14px; }
+  .meta-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 11px 20px; padding-bottom: 14px; margin-bottom: 14px; border-bottom: 1px solid var(--border-soft); }
+  .meta-item { min-width: 0; }
+  .meta-item span { display: block; margin-bottom: 2px; color: var(--muted); font-size: 11px; }
+  .meta-item strong { display: block; color: var(--text); font-size: 12.5px; font-weight: 600; word-break: break-all; }
+  .stat-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1px; background: var(--border-soft); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+  .stat-grid.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .stat-grid > div { min-width: 0; padding: 10px 12px; background: var(--surface-2); }
+  .stat-grid span { display: block; color: var(--muted); font-size: 11px; }
+  .stat-grid strong { display: block; margin-top: 3px; overflow: hidden; color: var(--text); font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
+  .drawer-section-title { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin: 17px 0 9px; color: var(--text); font-size: 13px; font-weight: 600; }
+  .drawer-section-title .sub { font-weight: 400; font-size: 11.5px; }
+  .stage-list { display: flex; flex-direction: column; gap: 7px; }
+  .stage-row { display: grid; grid-template-columns: 74px minmax(0, 1fr) 76px; align-items: center; gap: 8px; color: var(--text-2); font-size: 12px; }
+  .stage-value { text-align: right; color: var(--text); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .stage-track { height: 6px; border-radius: 3px; background: #eff3f8; overflow: hidden; }
+  .stage-fill { height: 100%; border-radius: 3px; background: var(--primary); }
+  .info-box { padding: 10px 12px; border: 1px solid var(--border-soft); border-radius: 8px; background: var(--subtle); color: var(--text-2); font-size: 12px; line-height: 1.65; }
+  .info-box strong { color: var(--text); font-weight: 600; }
+  .msg-box { margin-top: 10px; padding: 10px 12px; border: 1px solid transparent; border-radius: 8px; font-size: 12px; line-height: 1.65; }
+  .msg-box.err { background: var(--error-soft); border-color: #efd2d4; color: var(--error); }
+  .msg-box.warn { background: var(--warning-soft); border-color: #ecd9bd; color: var(--warning); }
+  .msg-box strong { font-weight: 600; }
+  .drawer-note { margin-top: 18px; color: var(--muted); font-size: 11px; }
+  .mini-table { min-width: 0; }
+  .mini-table th, .mini-table td { padding: 6px 8px; font-size: 11.5px; }
+  .mini-table thead th { background: #f5f8fc; white-space: nowrap; }
+  .module-table th, .module-table td { padding: 6px 6px; }
+  .module-table .primary-line { font-size: 12px; }
+  .module-table .sub-line { font-size: 10.5px; }
+
+  /* 调用追踪 */
+  .tracking-card { margin-bottom: 14px; overflow: hidden; }
+  .tracking-head { align-items: center; padding: 14px 16px; border-bottom: 1px solid var(--border-soft); flex-wrap: wrap; }
+  .tracking-summary { color: var(--muted); font-size: 12px; }
+  .tracking-summary strong { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+  .tracking-table thead th { text-align: center; }
+  .tracking-table tbody tr.tracking-row td { text-align: center; }
+  .tracking-table tbody tr.tracking-row .stack,
+  .tracking-table tbody tr.tracking-row .token-cell { align-items: center; }
+  .tracking-row:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+  .tracking-table { min-width: 1140px; table-layout: fixed; }
+  .tracking-table th, .tracking-table td { padding: 10px; border-bottom: 1px solid var(--border-soft); vertical-align: middle; }
+  .tracking-table thead th { background: #f5f8fc; color: var(--text-2); font-size: 11.5px; font-weight: 600; white-space: nowrap; border-bottom: 1px solid var(--border); }
+  .tracking-row { cursor: pointer; }
+  .tracking-row:hover { background: #f7faff; }
+  .tracking-row.expanded { background: #f8faff; }
+  .tracking-row td { font-size: 12.5px; }
+  .track-toggle {
+    display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 9px;
+    border: 1px solid var(--border-strong); border-radius: 7px; background: #fff;
+    color: var(--text-2); font-size: 12px; cursor: pointer; white-space: nowrap;
+    transition: border-color .15s ease, color .15s ease, background .15s ease;
+  }
+  .track-toggle:hover { border-color: var(--primary); color: var(--primary); background: #f8faff; }
+  .track-toggle svg { color: var(--muted); transform: rotate(-90deg); transition: transform .15s ease; }
+  .track-toggle[aria-expanded="true"] svg { transform: rotate(0deg); }
+  .tracking-table tbody tr.track-expanded-row:hover { background: var(--subtle); }
+  .tracking-table tbody tr.track-expanded-row:hover td:first-child { box-shadow: none; }
+  .track-expanded-row > td { padding: 0 !important; background: var(--subtle); border-bottom: 1px solid var(--border); cursor: default; }
+  .track-panel { display: flex; flex-direction: column; gap: 16px; padding: 14px 16px 18px; }
+  .track-block { min-width: 0; }
+  .track-block-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 7px; }
+  .track-block-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .track-block-title h3 { margin: 0; color: var(--text); font-size: 13px; font-weight: 600; }
+  .track-block-index {
+    display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px;
+    border-radius: 6px; background: var(--primary-soft); color: var(--primary);
+    font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums;
+  }
+  .track-count { color: var(--muted); font-size: 11.5px; }
+  .track-block-hint { color: var(--muted); font-size: 11.5px; }
+  .track-block-body { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+  .track-scroll { max-height: 420px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: #c8d2e0 transparent; }
+  .track-scroll::-webkit-scrollbar { width: 6px; height: 6px; }
+  .track-scroll::-webkit-scrollbar-thumb { background: #c8d2e0; border-radius: 999px; }
+  .track-list-item {
+    display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 12px;
+    border: 0; border-bottom: 1px solid var(--border-soft); background: var(--surface);
+    color: var(--text-2); font-size: 12px; text-align: left; cursor: pointer;
+    transition: background .15s ease;
+  }
+  .track-list-item:last-child { border-bottom: 0; }
+  .track-list-item:hover { background: #f7faff; }
+  .track-list-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+  .track-list-main .primary { overflow: hidden; color: var(--text); font-size: 12.5px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+  .track-list-main .secondary { overflow: hidden; color: var(--muted); font-size: 11.5px; text-overflow: ellipsis; white-space: nowrap; }
+  .track-list-metrics {
+    display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 4px 12px;
+    flex: 0 0 auto; max-width: 52%; color: var(--text-2); font-size: 11.5px;
+    font-variant-numeric: tabular-nums;
+  }
+  .track-list-metrics .chevron { flex: 0 0 auto; color: var(--muted); }
+  .track-plan-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; padding: 10px; }
+  .track-plan-card {
+    display: flex; flex-direction: column; gap: 5px; min-width: 0; padding: 10px 12px;
+    border: 1px solid var(--border); border-radius: 10px; background: var(--surface);
+    color: inherit; font-size: 12px; text-align: left; cursor: pointer;
+    transition: border-color .15s ease, background .15s ease, box-shadow .15s ease;
+  }
+  .track-plan-card:hover {
+    border-color: #b8c8e8; background: #fbfdff;
+    box-shadow: 0 4px 14px -8px rgba(16, 32, 54, 0.24);
+  }
+  .track-plan-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .track-plan-customer { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+  .track-plan-customer strong { overflow: hidden; color: var(--text); font-size: 12.5px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+  .track-plan-customer code { color: var(--muted); font-family: var(--mono); font-size: 10.5px; white-space: nowrap; }
+  .track-plan-title { overflow: hidden; color: var(--text-2); font-size: 11.5px; text-overflow: ellipsis; white-space: nowrap; }
+  .track-plan-tags { display: flex; flex-wrap: wrap; gap: 5px; }
+  .track-plan-meta { display: flex; flex-wrap: wrap; gap: 3px 12px; color: var(--text-2); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+  .track-block-empty { padding: 16px; color: var(--muted); font-size: 12px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; }
+  .tracking-empty { padding: 36px 16px 40px; text-align: center; color: var(--muted); font-size: 12.5px; }
+  .trace-flow {
+    display: grid;
+    grid-template-columns: minmax(240px, 300px) 26px minmax(240px, 300px) 26px minmax(360px, 1fr);
+    align-items: start;
+    min-width: 0;
+  }
+  .trace-list-step, .trace-plan-step, .trace-module-step { min-width: 0; display: flex; flex-direction: column; }
+  .trace-task-slot { min-width: 0; display: flex; flex-direction: column; gap: 8px; overflow-y: auto; }
+  .trace-flow-arrow {
+    display: flex; align-items: flex-start; justify-content: center; padding-top: 82px; color: #a9b8cd;
+  }
+  .trace-flow-arrow svg { display: block; }
+  .trace-step-head { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; margin-bottom: 8px; }
+  .trace-step-dot {
+    display: inline-block; width: 8px; height: 8px; border-radius: 50%; flex: 0 0 8px;
+    background: var(--primary); box-shadow: 0 0 0 3px var(--primary-soft);
+  }
+  .trace-step-head h3 { margin: 0; color: var(--text); font-size: 13px; font-weight: 600; white-space: nowrap; }
+  .trace-step-count { color: var(--muted); font-size: 11.5px; white-space: nowrap; }
+  .trace-step-hint { flex-basis: 100%; margin-left: 15px; color: var(--muted); font-size: 11px; line-height: 1.5; }
+  .trace-flow .track-plan-card { width: 100%; height: 124px; flex: 0 0 auto; justify-content: center; overflow: hidden; }
+  .trace-flow .track-plan-card.active {
+    border-color: var(--primary); background: #f8faff; box-shadow: 0 0 0 2px var(--primary-ring);
+  }
+  .trace-plan-scroll {
+    display: flex; flex-direction: column; gap: 8px; max-height: 388px;
+    overflow-y: auto;
+  }
+  .trace-plan-scroll .track-block-empty { flex: 0 0 auto; }
+  .trace-module-panel {
+    min-width: 0; padding: 10px; background: var(--surface);
+    border: 1px solid var(--border); border-radius: 10px;
+  }
+  .trace-module-panel .track-block-empty { border: 0; background: transparent; padding: 8px 2px; }
+  .trace-module-scroll { max-height: 316px; overflow-y: auto; }
+  .trace-module-grid {
+    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px; grid-auto-rows: 100px;
+  }
+  .trace-module-node {
+    min-width: 0; display: flex; flex-direction: column; gap: 3px; padding: 7px 9px;
+    border: 1px solid var(--border); border-radius: 9px; background: var(--surface);
+  }
+  .trace-module-grid .trace-module-node {
+    width: 100%; height: 100%; max-width: none; overflow: hidden; padding: 7px 8px;
+  }
+  .trace-module-node-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .trace-module-node-head strong {
+    overflow: hidden; color: var(--text); font-size: 12px; font-weight: 600;
+    text-overflow: ellipsis; white-space: nowrap;
+  }
+  .trace-module-key {
+    overflow: hidden; color: var(--muted); font-family: var(--mono); font-size: 10px;
+    text-overflow: ellipsis; white-space: nowrap;
+  }
+  .trace-module-meta {
+    display: block; overflow: hidden; color: var(--muted); font-size: 10.5px;
+    font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .trace-module-empty { padding: 8px 0; color: var(--muted); font-size: 11.5px; }
+  .scroll-hide { scrollbar-gutter: stable; scrollbar-width: thin; scrollbar-color: transparent transparent; }
+  .scroll-hide::-webkit-scrollbar { width: 6px; height: 6px; }
+  .scroll-hide::-webkit-scrollbar-track { background: transparent; }
+  .scroll-hide::-webkit-scrollbar-thumb { background: transparent; border-radius: 999px; }
+  .scroll-hide.is-scrolling { scrollbar-color: #c8d2e0 transparent; }
+  .scroll-hide.is-scrolling::-webkit-scrollbar-thumb { background: #c8d2e0; }
+
+
+  .toast {
+    position: fixed; left: 50%; bottom: 30px; z-index: 30; transform: translateX(-50%);
+    padding: 9px 18px; border-radius: 10px; background: var(--text); color: #fff;
+    font-size: 12.5px; box-shadow: var(--shadow-pop);
+  }
+
+  @media (max-width: 1180px) {
+    .metrics { grid-template-columns: minmax(0, 1fr); }
+    .chart-grid { grid-template-columns: minmax(0, 1fr); }
+    .insight-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .track-plan-grid { grid-template-columns: minmax(0, 1fr); }
+  }
+  @media (max-width: 760px) {
+    .page { padding: 16px 12px 26px; }
+    .page-header { flex-direction: column; align-items: flex-start; }
+    .chart-card { min-height: 0; }
+    .metrics { grid-template-columns: minmax(0, 1fr); }
+    .insight-grid { grid-template-columns: minmax(0, 1fr); }
+    .guide-body { grid-template-columns: minmax(0, 1fr); }
+    .field input { width: 150px; }
+    .meta-grid { grid-template-columns: minmax(0, 1fr); }
+    .stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .tracking-head { align-items: flex-start; }
+    .track-list-item { flex-wrap: wrap; }
+    .track-list-metrics { max-width: 100%; justify-content: flex-start; }
+    .track-panel { padding: 12px; }
+    .trace-step-hint { margin-left: 0; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: 0.001ms !important; transition-duration: 0.001ms !important; }
+  }
+</style>
+</head>
+<body>
+<div class="page">
+  <header class="page-header">
+    <div>
+      <div class="title-line">
+        <h1>技能运行监控</h1>
+        <span class="preview-badge">交互预览</span>
+      </div>
+    </div>
+    <div class="header-actions">
+      <span class="channel">当前渠道 RMASSIST</span>
+      <button class="btn" id="refreshBtn" type="button">
+        <svg class="refresh-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
+        刷新
+      </button>
+    </div>
+  </header>
+
+  <section class="toolbar" aria-label="筛选条件">
+    <div class="toolbar-group">
+      <div class="segmented" id="rangeSeg" role="tablist" aria-label="时间范围">
+        <button type="button" class="seg active" role="tab" aria-selected="true" data-range="today">今天</button>
+        <button type="button" class="seg" role="tab" aria-selected="false" data-range="last24h">近24小时</button>
+        <button type="button" class="seg" role="tab" aria-selected="false" data-range="last7d">近7天</button>
+      </div>
+      <button type="button" class="range-box" id="rangeBox" aria-haspopup="dialog" aria-expanded="false" aria-controls="rangePopover" title="原型固定基准时间 2026-12-17 09:25 · 点击自定义时间范围">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+        <span id="rangeLabel"></span>
+        <svg class="range-caret" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+      </button>
+    </div>
+    <div class="toolbar-group">
+      <label class="field">分行
+        <select id="branchFilter" aria-label="分行">
+          <option value="">全部分行</option>
+        </select>
+      </label>
+      <label class="field">技能
+        <select id="skillFilter" aria-label="技能">
+          <option value="">全部技能</option>
+        </select>
+      </label>
+      <label class="field">任务类型
+        <select id="taskTypeFilter" aria-label="任务类型">
+          <option value="">全部类型</option>
+          <option value="plan">个人报告 (plan)</option>
+          <option value="list">初筛+精筛 (list)</option>
+        </select>
+      </label>
+      <label class="field">搜索
+        <input id="searchInput" type="search" aria-label="搜索 factory_trace_id、客户ID、任务、分行、客户或客户经理" />
+      </label>
+      <button type="button" class="btn small" id="resetFilters">重置筛选</button>
+    </div>
+  </section>
+
+  <div class="range-popover hidden" id="rangePopover" role="dialog" aria-label="自定义时间范围">
+    <div class="range-popover-head">
+      <strong>自定义时间范围</strong>
+      <span>基准时间 2026-12-17 09:25</span>
+    </div>
+    <div class="range-popover-grid">
+      <label class="range-field">开始时间
+        <input type="datetime-local" id="customStart" step="60" min="2026-12-11T00:00" max="2026-12-17T09:25" />
+      </label>
+      <label class="range-field">结束时间
+        <input type="datetime-local" id="customEnd" step="60" min="2026-12-11T00:00" max="2026-12-17T09:25" />
+      </label>
+    </div>
+    <div class="range-error hidden" id="rangeError" role="alert"></div>
+    <div class="range-popover-actions">
+      <button type="button" class="btn small" id="rangeCancel">取消</button>
+      <button type="button" class="btn small primary" id="rangeApply">应用</button>
+    </div>
+  </div>
+
+  <section class="metrics" id="metrics" aria-label="核心指标"></section>
+
+  <section class="chart-grid">
+    <article class="card chart-card">
+      <div class="card-head">
+        <div>
+          <h2>调用趋势</h2>
+        </div>
+        <div class="segmented" id="chartModeSeg" role="tablist" aria-label="趋势指标">
+          <button type="button" class="seg active" role="tab" aria-selected="true" data-mode="traffic">流量</button>
+          <button type="button" class="seg" role="tab" aria-selected="false" data-mode="duration">耗时</button>
+          <button type="button" class="seg" role="tab" aria-selected="false" data-mode="token">Token</button>
+        </div>
+      </div>
+      <div class="chart-legend" id="chartLegend"></div>
+      <div class="chart-wrap" id="chartWrap">
+        <svg id="trendChart" viewBox="0 0 800 280" role="img" aria-label="调用趋势"></svg>
+        <div class="chart-empty hidden" id="chartEmpty"></div>
+        <div class="chart-tooltip hidden" id="chartTooltip"></div>
+      </div>
+    </article>
+
+    <article class="card list-card failure-card">
+      <div class="card-head">
+        <div>
+          <h2>失败原因</h2>
+        </div>
+      </div>
+      <div class="failure-body">
+        <div class="donut failure-donut">
+          <svg id="failurePie" viewBox="0 0 140 140" role="img" aria-label="错误类型分布"></svg>
+          <div class="donut-center"><strong id="failurePieTotal">0</strong><span>失败</span></div>
+        </div>
+        <div class="failure-legend" id="failureLegend"></div>
+      </div>
+      <div id="failureList"></div>
+    </article>
+  </section>
+
+  <section class="insight-grid">
+    <article class="card list-card">
+      <div class="card-head">
+        <div>
+          <h2>慢子任务 Top 5</h2>
+          <span class="sub">按整体耗时（开始 → 结束）</span>
+        </div>
+      </div>
+      <div id="slowList"></div>
+    </article>
+    <article class="card list-card">
+      <div class="card-head">
+        <div>
+          <h2>模块级统计</h2>
+          <span class="sub">固定模块 key 过滤 · 按模块 key 汇总</span>
+        </div>
+      </div>
+      <div id="moduleStats"></div>
+    </article>
+  </section>
+
+  <section class="card list-views-card" aria-label="子任务列表">
+    <div class="card-head list-views-head">
+      <div>
+        <h2 id="listViewTitle">调用追踪</h2>
+        <span class="sub" id="listViewSub">
+          <span class="tracking-summary" id="trackingSummary"></span>
+          <span id="singleViewSub" class="hidden">一行 = 一个 subtask 请求；模块级统计与缓存命中率仅个人报告参与</span>
+        </span>
+      </div>
+      <div class="list-views-actions">
+        <div class="table-actions hidden" id="detailControls">
+          <label class="field">报告级缓存
+            <select id="tableReportCache" aria-label="报告级缓存">
+              <option value="">全部</option>
+              <option value="hit">命中</option>
+              <option value="miss">未命中</option>
+            </select>
+          </label>
+          <label class="field">模块级缓存
+            <select id="tableModuleCache" aria-label="模块级缓存（仅个人报告）">
+              <option value="">全部</option>
+              <option value="full">全部命中</option>
+              <option value="partial">部分命中</option>
+              <option value="none">无命中</option>
+            </select>
+          </label>
+          <label class="field">状态
+            <select id="tableStatus" aria-label="子任务状态">
+              <option value="">全部状态</option>
+              <option value="success">成功</option>
+              <option value="failed">失败</option>
+              <option value="empty">空结果</option>
+              <option value="skipped">已跳过</option>
+            </select>
+          </label>
+          <button type="button" class="btn small" id="exportBtn">导出 CSV</button>
+        </div>
+        <div class="segmented" id="listViewSeg" role="tablist" aria-label="列表视角">
+          <button type="button" class="seg active" role="tab" aria-selected="true" data-list-view="tracking">追踪视角</button>
+          <button type="button" class="seg" role="tab" aria-selected="false" data-list-view="single">单条视角</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="trackingSection" class="tracking-view" aria-label="调用追踪">
+    <div class="table-wrap">
+      <table class="tracking-table" id="trackingTable">
+        <colgroup>
+          <col style="width:140px" />
+          <col style="width:178px" />
+          <col style="width:112px" />
+          <col style="width:138px" />
+          <col style="width:156px" />
+          <col style="width:150px" />
+          <col style="width:126px" />
+          <col style="width:168px" />
+        </colgroup>
+        <thead>
+          <tr>
+            <th>客户经理 / ID</th>
+            <th>技能</th>
+            <th>分行</th>
+            <th>调用时间</th>
+            <th>子任务请求 / 构成</th>
+            <th class="num">输入 / 输出 Token</th>
+            <th class="num">整体耗时</th>
+            <th>缓存命中数</th>
+          </tr>
+        </thead>
+        <tbody id="trackingBody"></tbody>
+      </table>
+    </div>
+    <div class="table-foot" id="trackingFoot"></div>
+    </div>
+
+    <div id="detailTableSection" class="table-view hidden" aria-label="调用明细">
+    <div class="table-wrap">
+      <table id="detailTable">
+        <colgroup>
+          <col style="width:118px" />
+          <col style="width:164px" />
+          <col style="width:148px" />
+          <col style="width:104px" />
+          <col style="width:114px" />
+          <col style="width:116px" />
+          <col style="width:78px" />
+          <col style="width:52px" />
+          <col style="width:96px" />
+          <col style="width:76px" />
+          <col style="width:84px" />
+          <col style="width:90px" />
+          <col style="width:76px" />
+        </colgroup>
+        <thead>
+          <tr>
+            <th>开始 / 结束时间</th>
+            <th>子任务 / factory_trace_id</th>
+            <th>任务 / 技能</th>
+            <th>分行 / 分行号</th>
+            <th>客户 / ID</th>
+            <th>客户经理 / ID</th>
+            <th class="center">类型</th>
+            <th class="num">模块数</th>
+            <th class="num">输入 / 输出 Token</th>
+            <th class="num">整体耗时</th>
+            <th>报告级缓存</th>
+            <th>模块级缓存</th>
+            <th>状态</th>
+          </tr>
+        </thead>
+        <tbody id="detailBody"></tbody>
+      </table>
+    </div>
+    <div class="table-empty hidden" id="tableEmpty"></div>
+    <div class="table-foot" id="tableFoot"></div>
+    </div>
+  </section>
+
+  <section class="card guide-card">
+    <button type="button" class="guide-toggle" id="guideToggle" aria-expanded="false" aria-controls="guideBody">
+      <span>口径说明<span class="guide-hint">子任务 · 模块级请求 · 两级缓存 · 耗时 · Token</span></span>
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+    </button>
+    <div class="guide-body hidden" id="guideBody">
+      <div class="guide-item">
+        <strong>子任务请求</strong>
+        <span>每个有 factory_trace_id 的 subtask 只同步一次，计 1 次子任务请求；灰字区分个人报告（plan）与初筛+精筛（list）的数量。</span>
+      </div>
+      <div class="guide-item">
+        <strong>模块级请求（仅个人报告）</strong>
+        <span>仅个人报告（plan）按固定模块 key 白名单过滤有效模块日志，模块级请求数 = 有效模块记录数；每条模块记录包含开始时间、结束时间、输入 Token、输出 Token。报告级缓存命中时不执行模块，不产生模块日志；初筛+精筛（list）不统计模块。平均模块数 = 个人报告模块级请求数 / 个人报告子任务请求数，不含初筛+精筛。</span>
+      </div>
+      <div class="guide-item">
+        <strong>报告级缓存命中率（仅个人报告）</strong>
+        <span>= 报告级缓存命中（整份个人报告统计已缓存 / 已有统计复用）的子任务数 / 个人报告子任务请求数。初筛+精筛不缓存，不参与命中率的分子与分母。报告级命中时直接复用整份报告，不再执行模块，因此没有模块信息。</span>
+      </div>
+      <div class="guide-item">
+        <strong>模块级缓存命中率（仅个人报告）</strong>
+        <span>= 命中缓存的模块记录数 / 个人报告模块级请求数，仅统计报告级未命中后实际执行模块的记录，包含模块级部分命中的情况。报告级缓存命中不执行模块，不计入模块级请求或模块级命中。初筛+精筛不参与。</span>
+      </div>
+      <div class="guide-item">
+        <strong>耗时（个人报告 / 初筛+精筛）</strong>
+        <span>个人报告的子任务整体开始 / 结束时间由有效模块聚合（最早开始 / 最晚结束），整体耗时 = 结束时间 - 开始时间；报告级缓存命中没有模块信息，但保留子任务级整体开始 / 结束时间与耗时，参与个人报告耗时统计。初筛+精筛不统计模块，直接取子任务整体开始 / 结束时间与耗时；分别对个人报告（plan）和初筛+精筛（list）子任务取 P95 与平均耗时，调用趋势的耗时视图同时展示 P95（实线）和平均耗时（虚线）。界面时间以固定基准 2026-12-17 09:25 演示。</span>
+      </div>
+      <div class="guide-item">
+        <strong>Token 消耗（输入 / 输出 / 总）</strong>
+        <span>个人报告的输入 / 输出 Token 为其有效模块 Token 求和，报告级缓存命中不执行模块、不产生模块 Token；初筛+精筛取子任务整体 Token，总 Token 为 usedTokens；上方整体输入、输出、总 Token 为所有子任务汇总。失败、空结果、已跳过等未产出有效统计的不计入 Token。平均 Token 消耗：报告级 = 个人报告总 Token / 有 Token 的个人报告子任务数，模块级 = 模块 Token 总和 / 模块级请求数。演示数据中 usedTokens = inputToken + outputToken，真实数据以接口返回字段为准。</span>
+      </div>
+      <div class="guide-item wide">
+        <strong>调用追踪视角</strong>
+        <span>以主任务 trace 聚合调用链（一个 trace 下 1 个初筛+精筛任务 + 0~多个个人报告任务），界面不展示 trace_id；一行按客户经理 × 技能及调用时间展示，点击展开后严格按「初筛+精筛任务 → 个人报告任务 → 模块」的顺序查看，任务与详情可继续下钻。初筛+精筛不统计模块、不参与缓存命中率，个人报告的模块、Token 与两级缓存口径与上方一致。</span>
+      </div>
+    </div>
+  </section>
+</div>
+
+<div class="drawer-mask hidden" id="drawerMask"></div>
+<aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-labelledby="drawerTitle" aria-hidden="true" tabindex="-1">
+  <div class="drawer-head">
+    <div>
+      <span class="eyebrow">子任务详情</span>
+      <h2 id="drawerTitle">—</h2>
+    </div>
+    <button type="button" class="icon-btn" id="drawerClose" aria-label="关闭调用详情">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+    </button>
+  </div>
+  <div class="drawer-body" id="drawerBody"></div>
+</aside>
+
+<div class="toast hidden" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+(function () {
+  "use strict";
+
+  var NOW = new Date(2026, 11, 17, 9, 25, 0);
+  var DAY_MS = 86400000;
+  var PAGE_SIZE = 8;
+
+  var SKILLS = [
+    { id: "wealth-weekly", name: "财富客户周报", task: "个人财富周报生成", weight: 30 },
+    { id: "hnw-monthly", name: "高净值客户月报", task: "高净值客户资产月报", weight: 24 },
+    { id: "fund-holdings", name: "基金持仓分析", task: "基金持仓变化分析", weight: 20 },
+    { id: "deposit-expiry", name: "存款到期提醒", task: "存款到期客户提醒", weight: 15 },
+    { id: "insurance-visit", name: "保险客户回访", task: "保险客户回访任务", weight: 11 }
+  ];
+  var TENANTS = [
+    { name: "张伟", id: "000123" },
+    { name: "李娜", id: "000124" },
+    { name: "王芳", id: "000125" },
+    { name: "赵强", id: "000126" },
+    { name: "陈晨", id: "000127" },
+    { name: "刘洋", id: "000128" },
+    { name: "孙悦", id: "000129" },
+    { name: "周涛", id: "000130" }
+  ];
+  var BRANCHES = [
+    { name: "北京分行", id: "0101" },
+    { name: "上海分行", id: "0201" },
+    { name: "杭州分行", id: "0301" },
+    { name: "南京分行", id: "0401" }
+  ];
+  var CUSTOMERS = [
+    { name: "林晓", uid: "100231", branch: 0 },
+    { name: "何静", uid: "100232", branch: 0 },
+    { name: "陈明", uid: "200341", branch: 1 },
+    { name: "吴悦", uid: "200342", branch: 1 },
+    { name: "许宁", uid: "300451", branch: 2 },
+    { name: "郑凯", uid: "300452", branch: 2 },
+    { name: "冯雪", uid: "400561", branch: 3 },
+    { name: "蒋涛", uid: "400562", branch: 3 }
+  ];
+  var TASK_TYPE_META = {
+    plan: { label: "个人报告", tag: "info" },
+    list: { label: "初筛+精筛", tag: "plain" }
+  };
+  var STATUS_META = {
+    success: { label: "成功", tag: "ok" },
+    failed: { label: "失败", tag: "err" },
+    empty: { label: "空结果", tag: "warn" },
+    skipped: { label: "已跳过", tag: "gray" }
+  };
+  // 固定模块 key 白名单：真实接入时替换为现场约定的 module key 集合。
+  var MODULE_DEFS = [
+    { key: "intent_parse", name: "意图解析", inMin: 2000, inMax: 9000, outMin: 150, outMax: 900, durMin: 350, durMax: 1400 },
+    { key: "customer_profile", name: "客户画像", inMin: 2500, inMax: 10000, outMin: 250, outMax: 1200, durMin: 350, durMax: 1500 },
+    { key: "data_query", name: "数据查询", inMin: 5000, inMax: 20000, outMin: 300, outMax: 1600, durMin: 450, durMax: 2200 },
+    { key: "analysis", name: "分析推理", inMin: 8000, inMax: 30000, outMin: 800, outMax: 4500, durMin: 600, durMax: 2600 },
+    { key: "risk_check", name: "风险校验", inMin: 3000, inMax: 12000, outMin: 200, outMax: 1000, durMin: 300, durMax: 1300 },
+    { key: "product_match", name: "产品匹配", inMin: 4000, inMax: 16000, outMin: 400, outMax: 1800, durMin: 400, durMax: 1700 },
+    { key: "compliance_review", name: "合规审核", inMin: 3000, inMax: 14000, outMin: 200, outMax: 1200, durMin: 350, durMax: 1500 },
+    { key: "report_render", name: "报告生成", inMin: 4000, inMax: 18000, outMin: 700, outMax: 4200, durMin: 500, durMax: 2400 },
+    { key: "summary_generate", name: "摘要生成", inMin: 3000, inMax: 12000, outMin: 500, outMax: 2500, durMin: 400, durMax: 1800 },
+    { key: "formatting", name: "排版整理", inMin: 1500, inMax: 6000, outMin: 200, outMax: 1000, durMin: 250, durMax: 1000 }
+  ];
+  var MODULE_DEF_MAP = {};
+  MODULE_DEFS.forEach(function (d) { MODULE_DEF_MAP[d.key] = d; });
+
+  function $(id) { return document.getElementById(id); }
+  function pad(n, width) {
+    var s = "" + n;
+    while (width && s.length < width) s = "0" + s;
+    return s;
+  }
+  function pad2(n) { return pad(n, 2); }
+  function escapeHtml(value) {
+    return String(value === null || value === undefined ? "" : value)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+  var escapeAttr = escapeHtml;
+  function fmtNumber(n) { return Number(n || 0).toLocaleString("en-US"); }
+  function pct(v) { return (v * 100).toFixed(1) + "%"; }
+  function fmtDateTime(d) {
+    return pad2(d.getMonth() + 1) + "-" + pad2(d.getDate()) + " " +
+      pad2(d.getHours()) + ":" + pad2(d.getMinutes()) + ":" + pad2(d.getSeconds());
+  }
+  function fmtTimeOnly(d) {
+    return pad2(d.getHours()) + ":" + pad2(d.getMinutes()) + ":" + pad2(d.getSeconds());
+  }
+  function fmtFullDate(d) {
+    return d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate());
+  }
+  function fmtFullDateTime(d) {
+    return fmtFullDate(d) + " " + pad2(d.getHours()) + ":" + pad2(d.getMinutes());
+  }
+  function fullDateTime(d) {
+    return d ? fmtFullDate(d) + " " + fmtTimeOnly(d) : "";
+  }
+  function sameDay(a, b) {
+    return a.getFullYear() === b.getFullYear() &&
+      a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+  }
+  function maskCustomerName(name) {
+    var text = String(name || "").trim();
+    if (!text) return "—";
+    if (text.length === 1) return "*";
+    return text.charAt(0) + "*".repeat(text.length - 1);
+  }
+  function fmtDuration(ms) {
+    if (ms === null || ms === undefined || isNaN(ms)) return "—";
+    if (ms >= 1000) return parseFloat((ms / 1000).toFixed(2)) + " s";
+    return Math.round(ms) + " ms";
+  }
+  function fmtBytes(bytes) {
+    if (!bytes) return "0 B";
+    if (bytes >= 1048576) return (bytes / 1048576).toFixed(2) + " MB";
+    if (bytes >= 1024) return (bytes / 1024).toFixed(1) + " KB";
+    return bytes + " B";
+  }
+  function fmtTokens(value) {
+    if (value === null || value === undefined || isNaN(value)) return "—";
+    var n = Number(value);
+    if (n >= 1000000000) return (n / 1000000000).toFixed(2) + "B";
+    if (n >= 1000000) return (n / 1000000).toFixed(1) + "M";
+    if (n >= 1000) return (n / 1000).toFixed(0) + "K";
+    return fmtNumber(n);
+  }
+  function fmtAvgTokens(value) {
+    if (value === null || value === undefined || isNaN(value)) return "—";
+    var n = Number(value);
+    if (n >= 1000000) return (n / 1000000).toFixed(2) + "M";
+    if (n >= 1000) return (n / 1000).toFixed(1) + "K";
+    return fmtNumber(Math.round(n));
+  }
+  function fmtAxisTokens(value) {
+    if (value >= 1000000000) return (value / 1000000000).toFixed(1) + "B";
+    if (value >= 1000000) return (value / 1000000).toFixed(1) + "M";
+    if (value >= 1000) return (value / 1000).toFixed(0) + "K";
+    return String(Math.round(value));
+  }
+  function tag(cls, text) { return '<span class="tag ' + cls + '">' + escapeHtml(text) + "</span>"; }
+
+  /* ---------- 演示数据（固定种子，结果可复现） ---------- */
+  function mulberry32(seed) {
+    var a = seed;
+    return function () {
+      a |= 0;
+      a = (a + 0x6D2B79F5) | 0;
+      var t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  var rng = mulberry32(20261217);
+  function rand() { return rng(); }
+  function randInt(min, max) { return Math.floor(rand() * (max - min + 1)) + min; }
+  function pickWeighted(items) {
+    var total = 0;
+    var i;
+    for (i = 0; i < items.length; i++) total += items[i][1];
+    var r = rand() * total;
+    for (i = 0; i < items.length; i++) {
+      r -= items[i][1];
+      if (r <= 0) return items[i][0];
+    }
+    return items[items.length - 1][0];
+  }
+  function pickSkill() {
+    var total = 0;
+    var i;
+    for (i = 0; i < SKILLS.length; i++) total += SKILLS[i].weight;
+    var r = rand() * total;
+    for (i = 0; i < SKILLS.length; i++) {
+      r -= SKILLS[i].weight;
+      if (r <= 0) return SKILLS[i];
+    }
+    return SKILLS[SKILLS.length - 1];
+  }
+  function randHex(len) {
+    var chars = "0123456789abcdef";
+    var out = "";
+    for (var i = 0; i < len; i++) out += chars.charAt(randInt(0, 15));
+    return out;
+  }
+  function failMessage(cause) {
+    if (cause === "请求超时") return "工厂日志查询接口 10s 超时，未获取到有效模块统计";
+    if (cause === "模型调用超时") return "模型调用超过 30s 未返回，未产出有效模块统计";
+    if (cause === "上游服务不可用") return "上游服务返回 503，未获取到有效模块统计";
+    if (cause === "HTTP 502") return "HTTP 502 Bad Gateway，未获取到有效模块统计";
+    if (cause === "returnCode 非 SUC0000") {
+      var code = ["ERR5001", "ERR4002", "FAIL0001"][randInt(0, 2)];
+      return "returnCode=" + code + "，未获取到有效模块统计";
+    }
+    if (cause === "参数校验失败") return "入参校验失败：缺少必填客户字段，未执行";
+    if (cause === "数据查询超时") return "数据查询接口超时，未获取到有效模块统计";
+    if (cause === "报告生成失败") return "报告生成阶段返回失败，未产出有效模块统计";
+    return "响应缺少 body/list，未获取到有效模块统计";
+  }
+  var FULL_MODULE_KEYS = [
+    "intent_parse", "customer_profile", "data_query", "analysis", "risk_check",
+    "product_match", "compliance_review", "report_render", "summary_generate", "formatting"
+  ];
+  function pickModuleKeys(profile) {
+    // 仅个人报告（plan）任务统计模块；初筛+精筛（list）不统计模块。
+    if (profile === "full") return FULL_MODULE_KEYS.slice();
+    return rand() < 0.7
+      ? ["intent_parse", "data_query", "analysis", "report_render"]
+      : ["intent_parse", "data_query", "report_render"];
+  }
+
+  var records = [];
+  var seqCounter = 0;
+  var traceSerial = 0;
+
+  // 演示数据按“客户经理 × 技能”的调用轮次生成：每轮 1 个初筛+精筛任务 + 2~4 个个人报告任务。
+  var COMBO_LIST = [];
+  TENANTS.forEach(function (manager, index) {
+    COMBO_LIST.push({ manager: manager, skill: SKILLS[index % SKILLS.length] });
+    COMBO_LIST.push({ manager: manager, skill: SKILLS[(index + 2) % SKILLS.length] });
+  });
+
+  function createRecord(occurredAt, manager, skill, taskType, moduleProfile) {
+    seqCounter += 1;
+    traceSerial += 1;
+    var tenant = manager;
+    var customer = CUSTOMERS[(seqCounter - 1) % CUSTOMERS.length];
+    var branch = BRANCHES[customer.branch];
+    var env = rand() < 0.14 ? "uat" : "prd";
+    var traceId = "ft-" + randHex(8);
+    var subtaskId = "st-" + pad2(occurredAt.getMonth() + 1) + pad2(occurredAt.getDate()) + "-" + pad(traceSerial, 4);
+    var executionId = "ex-" + pad(randInt(1000, 9999), 4);
+    var roll = rand();
+    var status;
+    var errorType = "";
+    var errorMessage = "";
+    if (roll < 0.17) {
+      status = "failed";
+      var cause = pickWeighted([
+        ["请求超时", 8], ["模型调用超时", 14], ["上游服务不可用", 13],
+        ["HTTP 502", 8], ["returnCode 非 SUC0000", 10], ["响应结构异常", 6],
+        ["参数校验失败", 12], ["数据查询超时", 12], ["报告生成失败", 12]
+      ]);
+      errorType = cause;
+      errorMessage = failMessage(cause);
+    } else if (roll < 0.17 + 0.025) {
+      status = "empty";
+      errorMessage = "工厂暂无有效模块日志";
+    } else if (roll < 0.17 + 0.025 + 0.015) {
+      status = "skipped";
+      errorType = "日志缺少模块时间字段";
+      errorMessage = "部分模块日志缺少开始/结束时间，未产出有效统计";
+    } else {
+      status = "success";
+    }
+    var reportCacheHit = false;
+    var modules = [];
+    var inputTokens = null;
+    var outputTokens = null;
+    var usedTokens = null;
+    var durationMs = null;
+    var startTime = null;
+    var endTime = null;
+    if (status === "success" && taskType === "plan") {
+      reportCacheHit = rand() < 0.20;
+      if (!reportCacheHit) {
+        var keys = pickModuleKeys(moduleProfile);
+        var cursor = occurredAt.getTime();
+        keys.forEach(function (key) {
+          var def = MODULE_DEF_MAP[key];
+          var startMs = cursor;
+          var moduleDurationMs = randInt(def.durMin, def.durMax);
+          var endMs = startMs + moduleDurationMs;
+          var moduleInputToken = randInt(def.inMin, def.inMax);
+          var moduleOutputToken = randInt(def.outMin, def.outMax);
+          var moduleCacheHit = rand() < 0.22;
+          modules.push({
+            key: key,
+            name: def.name,
+            startTime: new Date(startMs),
+            endTime: new Date(endMs),
+            durationMs: moduleDurationMs,
+            inputToken: moduleInputToken,
+            outputToken: moduleOutputToken,
+            usedTokens: moduleInputToken + moduleOutputToken,
+            cacheHit: moduleCacheHit
+          });
+          cursor = endMs + randInt(40, 240);
+        });
+        inputTokens = 0;
+        outputTokens = 0;
+        usedTokens = 0;
+        modules.forEach(function (m) {
+          inputTokens += m.inputToken;
+          outputTokens += m.outputToken;
+          usedTokens += m.usedTokens;
+        });
+        startTime = modules[0].startTime;
+        endTime = modules[modules.length - 1].endTime;
+        durationMs = endTime.getTime() - startTime.getTime();
+      }
+      // 报告级缓存命中：整份报告直接复用，不执行模块，因此没有模块信息与模块 Token；
+      // 但子任务仍有整体开始 / 结束时间与耗时记录。
+      if (reportCacheHit) {
+        startTime = new Date(occurredAt.getTime());
+        durationMs = randInt(280, 1600);
+        endTime = new Date(startTime.getTime() + durationMs);
+      }
+    } else if (status === "success") {
+      // 初筛+精筛（list）不统计模块、不参与缓存命中率，仅保留子任务级整体时间与 Token。
+      startTime = new Date(occurredAt.getTime());
+      durationMs = randInt(1800, 7600);
+      endTime = new Date(startTime.getTime() + durationMs);
+      inputTokens = randInt(30000, 72000);
+      outputTokens = randInt(3000, 9000);
+      usedTokens = inputTokens + outputTokens;
+    }
+    var moduleHitCount = modules.filter(function (m) { return m.cacheHit; }).length;
+    return {
+      id: "q" + seqCounter,
+      occurredAt: occurredAt,
+      traceId: traceId,
+      subtaskId: subtaskId,
+      executionId: executionId,
+      taskName: skill.task,
+      skillId: skill.id,
+      skillName: skill.name,
+      taskType: taskType,
+      tenant: tenant.name,
+      tenantId: tenant.id,
+      manager: tenant.name,
+      managerId: tenant.id,
+      branch: branch.name,
+      branchId: branch.id,
+      customer: customer.name,
+      customerUid: customer.uid,
+      env: env,
+      status: status,
+      errorType: errorType,
+      errorMessage: errorMessage,
+      reportCacheHit: reportCacheHit,
+      modules: modules,
+      moduleCount: modules.length,
+      moduleHitCount: moduleHitCount,
+      inputToken: inputTokens,
+      outputToken: outputTokens,
+      usedTokens: usedTokens,
+      startTime: startTime,
+      endTime: endTime,
+      durationMs: durationMs
+    };
+  }
+
+  (function generateDataset() {
+    for (var day = 11; day <= 17; day++) {
+      var d = new Date(2026, 11, day);
+      var weekend = d.getDay() === 0 || d.getDay() === 6;
+      for (var hour = 0; hour < 24; hour++) {
+        var hourStart = new Date(2026, 11, day, hour, 0, 0);
+        if (hourStart > NOW) break;
+        var rounds;
+        if (hour === 6) rounds = 1;
+        else if (hour === 7 || hour === 8) rounds = 3;
+        else if (hour >= 9 && hour <= 17) rounds = 2;
+        else if (hour >= 18 && hour <= 21) rounds = 1;
+        else rounds = 0;
+        if (rounds && weekend) rounds = Math.max(1, Math.round(rounds * 0.4));
+        if (rounds && rand() < 0.18) rounds += 1;
+        if (day === 17 && hour === 9) rounds = 2;
+        for (var r = 0; r < rounds; r++) {
+          var combo = COMBO_LIST[randInt(0, COMBO_LIST.length - 1)];
+          var maxMinute = (day === 17 && hour === 9) ? 8 : 50;
+          var listStart = new Date(2026, 11, day, hour, randInt(0, maxMinute), randInt(0, 50));
+          if (listStart.getTime() > NOW.getTime() - 60000) {
+            listStart = new Date(NOW.getTime() - 60000);
+          }
+          // 一个调用链 trace 下固定 1 个初筛+精筛任务 + 多个个人报告任务；trace 仅用于聚合，不在界面展示。
+          var mainTraceId = "tr-" + randHex(10);
+          var listRecord = createRecord(listStart, combo.manager, combo.skill, "list");
+          listRecord.mainTraceId = mainTraceId;
+          records.push(listRecord);
+          // 初筛+精筛任务完成后，基于列表触发多个个人报告任务。
+          var cursor = listStart.getTime() +
+            (listRecord.durationMs !== null && listRecord.durationMs !== undefined
+              ? listRecord.durationMs
+              : randInt(1500, 4000)) + randInt(400, 1600);
+          var planCount = randInt(2, 4);
+          for (var p = 0; p < planCount; p++) {
+            var planStart = new Date(cursor);
+            if (planStart.getTime() > NOW.getTime() - 5000) {
+              planStart = new Date(NOW.getTime() - 5000);
+            }
+            // 每条调用链的第一个个人报告演示最多 10 个模块，其余报告 3~4 个模块。
+            var planRecord = createRecord(planStart, combo.manager, combo.skill, "plan", p === 0 ? "full" : "");
+            planRecord.mainTraceId = mainTraceId;
+            // 同一调用链归属同一分行
+            planRecord.branch = listRecord.branch;
+            planRecord.branchId = listRecord.branchId;
+            records.push(planRecord);
+            cursor = planStart.getTime() +
+              (planRecord.durationMs !== null && planRecord.durationMs !== undefined
+                ? planRecord.durationMs
+                : randInt(1500, 4000)) + randInt(600, 2200);
+          }
+        }
+      }
+    }
+    records.sort(function (a, b) { return a.occurredAt - b.occurredAt; });
+  })();
+
+  /* ---------- 状态与聚合 ---------- */
+  var state = {
+    view: "tracking",
+    range: "today",
+    branch: "",
+    skill: "",
+    taskType: "",
+    search: "",
+    customStart: null,
+    customEnd: null,
+    tableReportCache: "",
+    tableModuleCache: "",
+    tableStatus: "",
+    page: 1,
+    trackingPage: 1,
+    chartMode: "traffic",
+    expandedGroups: {},
+    selectedPlans: {}
+  };
+  var currentList = [];
+  var currentBuckets = [];
+  var lastFocus = null;
+  var lastTrackingFilterKey = "";
+
+  function rangeBounds(range) {
+    if (range === "today") return { start: new Date(2026, 11, 17, 0, 0, 0), end: NOW };
+    if (range === "last24h") return { start: new Date(NOW.getTime() - 24 * 3600000), end: NOW };
+    if (range === "custom" && state.customStart && state.customEnd) {
+      return { start: state.customStart, end: state.customEnd };
+    }
+    return { start: new Date(2026, 11, 11, 0, 0, 0), end: NOW };
+  }
+  function getFiltered() {
+    var bounds = rangeBounds(state.range);
+    var startMs = bounds.start.getTime();
+    var endMs = bounds.end.getTime();
+    var q = state.search.trim().toLowerCase();
+    return records.filter(function (r) {
+      var t = r.occurredAt.getTime();
+      if (t < startMs || t > endMs) return false;
+      if (state.branch && r.branchId !== state.branch) return false;
+      if (state.skill && r.skillId !== state.skill) return false;
+      if (state.taskType && r.taskType !== state.taskType) return false;
+      if (q) {
+        var moduleText = r.modules.map(function (m) { return m.key + " " + m.name; }).join(" ");
+        var hay = (r.traceId + " " + r.subtaskId + " " + r.executionId + " " + r.taskName + " " +
+          r.skillName + " " + r.branch + " " + r.branchId + " " +
+          maskCustomerName(r.customer) + " " + r.customerUid + " " +
+          r.manager + " " + r.managerId + " " + moduleText).toLowerCase();
+        if (hay.indexOf(q) === -1) return false;
+      }
+      return true;
+    });
+  }
+  function average(arr) {
+    if (!arr.length) return null;
+    var s = 0;
+    for (var i = 0; i < arr.length; i++) s += arr[i];
+    return s / arr.length;
+  }
+  function percentile(arr, p) {
+    if (!arr.length) return null;
+    var sorted = arr.slice().sort(function (a, b) { return a - b; });
+    var idx = Math.ceil((p / 100) * sorted.length) - 1;
+    if (idx < 0) idx = 0;
+    if (idx >= sorted.length) idx = sorted.length - 1;
+    return sorted[idx];
+  }
+  function summarize(list) {
+    var total = list.length;
+    var planCount = 0;
+    var listCount = 0;
+    var reportHits = 0;
+    var moduleRequests = 0;
+    var moduleHits = 0;
+    var reportHitModules = 0;
+    var partialHitModules = 0;
+    var partialHitSubtasks = 0;
+    var inputTokens = 0;
+    var outputTokens = 0;
+    var totalTokens = 0;
+    var tokenSubtasks = 0;
+    var planTokenSubtasks = 0;
+    var planTotalTokens = 0;
+    var planInputTokens = 0;
+    var planOutputTokens = 0;
+    var listTokenSubtasks = 0;
+    var listTotalTokens = 0;
+    var listInputTokens = 0;
+    var listOutputTokens = 0;
+    var moduleTotalTokens = 0;
+    var success = 0;
+    var failed = 0;
+    var empty = 0;
+    var skipped = 0;
+    var failureMap = {};
+    var planDurations = [];
+    var listDurations = [];
+    var moduleMap = {};
+    list.forEach(function (r) {
+      if (r.taskType === "plan") planCount += 1;
+      else listCount += 1;
+      if (r.status === "success") success += 1;
+      else if (r.status === "failed") {
+        failed += 1;
+        failureMap[r.errorType] = (failureMap[r.errorType] || 0) + 1;
+      } else if (r.status === "empty") empty += 1;
+      else if (r.status === "skipped") skipped += 1;
+      // 缓存与模块级统计仅针对个人报告（plan）；初筛+精筛（list）不参与。
+      if (r.taskType === "plan") {
+        if (r.reportCacheHit) {
+          reportHits += 1;
+          reportHitModules += r.moduleHitCount;
+        } else if (r.moduleHitCount > 0) {
+          partialHitSubtasks += 1;
+          partialHitModules += r.moduleHitCount;
+        }
+        moduleRequests += r.moduleCount;
+        moduleHits += r.moduleHitCount;
+      }
+      if (r.inputToken !== null && r.inputToken !== undefined) {
+        tokenSubtasks += 1;
+        inputTokens += r.inputToken;
+        outputTokens += r.outputToken;
+        totalTokens += r.usedTokens;
+        if (r.taskType === "plan") {
+          planTokenSubtasks += 1;
+          planTotalTokens += r.usedTokens;
+          planInputTokens += r.inputToken;
+          planOutputTokens += r.outputToken;
+        } else {
+          listTokenSubtasks += 1;
+          listTotalTokens += r.usedTokens;
+          listInputTokens += r.inputToken;
+          listOutputTokens += r.outputToken;
+        }
+      }
+      if (r.durationMs !== null && r.durationMs !== undefined) {
+        if (r.taskType === "plan") planDurations.push(r.durationMs);
+        else listDurations.push(r.durationMs);
+      }
+      r.modules.forEach(function (m) {
+        if (!moduleMap[m.key]) {
+          moduleMap[m.key] = {
+            key: m.key, name: m.name, count: 0, hits: 0,
+            durationSum: 0, inputTokens: 0, outputTokens: 0, usedTokens: 0
+          };
+        }
+        var entry = moduleMap[m.key];
+        entry.count += 1;
+        if (m.cacheHit) entry.hits += 1;
+        entry.durationSum += m.durationMs;
+        entry.inputTokens += m.inputToken;
+        entry.outputTokens += m.outputToken;
+        entry.usedTokens += m.usedTokens;
+        moduleTotalTokens += m.usedTokens;
+      });
+    });
+    var moduleList = Object.keys(moduleMap).map(function (k) {
+      var m = moduleMap[k];
+      return {
+        key: m.key,
+        name: m.name,
+        count: m.count,
+        hits: m.hits,
+        hitRate: m.count ? m.hits / m.count : 0,
+        avgDuration: m.count ? m.durationSum / m.count : null,
+        avgTokens: m.count ? m.usedTokens / m.count : null,
+        inputTokens: m.inputTokens,
+        outputTokens: m.outputTokens
+      };
+    }).sort(function (a, b) { return b.count - a.count; });
+    var failureList = Object.keys(failureMap).map(function (k) {
+      return { label: k, count: failureMap[k] };
+    }).sort(function (a, b) { return b.count - a.count; });
+    return {
+      total: total,
+      planCount: planCount,
+      listCount: listCount,
+      reportHits: reportHits,
+      reportHitRate: planCount ? reportHits / planCount : 0,
+      moduleRequests: moduleRequests,
+      moduleHits: moduleHits,
+      moduleHitRate: moduleRequests ? moduleHits / moduleRequests : 0,
+      reportHitModules: reportHitModules,
+      partialHitModules: partialHitModules,
+      partialHitSubtasks: partialHitSubtasks,
+      avgModules: planCount ? moduleRequests / planCount : 0,
+      inputTokens: inputTokens,
+      outputTokens: outputTokens,
+      totalTokens: totalTokens,
+      tokenSubtasks: tokenSubtasks,
+      tokenCoverage: total ? tokenSubtasks / total : 0,
+      avgTokensPerSubtask: tokenSubtasks ? totalTokens / tokenSubtasks : null,
+      planTokenSubtasks: planTokenSubtasks,
+      planInputTokens: planInputTokens,
+      planOutputTokens: planOutputTokens,
+      planTotalTokens: planTotalTokens,
+      listTokenSubtasks: listTokenSubtasks,
+      listInputTokens: listInputTokens,
+      listOutputTokens: listOutputTokens,
+      listTotalTokens: listTotalTokens,
+      avgReportTokens: planTokenSubtasks ? planTotalTokens / planTokenSubtasks : null,
+      avgModuleTokens: moduleRequests ? moduleTotalTokens / moduleRequests : null,
+      success: success,
+      failed: failed,
+      empty: empty,
+      skipped: skipped,
+      failureList: failureList,
+      planP95: percentile(planDurations, 95),
+      listP95: percentile(listDurations, 95),
+      planAvg: average(planDurations),
+      listAvg: average(listDurations),
+      planSamples: planDurations.length,
+      listSamples: listDurations.length,
+      moduleList: moduleList
+    };
+  }
+
+  /* ---------- 时间分桶 ---------- */
+  function blankBucket(date, label) {
+    return {
+      date: date, label: label,
+      total: 0, planCount: 0, listCount: 0,
+      moduleRequests: 0, moduleHits: 0, moduleMisses: 0,
+      inputTokens: 0, outputTokens: 0, tokenTotal: 0, tokenSubtasks: 0,
+      planDurations: [], listDurations: [],
+      planP95: null, listP95: null, planAvg: null, listAvg: null
+    };
+  }
+  function addToBucket(bucket, r) {
+    bucket.total += 1;
+    if (r.taskType === "plan") bucket.planCount += 1;
+    else bucket.listCount += 1;
+    if (r.taskType === "plan") {
+      bucket.moduleRequests += r.moduleCount;
+      bucket.moduleHits += r.moduleHitCount;
+      bucket.moduleMisses += r.moduleCount - r.moduleHitCount;
+    }
+    if (r.usedTokens !== null && r.usedTokens !== undefined) {
+      bucket.inputTokens += r.inputToken || 0;
+      bucket.outputTokens += r.outputToken || 0;
+      bucket.tokenTotal += r.usedTokens;
+      bucket.tokenSubtasks += 1;
+    }
+    if (r.durationMs !== null && r.durationMs !== undefined) {
+      if (r.taskType === "plan") bucket.planDurations.push(r.durationMs);
+      else bucket.listDurations.push(r.durationMs);
+    }
+  }
+  function buildTrend(range, list) {
+    var buckets = [];
+    var ordered = list.slice().sort(function (a, b) { return a.occurredAt - b.occurredAt; });
+    var i;
+    if (range === "last7d") {
+      for (i = 0; i < 7; i++) {
+        var dayDate = new Date(2026, 11, 11 + i, 0, 0, 0);
+        buckets.push(blankBucket(dayDate, pad2(dayDate.getMonth() + 1) + "-" + pad2(dayDate.getDate())));
+      }
+      var dayStart = new Date(2026, 11, 11, 0, 0, 0).getTime();
+      ordered.forEach(function (r) {
+        var d = r.occurredAt;
+        var idx = Math.floor((new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime() - dayStart) / DAY_MS);
+        if (idx >= 0 && idx < 7) addToBucket(buckets[idx], r);
+      });
+    } else if (range === "today") {
+      for (i = 0; i <= NOW.getHours(); i++) {
+        var hourDate = new Date(2026, 11, 17, i, 0, 0);
+        buckets.push(blankBucket(hourDate, pad2(i) + ":00"));
+      }
+      ordered.forEach(function (r) {
+        var idx = r.occurredAt.getHours();
+        if (idx >= 0 && idx < buckets.length) addToBucket(buckets[idx], r);
+      });
+    } else if (range === "custom") {
+      var customBounds = rangeBounds("custom");
+      var spanMs = customBounds.end.getTime() - customBounds.start.getTime();
+      if (spanMs <= 36 * 3600000) {
+        var hourStart = new Date(customBounds.start.getTime());
+        hourStart.setMinutes(0, 0, 0);
+        var hourCount = Math.floor((customBounds.end.getTime() - hourStart.getTime()) / 3600000) + 1;
+        hourCount = Math.min(Math.max(hourCount, 1), 48);
+        for (i = 0; i < hourCount; i++) {
+          var hDate = new Date(hourStart.getTime() + i * 3600000);
+          buckets.push(blankBucket(hDate, pad2(hDate.getHours()) + ":00"));
+        }
+        ordered.forEach(function (r) {
+          var idx = Math.floor((r.occurredAt.getTime() - hourStart.getTime()) / 3600000);
+          if (idx >= 0 && idx < buckets.length) addToBucket(buckets[idx], r);
+        });
+      } else {
+        var customDayStart = new Date(customBounds.start.getFullYear(), customBounds.start.getMonth(), customBounds.start.getDate(), 0, 0, 0);
+        var dayCount = Math.floor((customBounds.end.getTime() - customDayStart.getTime()) / DAY_MS) + 1;
+        dayCount = Math.min(Math.max(dayCount, 1), 31);
+        for (i = 0; i < dayCount; i++) {
+          var cDay = new Date(customDayStart.getTime() + i * DAY_MS);
+          buckets.push(blankBucket(cDay, pad2(cDay.getMonth() + 1) + "-" + pad2(cDay.getDate())));
+        }
+        ordered.forEach(function (r) {
+          var d = r.occurredAt;
+          var idx = Math.floor((new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime() - customDayStart.getTime()) / DAY_MS);
+          if (idx >= 0 && idx < buckets.length) addToBucket(buckets[idx], r);
+        });
+      }
+    } else {
+      var start = new Date(NOW.getTime() - 24 * 3600000);
+      start.setMinutes(0, 0, 0);
+      var count = Math.floor((NOW.getTime() - start.getTime()) / 3600000) + 1;
+      for (i = 0; i < count; i++) {
+        var slotDate = new Date(start.getTime() + i * 3600000);
+        buckets.push(blankBucket(slotDate, pad2(slotDate.getHours()) + ":00"));
+      }
+      ordered.forEach(function (r) {
+        var idx = Math.floor((r.occurredAt.getTime() - start.getTime()) / 3600000);
+        if (idx >= 0 && idx < buckets.length) addToBucket(buckets[idx], r);
+      });
+    }
+    buckets.forEach(function (b) {
+      b.planP95 = percentile(b.planDurations, 95);
+      b.listP95 = percentile(b.listDurations, 95);
+      b.planAvg = average(b.planDurations);
+      b.listAvg = average(b.listDurations);
+    });
+    return buckets;
+  }
+  function niceAxisMax(value, ticks) {
+    if (!(value > 0)) return ticks;
+    var rough = value / ticks;
+    var mag = Math.pow(10, Math.floor(Math.log(rough) / Math.LN10));
+    var norm = rough / mag;
+    var step = norm <= 1 ? mag : norm <= 2 ? 2 * mag : norm <= 5 ? 5 * mag : 10 * mag;
+    return step * ticks;
+  }
+  function niceCountMax(value, ticks) {
+    var max = niceAxisMax(value, ticks);
+    if (max / ticks < 1) max = ticks;
+    return max;
+  }
+  function fmtAxisCount(v) {
+    if (v >= 1000) return parseFloat((v / 1000).toFixed(1)) + "k";
+    return String(Math.round(v));
+  }
+  function fmtAxisMs(v) {
+    if (v >= 1000) return parseFloat((v / 1000).toFixed(1)) + " s";
+    if (v < 10 && v % 1 !== 0) return v.toFixed(1) + " ms";
+    return Math.round(v) + " ms";
+  }
+  function labelTickIndices(n, maxTicks) {
+    if (n <= 0) return [];
+    if (n <= maxTicks) {
+      var all = [];
+      for (var i = 0; i < n; i++) all.push(i);
+      return all;
+    }
+    var step = Math.ceil((n - 1) / (maxTicks - 1));
+    var result = [];
+    var j;
+    for (j = 0; j < n; j += step) result.push(j);
+    if (result[result.length - 1] !== n - 1 &&
+        n - 1 - result[result.length - 1] > step / 2) {
+      result.push(n - 1);
+    }
+    return result;
+  }
+
+  /* ---------- 图表渲染 ---------- */
+  function xAxisLabels(buckets, W, L, slot, Y) {
+    var parts = [];
+    labelTickIndices(buckets.length, 7).forEach(function (idx) {
+      var x = L + (idx + 0.5) * slot;
+      parts.push('<text x="' + x.toFixed(1) + '" y="' + Y + '" text-anchor="middle" font-size="10.5" fill="#7f8da1">' +
+        escapeHtml(buckets[idx].label) + "</text>");
+    });
+    return parts.join("");
+  }
+  function overlayRects(buckets, L, slot, T, ph) {
+    var parts = [];
+    buckets.forEach(function (b, idx) {
+      var x = L + idx * slot;
+      parts.push('<rect class="bucket-hit" data-index="' + idx + '" x="' + x.toFixed(2) + '" y="' + T +
+        '" width="' + slot.toFixed(2) + '" height="' + ph + '" fill="transparent" />');
+    });
+    return parts.join("");
+  }
+
+  function buildTrafficSvg(buckets) {
+    var W = 800;
+    var H = 280;
+    var L = 46;
+    var R = 50;
+    var T = 14;
+    var B = 30;
+    var pw = W - L - R;
+    var ph = H - T - B;
+    var n = buckets.length;
+    var slot = pw / n;
+    var barW = Math.min(28, Math.max(5, slot * 0.52));
+    var maxTotal = 1;
+    var maxModules = 1;
+    buckets.forEach(function (b) {
+      if (b.total > maxTotal) maxTotal = b.total;
+      if (b.moduleRequests > maxModules) maxModules = b.moduleRequests;
+    });
+    var leftMax = niceCountMax(maxTotal, 4);
+    var rightMax = niceCountMax(maxModules, 4);
+    var parts = [];
+    var g;
+    var y;
+    for (g = 0; g <= 4; g++) {
+      y = T + ph - (ph * g) / 4;
+      parts.push('<line x1="' + L + '" y1="' + y + '" x2="' + (W - R) + '" y2="' + y + '" stroke="#e9eff6" stroke-width="1" />');
+      parts.push('<text x="' + (L - 7) + '" y="' + (y + 3.5) + '" text-anchor="end" font-size="10.5" fill="#7f8da1">' + fmtAxisCount((leftMax * g) / 4) + "</text>");
+      parts.push('<text x="' + (W - R + 7) + '" y="' + (y + 3.5) + '" text-anchor="start" font-size="10.5" fill="#7f8da1">' + fmtAxisCount((rightMax * g) / 4) + "</text>");
+    }
+    parts.push(xAxisLabels(buckets, W, L, slot, H - 9));
+    var base = T + ph;
+    buckets.forEach(function (b, idx) {
+      var x = L + idx * slot + (slot - barW) / 2;
+      var planH = (b.planCount / leftMax) * ph;
+      var listH = (b.listCount / leftMax) * ph;
+      if (planH > 0) {
+        parts.push('<rect x="' + x.toFixed(1) + '" y="' + (base - planH).toFixed(1) + '" width="' + barW.toFixed(1) +
+          '" height="' + Math.max(0.5, planH).toFixed(1) + '" rx="1.5" fill="#2f5fe8" />');
+      }
+      if (listH > 0) {
+        parts.push('<rect x="' + x.toFixed(1) + '" y="' + (base - planH - listH).toFixed(1) + '" width="' + barW.toFixed(1) +
+          '" height="' + Math.max(0.5, listH).toFixed(1) + '" rx="1.5" fill="#8d9bb0" />');
+      }
+    });
+    var pts = [];
+    buckets.forEach(function (b, idx) {
+      var x = L + (idx + 0.5) * slot;
+      var yv = T + ph - (b.moduleRequests / rightMax) * ph;
+      pts.push([x, yv]);
+    });
+    if (pts.length > 1) {
+      parts.push('<polyline points="' + pts.map(function (p) { return p[0].toFixed(1) + "," + p[1].toFixed(1); }).join(" ") +
+        '" fill="none" stroke="#a9651f" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" />');
+    }
+    pts.forEach(function (p) {
+      parts.push('<circle cx="' + p[0].toFixed(1) + '" cy="' + p[1].toFixed(1) + '" r="2.6" fill="#ffffff" stroke="#a9651f" stroke-width="2" />');
+    });
+    parts.push(overlayRects(buckets, L, slot, T, ph));
+    return parts.join("");
+  }
+
+  function buildTokenSvg(buckets) {
+    var W = 800;
+    var H = 280;
+    var L = 56;
+    var R = 22;
+    var T = 14;
+    var B = 30;
+    var pw = W - L - R;
+    var ph = H - T - B;
+    var n = buckets.length;
+    var slot = pw / n;
+    var barW = Math.min(28, Math.max(5, slot * 0.52));
+    var maxTotal = 1;
+    buckets.forEach(function (b) {
+      if (b.tokenTotal > maxTotal) maxTotal = b.tokenTotal;
+    });
+    var yMax = niceAxisMax(maxTotal, 4);
+    var parts = [];
+    var g;
+    var y;
+    for (g = 0; g <= 4; g++) {
+      y = T + ph - (ph * g) / 4;
+      parts.push('<line x1="' + L + '" y1="' + y + '" x2="' + (W - R) + '" y2="' + y + '" stroke="#e9eff6" stroke-width="1" />');
+      parts.push('<text x="' + (L - 7) + '" y="' + (y + 3.5) + '" text-anchor="end" font-size="10.5" fill="#7f8da1">' + fmtAxisTokens((yMax * g) / 4) + "</text>");
+    }
+    parts.push(xAxisLabels(buckets, W, L, slot, H - 9));
+    var base = T + ph;
+    buckets.forEach(function (b, idx) {
+      var x = L + idx * slot + (slot - barW) / 2;
+      var inputH = (b.inputTokens / yMax) * ph;
+      var outputH = (b.outputTokens / yMax) * ph;
+      if (inputH > 0) {
+        parts.push('<rect x="' + x.toFixed(1) + '" y="' + (base - inputH).toFixed(1) + '" width="' + barW.toFixed(1) +
+          '" height="' + Math.max(0.5, inputH).toFixed(1) + '" rx="1.5" fill="#2f5fe8" />');
+      }
+      if (outputH > 0) {
+        parts.push('<rect x="' + x.toFixed(1) + '" y="' + (base - inputH - outputH).toFixed(1) + '" width="' + barW.toFixed(1) +
+          '" height="' + Math.max(0.5, outputH).toFixed(1) + '" rx="1.5" fill="#1e7a5a" />');
+      }
+    });
+    parts.push(overlayRects(buckets, L, slot, T, ph));
+    return parts.join("");
+  }
+
+  function buildDurationSvg(buckets) {
+    var W = 800;
+    var H = 280;
+    var L = 54;
+    var R = 22;
+    var T = 14;
+    var B = 30;
+    var pw = W - L - R;
+    var ph = H - T - B;
+    var n = buckets.length;
+    var slot = pw / n;
+    var maxVal = 1;
+    buckets.forEach(function (b) {
+      if (b.planP95 !== null && b.planP95 > maxVal) maxVal = b.planP95;
+      if (b.listP95 !== null && b.listP95 > maxVal) maxVal = b.listP95;
+      if (b.planAvg !== null && b.planAvg > maxVal) maxVal = b.planAvg;
+      if (b.listAvg !== null && b.listAvg > maxVal) maxVal = b.listAvg;
+    });
+    var yMax = niceAxisMax(maxVal, 4);
+    var parts = [];
+    var g;
+    var y;
+    for (g = 0; g <= 4; g++) {
+      y = T + ph - (ph * g) / 4;
+      parts.push('<line x1="' + L + '" y1="' + y + '" x2="' + (W - R) + '" y2="' + y + '" stroke="#e9eff6" stroke-width="1" />');
+      parts.push('<text x="' + (L - 7) + '" y="' + (y + 3.5) + '" text-anchor="end" font-size="10.5" fill="#7f8da1">' + fmtAxisMs((yMax * g) / 4) + "</text>");
+    }
+    parts.push(xAxisLabels(buckets, W, L, slot, H - 9));
+    function lineMarkup(key, color, dashed) {
+      var out = [];
+      var segments = [];
+      var current = [];
+      buckets.forEach(function (b, idx) {
+        var v = b[key];
+        if (v === null || v === undefined) {
+          if (current.length) { segments.push(current); current = []; }
+          return;
+        }
+        current.push([L + (idx + 0.5) * slot, T + ph - (v / yMax) * ph]);
+      });
+      if (current.length) segments.push(current);
+      segments.forEach(function (seg) {
+        if (seg.length > 1) {
+          out.push('<polyline points="' + seg.map(function (p) { return p[0].toFixed(1) + "," + p[1].toFixed(1); }).join(" ") +
+            '" fill="none" stroke="' + color + '" stroke-width="' + (dashed ? "1.7" : "2") + '"' +
+            (dashed ? ' stroke-dasharray="5 4"' : "") +
+            ' stroke-linejoin="round" stroke-linecap="round" />');
+        }
+        seg.forEach(function (p) {
+          out.push('<circle cx="' + p[0].toFixed(1) + '" cy="' + p[1].toFixed(1) + '" r="' + (dashed ? "2.1" : "2.6") +
+            '" fill="#ffffff" stroke="' + color + '" stroke-width="' + (dashed ? "1.7" : "2") + '" />');
+        });
+      });
+      return out.join("");
+    }
+    parts.push(lineMarkup("planAvg", "#2f5fe8", true));
+    parts.push(lineMarkup("listAvg", "#a9651f", true));
+    parts.push(lineMarkup("planP95", "#2f5fe8", false));
+    parts.push(lineMarkup("listP95", "#a9651f", false));
+    parts.push(overlayRects(buckets, L, slot, T, ph));
+    return parts.join("");
+  }
+
+  function ttRow(label, value, color) {
+    return '<div class="tt-row"><span class="tt-label"><i class="tt-dot" style="background:' + color + '"></i>' +
+      label + "</span><strong>" + value + "</strong></div>";
+  }
+  function tipTitle(b) {
+    if (b.label.indexOf("-") !== -1) return fmtFullDate(b.date);
+    return pad2(b.date.getMonth() + 1) + "-" + pad2(b.date.getDate()) + " " + pad2(b.date.getHours()) + ":00";
+  }
+  function showChartTip(idx, event) {
+    var b = currentBuckets[idx];
+    if (!b) return;
+    var tooltip = $("chartTooltip");
+    var wrap = $("chartWrap");
+    var rect = wrap.getBoundingClientRect();
+    var html = '<div class="tt-title">' + escapeHtml(tipTitle(b)) + "</div>";
+    if (state.chartMode === "duration") {
+      html += ttRow("个人报告 P95", fmtDuration(b.planP95), "#2f5fe8");
+      html += ttRow("个人报告平均", fmtDuration(b.planAvg), "#2f5fe8");
+      html += ttRow("初筛+精筛 P95", fmtDuration(b.listP95), "#a9651f");
+      html += ttRow("初筛+精筛平均", fmtDuration(b.listAvg), "#a9651f");
+      html += ttRow("个人报告样本", b.planDurations.length + " 个", "#7f8da1");
+      html += ttRow("初筛+精筛样本", b.listDurations.length + " 个", "#7f8da1");
+    } else if (state.chartMode === "token") {
+      html += ttRow("输入 Token", fmtTokens(b.inputTokens), "#2f5fe8");
+      html += ttRow("输出 Token", fmtTokens(b.outputTokens), "#1e7a5a");
+      html += ttRow("总 Token", fmtTokens(b.tokenTotal), "#8d9bb0");
+      html += ttRow("统计子任务", b.tokenSubtasks + " 个", "#a9651f");
+    } else {
+      html += ttRow("子任务请求", b.total + " 次", "#8d9bb0");
+      html += ttRow("个人报告（plan）", b.planCount + " 次", "#2f5fe8");
+      html += ttRow("初筛+精筛（list）", b.listCount + " 次", "#7f8da1");
+      html += ttRow("模块级请求（个人报告）", b.moduleRequests + " 次", "#a9651f");
+      html += ttRow("模块命中 / 未命中", b.moduleHits + " / " + b.moduleMisses, "#1e7a5a");
+    }
+    tooltip.innerHTML = html;
+    tooltip.classList.remove("hidden");
+    var left = event.clientX - rect.left + 14;
+    var top = event.clientY - rect.top - 10;
+    var tw = tooltip.offsetWidth;
+    var th = tooltip.offsetHeight;
+    if (left + tw > rect.width - 4) left = event.clientX - rect.left - tw - 14;
+    if (left < 4) left = 4;
+    if (top + th > rect.height - 4) top = rect.height - th - 4;
+    if (top < 4) top = 4;
+    tooltip.style.left = left + "px";
+    tooltip.style.top = top + "px";
+  }
+  function hideChartTip() { $("chartTooltip").classList.add("hidden"); }
+
+  function renderChart(list) {
+    var buckets = buildTrend(state.range, list);
+    currentBuckets = buckets;
+    var svg = $("trendChart");
+    var wrap = $("chartWrap");
+    var emptyEl = $("chartEmpty");
+    var legendEl = $("chartLegend");
+    var isDuration = state.chartMode === "duration";
+    var isToken = state.chartMode === "token";
+    if (isDuration) {
+      legendEl.innerHTML =
+        '<span class="legend-item"><span class="legend-swatch line" style="border-top-color:#2f5fe8"></span>个人报告 P95 耗时</span>' +
+        '<span class="legend-item"><span class="legend-swatch line dashed" style="border-top-color:#2f5fe8"></span>个人报告平均耗时</span>' +
+        '<span class="legend-item"><span class="legend-swatch line" style="border-top-color:#a9651f"></span>初筛+精筛 P95 耗时</span>' +
+        '<span class="legend-item"><span class="legend-swatch line dashed" style="border-top-color:#a9651f"></span>初筛+精筛平均耗时</span>';
+    } else if (isToken) {
+      legendEl.innerHTML =
+        '<span class="legend-item"><span class="legend-swatch" style="background:#2f5fe8"></span>输入 Token（子任务汇总）</span>' +
+        '<span class="legend-item"><span class="legend-swatch" style="background:#1e7a5a"></span>输出 Token（子任务汇总）</span>';
+    } else {
+      legendEl.innerHTML =
+        '<span class="legend-item"><span class="legend-swatch" style="background:#2f5fe8"></span>个人报告</span>' +
+        '<span class="legend-item"><span class="legend-swatch" style="background:#8d9bb0"></span>初筛+精筛</span>' +
+        '<span class="legend-item"><span class="legend-swatch line" style="border-top-color:#a9651f"></span>模块级请求</span>';
+    }
+    if (!list.length) {
+      svg.innerHTML = "";
+      emptyEl.textContent = "当前筛选条件下暂无子任务请求";
+      emptyEl.classList.remove("hidden");
+      wrap.classList.add("is-empty");
+      hideChartTip();
+      return;
+    }
+    if (isDuration && !buckets.some(function (b) { return b.planP95 !== null || b.listP95 !== null || b.planAvg !== null || b.listAvg !== null; })) {
+      svg.innerHTML = "";
+      emptyEl.textContent = "当前范围内没有可统计整体耗时的子任务";
+      emptyEl.classList.remove("hidden");
+      wrap.classList.add("is-empty");
+      hideChartTip();
+      return;
+    }
+    if (isToken && !buckets.some(function (b) { return b.tokenTotal > 0; })) {
+      svg.innerHTML = "";
+      emptyEl.textContent = "当前范围内暂无可展示的 Token 数据";
+      emptyEl.classList.remove("hidden");
+      wrap.classList.add("is-empty");
+      hideChartTip();
+      return;
+    }
+    emptyEl.classList.add("hidden");
+    wrap.classList.remove("is-empty");
+    svg.innerHTML = isDuration ? buildDurationSvg(buckets) : isToken ? buildTokenSvg(buckets) : buildTrafficSvg(buckets);
+    svg.setAttribute("aria-label", isDuration
+      ? "按时间分桶的子任务整体耗时折线图，实线展示个人报告与初筛+精筛 P95 耗时，虚线展示个人报告与初筛+精筛平均耗时"
+      : isToken
+        ? "按时间分桶的 Token 消耗堆叠柱状图，展示子任务汇总的输入 Token 和输出 Token"
+        : "按时间分桶的调用趋势图，堆叠展示个人报告与初筛+精筛子任务请求数，折线展示个人报告模块级请求数");
+    Array.prototype.forEach.call(svg.querySelectorAll(".bucket-hit"), function (el) {
+      var idx = parseInt(el.getAttribute("data-index"), 10);
+      el.addEventListener("mousemove", function (ev) { showChartTip(idx, ev); });
+      el.addEventListener("mouseleave", hideChartTip);
+    });
+  }
+
+  /* ---------- 指标 / 缓存 / 列表 / 表格 ---------- */
+  function renderMetrics(s) {
+    var inputShare = s.totalTokens ? pct(s.inputTokens / s.totalTokens) : "—";
+    var outputShare = s.totalTokens ? pct(s.outputTokens / s.totalTokens) : "—";
+    var avgTokensText = s.avgTokensPerSubtask === null ? "—" : fmtNumber(Math.round(s.avgTokensPerSubtask));
+    var avgModulesText = s.planCount ? s.avgModules.toFixed(1) : "—";
+    var planShare = s.total ? pct(s.planCount / s.total) : "—";
+    var listShare = s.total ? pct(s.listCount / s.total) : "—";
+    var listTokenShare = s.totalTokens ? pct(s.listTotalTokens / s.totalTokens) : "—";
+    var listInputShare = s.listTotalTokens ? pct(s.listInputTokens / s.listTotalTokens) : "—";
+    var listOutputShare = s.listTotalTokens ? pct(s.listOutputTokens / s.listTotalTokens) : "—";
+    var totalInputPct = s.totalTokens ? clampPct(s.inputTokens / s.totalTokens * 100) : 0;
+    var totalOutputPct = s.totalTokens ? clampPct(s.outputTokens / s.totalTokens * 100) : 0;
+    var listInputPct = s.listTotalTokens ? clampPct(s.listInputTokens / s.listTotalTokens * 100) : 0;
+    var listOutputPct = s.listTotalTokens ? clampPct(s.listOutputTokens / s.listTotalTokens * 100) : 0;
+    var reportPct = clampPct((s.reportHitRate || 0) * 100);
+    var modulePct = clampPct((s.moduleHitRate || 0) * 100);
+
+    function clampPct(v) {
+      return Math.max(0, Math.min(100, v));
+    }
+    function groupHead(title) {
+      return '<div class="metric-group-head"><div class="metric-group-title">' +
+        '<span class="metric-group-dot"></span><h3>' + escapeHtml(title) + "</h3></div></div>";
+    }
+    function heroItem(label, value, sub, title) {
+      return '<div class="metric-hero" data-metric title="' + escapeAttr(title) + '">' +
+        '<span class="m-label">' + escapeHtml(label) + '</span>' +
+        '<strong class="m-value">' + value + '</strong>' +
+        '<span class="m-sub">' + escapeHtml(sub) + "</span></div>";
+    }
+    function dualItem(label, value, sub, title, width) {
+      return '<div class="dual-item" data-metric title="' + escapeAttr(title) + '">' +
+        '<span class="m-label">' + escapeHtml(label) + '</span>' +
+        '<strong class="m-value">' + value + '</strong>' +
+        '<span class="m-sub">' + escapeHtml(sub) + "</span>" +
+        '<div class="dual-meter" aria-hidden="true"><i style="width:' + width.toFixed(1) + '%"></i></div></div>';
+    }
+    function railItem(label, value, sub, title) {
+      return '<div class="metric-rail-item" data-metric title="' + escapeAttr(title) + '">' +
+        '<span class="m-label">' + escapeHtml(label) + '</span>' +
+        '<strong class="m-value">' + value + '</strong>' +
+        '<span class="m-sub">' + escapeHtml(sub) + "</span></div>";
+    }
+    function meterSplit(firstPct, secondPct) {
+      return '<div class="metric-meter split" aria-hidden="true">' +
+        '<i style="width:' + firstPct.toFixed(1) + '%"></i>' +
+        '<i style="width:' + secondPct.toFixed(1) + '%"></i></div>';
+    }
+
+    var totalHtml =
+      '<section class="metric-group total" aria-label="总计">' +
+        groupHead("总计") +
+        heroItem("子任务请求", fmtNumber(s.total),
+          "个人报告 " + s.planCount + " · 初筛+精筛 " + s.listCount,
+          "子任务请求 " + fmtNumber(s.total) + " 次（每个 subtask 只同步一次）；个人报告(plan) " +
+            s.planCount + " 个，初筛+精筛(list) " + s.listCount + " 个") +
+        '<div class="metric-rail">' +
+          railItem("总 Token", fmtTokens(s.totalTokens), "覆盖 " + s.tokenSubtasks + "/" + s.total + " 子任务",
+            "总 Token（usedTokens）" + fmtNumber(s.totalTokens) + "，覆盖有 Token 的子任务 " +
+              s.tokenSubtasks + " / " + s.total + "，平均每个 " + avgTokensText + " Token") +
+          railItem("输入 Token", fmtTokens(s.inputTokens), "占总 Token " + inputShare,
+            "输入 Token " + fmtNumber(s.inputTokens) + "（子任务整体汇总），占总 Token " + inputShare) +
+          railItem("输出 Token", fmtTokens(s.outputTokens), "占总 Token " + outputShare,
+            "输出 Token " + fmtNumber(s.outputTokens) + "（子任务整体汇总），占总 Token " + outputShare) +
+        "</div>" +
+        '<div class="metric-foot">' +
+          '<div class="metric-foot-head"><span>Token 构成</span><strong>输入 ' + inputShare +
+            " · 输出 " + outputShare + "</strong></div>" +
+          meterSplit(totalInputPct, totalOutputPct) +
+        "</div>" +
+      "</section>";
+
+    var listHtml =
+      '<section class="metric-group list" aria-label="初筛+精筛">' +
+        groupHead("初筛+精筛") +
+        heroItem("P95 耗时", fmtDuration(s.listP95),
+          s.listSamples ? "平均 " + fmtDuration(s.listAvg) + " · 样本 " + s.listSamples : "无初筛+精筛样本",
+          "初筛+精筛(list) 子任务整体耗时 P95：" + fmtDuration(s.listP95) + "，平均 " +
+            fmtDuration(s.listAvg) + "，样本 " + s.listSamples + " 个子任务") +
+        '<div class="metric-rail">' +
+          railItem("子任务请求", fmtNumber(s.listCount), "占总请求 " + listShare,
+            "初筛+精筛(list) 子任务请求 " + fmtNumber(s.listCount) + " 次，占总请求 " + listShare) +
+          railItem("输入 Token", fmtTokens(s.listInputTokens), "占该类型 " + listInputShare,
+            "初筛+精筛(list) 输入 Token " + fmtNumber(s.listInputTokens) + "，占该类型总 Token " + listInputShare) +
+          railItem("输出 Token", fmtTokens(s.listOutputTokens), "占该类型 " + listOutputShare,
+            "初筛+精筛(list) 输出 Token " + fmtNumber(s.listOutputTokens) + "，占该类型总 Token " + listOutputShare) +
+        "</div>" +
+        '<div class="metric-foot">' +
+          '<div class="metric-foot-head"><span>总 Token</span><strong>' + fmtTokens(s.listTotalTokens) +
+            " · 占总 Token " + listTokenShare + "</strong></div>" +
+          meterSplit(listInputPct, listOutputPct) +
+        "</div>" +
+      "</section>";
+
+    var planHtml =
+      '<section class="metric-group plan" aria-label="个人报告">' +
+        groupHead("个人报告") +
+        '<div class="metric-hero metric-hero-dual">' +
+          dualItem("报告级缓存命中率", s.planCount ? pct(s.reportHitRate) : "—",
+            s.planCount ? "命中 " + s.reportHits + "/" + s.planCount + " 个人报告" : "无个人报告",
+            "仅个人报告参与：报告级缓存命中率 = 报告级命中个人报告 " + s.reportHits +
+              " / 个人报告子任务请求 " + s.planCount + "；初筛+精筛不缓存、不参与命中率计算",
+            reportPct) +
+          dualItem("模块级缓存命中率", s.moduleRequests ? pct(s.moduleHitRate) : "—",
+            s.moduleRequests ? "命中 " + s.moduleHits + "/" + s.moduleRequests + " 个模块" : "无个人报告模块",
+            "仅个人报告模块：命中模块 " + s.moduleHits + " / 模块级请求 " + s.moduleRequests +
+              "；报告级缓存命中的报告不执行模块，不产生模块级请求与命中",
+            modulePct) +
+        "</div>" +
+        '<div class="metric-rail">' +
+          railItem("子任务请求", fmtNumber(s.planCount), "占总请求 " + planShare,
+            "个人报告(plan) 子任务请求 " + fmtNumber(s.planCount) + " 次，占总请求 " + planShare) +
+          railItem("模块级请求", fmtNumber(s.moduleRequests),
+            s.planCount ? "平均 " + avgModulesText + " 个/报告" : "暂无个人报告模块",
+            "仅个人报告：按固定模块 key 过滤后的有效模块记录数 " + fmtNumber(s.moduleRequests) +
+              " 条；平均每个个人报告子任务 " + avgModulesText + " 个模块（初筛+精筛不统计模块，也不计入平均）") +
+          railItem("P95 耗时", fmtDuration(s.planP95),
+            s.planSamples ? "平均 " + fmtDuration(s.planAvg) + " · 样本 " + s.planSamples : "无个人报告样本",
+            "个人报告(plan) 子任务整体耗时 P95：" + fmtDuration(s.planP95) + "，平均 " +
+              fmtDuration(s.planAvg) + "，样本 " + s.planSamples + " 个子任务") +
+        "</div>" +
+        '<div class="metric-foot" data-metric title="报告级平均 Token：' +
+          (s.avgReportTokens === null ? "—" : escapeAttr(fmtNumber(Math.round(s.avgReportTokens)))) +
+          "（个人报告样本 " + s.planTokenSubtasks + " 个）；模块级平均 Token：" +
+          (s.avgModuleTokens === null ? "—" : escapeAttr(fmtNumber(Math.round(s.avgModuleTokens)))) +
+          "（模块样本 " + s.moduleRequests + " 个）" + '">' +
+          '<div class="metric-foot-head"><span class="m-label">平均 Token 消耗</span><span>报告级 / 模块级</span></div>' +
+          '<div class="metric-foot-value m-value">' + fmtTokens(s.avgReportTokens) + " / " +
+            fmtTokens(s.avgModuleTokens) + "</div>" +
+        "</div>" +
+      "</section>";
+
+    $("metrics").innerHTML = totalHtml + listHtml + planHtml;
+  }
+
+  var ERROR_PIE_COLORS = ["#c1434c", "#d9772e", "#a9651f", "#8e5ea2", "#5c7cfa", "#1e7a5a", "#0f8a9c", "#c2578a", "#6b7a90"];
+  function renderFailurePie(failureList, failed) {
+    var total = failed || 0;
+    var slices = failureList.map(function (f) {
+      return { label: f.label, n: f.count };
+    });
+    var radius = 52;
+    var circumference = 2 * Math.PI * radius;
+    var html = '<circle cx="70" cy="70" r="52" fill="none" stroke="#e9eff6" stroke-width="18" />';
+    var offset = 0;
+    if (total > 0) {
+      slices.forEach(function (slice, index) {
+        var color = ERROR_PIE_COLORS[index % ERROR_PIE_COLORS.length];
+        var len = circumference * slice.n / total;
+        if (slice.n === total) {
+          html += '<circle cx="70" cy="70" r="52" fill="none" stroke="' + color + '" stroke-width="18" />';
+        } else {
+          html += '<circle cx="70" cy="70" r="52" fill="none" stroke="' + color +
+            '" stroke-width="18" stroke-dasharray="' + len.toFixed(2) + " " + (circumference - len).toFixed(2) +
+            '" stroke-dashoffset="' + (-offset).toFixed(2) + '" transform="rotate(-90 70 70)" />';
+        }
+        offset += len;
+      });
+    }
+    var pie = $("failurePie");
+    pie.innerHTML = html;
+    pie.setAttribute("aria-label", total
+      ? "错误类型分布：" + slices.map(function (slice) {
+        return slice.label + " " + slice.n + " 次，占 " + pct(slice.n / total);
+      }).join("；")
+      : "错误类型分布：当前范围内没有失败子任务");
+    $("failurePieTotal").textContent = fmtNumber(total);
+    $("failureLegend").innerHTML = total
+      ? slices.map(function (slice, index) {
+        var color = ERROR_PIE_COLORS[index % ERROR_PIE_COLORS.length];
+        var share = pct(slice.n / total);
+        var width = Math.max(0, Math.min(100, slice.n / total * 100));
+        return '<div class="failure-legend-item" title="' + escapeAttr(slice.label + " · " +
+          slice.n + " 次 · " + share) + '">' +
+          '<div class="failure-legend-row"><span class="failure-legend-dot" style="background:' + color +
+          '"></span><span class="failure-legend-name">' + escapeHtml(slice.label) +
+          '</span><span class="failure-legend-count">' + fmtNumber(slice.n) +
+          ' 次</span><span class="failure-legend-share">' + share + "</span></div>" +
+          '<div class="failure-legend-bar"><i style="width:' + width.toFixed(1) + "%;background:" +
+          color + '"></i></div></div>';
+      }).join("")
+      : '<span class="failure-legend-empty">当前范围内没有失败的子任务</span>';
+  }
+
+  function renderInsights(list, s) {
+    var slow = list.filter(function (r) {
+      return r.durationMs !== null && r.durationMs !== undefined;
+    }).sort(function (a, b) { return b.durationMs - a.durationMs; }).slice(0, 5);
+    var slowHtml;
+    if (slow.length) {
+      slowHtml = '<div class="rank-list">' + slow.map(function (r, idx) {
+        return '<button type="button" class="rank-row" data-id="' + r.id + '" title="' + escapeAttr(r.traceId + " · " + r.taskName) + '">' +
+          '<span class="rank-idx">' + (idx + 1) + "</span>" +
+          '<span class="rank-main"><span class="primary">' + escapeHtml(r.traceId) + '</span><span class="secondary">' +
+          escapeHtml(TASK_TYPE_META[r.taskType].label + " · " + r.skillName) + "</span></span>" +
+          '<span class="rank-value"><strong>' + fmtDuration(r.durationMs) + "</strong><span>" +
+          (r.taskType === "plan" ? r.moduleHitCount + "/" + r.moduleCount + " 模块命中" : "初筛+精筛 · 无模块") +
+          "</span></span></button>";
+      }).join("") + "</div>";
+    } else {
+      slowHtml = '<div class="empty-mini">当前范围内暂无可用耗时的子任务</div>';
+    }
+    $("slowList").innerHTML = slowHtml;
+
+    $("failureList").innerHTML = '<div class="dist-summary"><span>成功 <strong>' + fmtNumber(s.success) +
+      "</strong></span><span>失败 <strong>" + fmtNumber(s.failed) +
+      "</strong></span><span>空结果 <strong>" + fmtNumber(s.empty) +
+      "</strong></span><span>已跳过 <strong>" + fmtNumber(s.skipped) + "</strong></span></div>";
+    renderFailurePie(s.failureList, s.failed);
+
+    var moduleHtml;
+    if (s.moduleList.length) {
+      moduleHtml = '<div class="module-stats">' + s.moduleList.map(function (m) {
+        return '<div class="module-row"><div class="module-row-head"><div class="module-row-name"><strong>' +
+          escapeHtml(m.name) + "</strong><code>" + escapeHtml(m.key) + '</code></div><span class="module-row-value">' +
+          fmtNumber(m.hits) + "/" + fmtNumber(m.count) + " · 命中 " + pct(m.hitRate) +
+          '</span></div><div class="module-row-sub">' +
+          "<span>入 " + fmtTokens(m.inputTokens) + " / 出 " + fmtTokens(m.outputTokens) + " Token</span>" +
+          "<span>平均耗时 " + fmtDuration(m.avgDuration) + "</span>" +
+          "<span>平均消耗 " + fmtAvgTokens(m.avgTokens) + " Token</span></div></div>";
+      }).join("") + "</div>";
+    } else {
+      moduleHtml = '<div class="empty-mini">当前范围内没有有效模块记录</div>';
+    }
+    $("moduleStats").innerHTML = moduleHtml;
+
+    Array.prototype.forEach.call($("slowList").querySelectorAll(".rank-row"), function (btn) {
+      btn.addEventListener("click", function () {
+        openDrawer(btn.getAttribute("data-id"));
+      });
+    });
+  }
+
+  function getTableRows(list) {
+    return list.filter(function (r) {
+      if (state.tableReportCache) {
+        // 缓存命中率只针对个人报告，按缓存筛选时初筛+精筛不参与。
+        if (r.taskType !== "plan") return false;
+        if (state.tableReportCache === "hit" && !r.reportCacheHit) return false;
+        if (state.tableReportCache === "miss" && r.reportCacheHit) return false;
+      }
+      if (state.tableModuleCache) {
+        if (r.taskType !== "plan") return false;
+        var hit = r.moduleHitCount;
+        var count = r.moduleCount;
+        if (count === 0) return false;
+        if (state.tableModuleCache === "full" && hit !== count) return false;
+        if (state.tableModuleCache === "partial" && !(hit > 0 && hit < count)) return false;
+        if (state.tableModuleCache === "none" && hit !== 0) return false;
+      }
+      if (state.tableStatus && r.status !== state.tableStatus) return false;
+      return true;
+    }).sort(function (a, b) { return b.occurredAt - a.occurredAt; });
+  }
+  function buildPager(totalPages) {
+    var cur = state.page;
+    var html = '<div class="pager">';
+    html += '<button type="button" class="page-btn" data-page="' + (cur - 1) + '"' + (cur <= 1 ? " disabled" : "") + ">上一页</button>";
+    var pages = [];
+    var i;
+    if (totalPages <= 7) {
+      for (i = 1; i <= totalPages; i++) pages.push(i);
+    } else {
+      pages.push(1);
+      if (cur > 4) pages.push("...");
+      var from = Math.max(2, cur - 1);
+      var to = Math.min(totalPages - 1, cur + 1);
+      for (i = from; i <= to; i++) pages.push(i);
+      if (cur < totalPages - 3) pages.push("...");
+      pages.push(totalPages);
+    }
+    pages.forEach(function (p) {
+      if (p === "...") {
+        html += '<span class="page-ellipsis">…</span>';
+      } else {
+        html += '<button type="button" class="page-btn' + (p === cur ? " current" : "") + '" data-page="' + p + '"' +
+          (p === cur ? ' aria-current="page"' : "") + ">" + p + "</button>";
+      }
+    });
+    html += '<button type="button" class="page-btn" data-page="' + (cur + 1) + '"' + (cur >= totalPages ? " disabled" : "") + ">下一页</button>";
+    html += "</div>";
+    return html;
+  }
+  function moduleCacheTag(r) {
+    if (r.taskType !== "plan" || !r.moduleCount) return '<span class="muted">—</span>';
+    if (r.moduleHitCount === r.moduleCount) return tag("ok", "全命中 " + r.moduleHitCount + "/" + r.moduleCount);
+    if (r.moduleHitCount > 0) return tag("info", "部分 " + r.moduleHitCount + "/" + r.moduleCount);
+    return tag("gray", "未命中 0/" + r.moduleCount);
+  }
+  function renderTable(list) {
+    var rows = getTableRows(list);
+    var total = rows.length;
+    var totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+    if (state.page > totalPages) state.page = totalPages;
+    if (state.page < 1) state.page = 1;
+    var start = (state.page - 1) * PAGE_SIZE;
+    var pageRows = rows.slice(start, start + PAGE_SIZE);
+    var tbody = $("detailBody");
+    var table = $("detailTable");
+    var emptyEl = $("tableEmpty");
+    var foot = $("tableFoot");
+    if (!total) {
+      tbody.innerHTML = "";
+      table.classList.add("hidden");
+      emptyEl.classList.remove("hidden");
+      emptyEl.innerHTML = '<div class="empty-title">没有符合条件的调用明细</div>' +
+        '<div class="empty-sub">可调整筛选或重置后重试。</div>' +
+        '<button type="button" class="btn small" id="emptyReset" style="margin-top:10px">重置全部筛选</button>';
+      var resetBtn = $("emptyReset");
+      if (resetBtn) resetBtn.addEventListener("click", resetFilters);
+      foot.innerHTML = '<span>共 0 条子任务请求</span><span class="foot-hint">表格筛选仅作用于明细</span>';
+      return;
+    }
+    table.classList.remove("hidden");
+    emptyEl.classList.add("hidden");
+    tbody.innerHTML = pageRows.map(function (r) {
+      var typeMeta = TASK_TYPE_META[r.taskType];
+      var statusTag = tag(STATUS_META[r.status].tag, STATUS_META[r.status].label);
+      var statusSub = r.status === "failed"
+        ? '<div class="sub-line ellipsis" title="' + escapeAttr(r.errorType) + '">' + escapeHtml(r.errorType) + "</div>"
+        : "";
+      var startText = r.startTime ? fmtDateTime(r.startTime) : fmtDateTime(r.occurredAt);
+      var endSub = r.endTime
+        ? "止 " + (sameDay(r.startTime || r.occurredAt, r.endTime) ? fmtTimeOnly(r.endTime) : fmtDateTime(r.endTime))
+        : "止 —";
+      var hasToken = r.usedTokens !== null && r.usedTokens !== undefined;
+      var tokenTitle = hasToken
+        ? "输入 " + fmtNumber(r.inputToken) + " / 输出 " + fmtNumber(r.outputToken) + " / 总 " + fmtNumber(r.usedTokens) +
+          " Token（子任务整体汇总）"
+        : "本次未产出有效模块统计，无 Token 数据";
+      var tokenCell = hasToken
+        ? '<td class="num" title="' + escapeAttr(tokenTitle) + '"><div class="token-cell"><span class="primary-line">' +
+          fmtTokens(r.inputToken) + '</span><span class="sub-line">' + fmtTokens(r.outputToken) + "</span></div></td>"
+        : '<td class="num" title="' + escapeAttr(tokenTitle) + '">—</td>';
+      var durationTitle = r.durationMs !== null && r.durationMs !== undefined
+        ? "整体开始 " + fullDateTime(r.startTime) + " / 整体结束 " + fullDateTime(r.endTime)
+        : "本次未产出有效模块统计";
+      var reportCell = r.taskType === "plan"
+        ? (r.reportCacheHit ? tag("ok", "命中") : tag("gray", "未命中"))
+        : '<span class="muted" title="初筛+精筛不参与缓存命中率">—</span>';
+      var typeTag = tag(typeMeta.tag, typeMeta.label);
+      return '<tr data-id="' + r.id + '">' +
+        '<td><div class="stack"><span class="primary-line mono">' + startText + '</span><span class="sub-line mono">' +
+        endSub + "</span></div></td>" +
+        '<td><div class="stack"><span class="primary-line mono ellipsis" title="' + escapeAttr(r.traceId) + '">' +
+        escapeHtml(r.traceId) + '</span><span class="sub-line ellipsis" title="' + escapeAttr(r.subtaskId) + '">' +
+        escapeHtml(r.subtaskId) + "</span></div></td>" +
+        '<td><div class="stack"><span class="primary-line ellipsis" title="' + escapeAttr(r.taskName) + '">' +
+        escapeHtml(r.taskName) + '</span><span class="sub-line ellipsis" title="' + escapeAttr(r.skillName) + '">' +
+        escapeHtml(r.skillName) + "</span></div></td>" +
+        '<td><div class="stack"><span class="primary-line">' + escapeHtml(r.branch) +
+        '</span><span class="sub-line mono">' + escapeHtml(r.branchId) + "</span></div></td>" +
+        '<td><div class="stack"><span class="primary-line">' + escapeHtml(maskCustomerName(r.customer)) +
+        '</span><span class="sub-line mono">' + escapeHtml(r.customerUid) + "</span></div></td>" +
+        '<td><div class="stack"><span class="primary-line">' + escapeHtml(r.manager) +
+        '</span><span class="sub-line mono">' + escapeHtml(r.managerId) + "</span></div></td>" +
+        '<td class="center" title="task_type=' + escapeAttr(r.taskType) + '">' + typeTag + "</td>" +
+        '<td class="num">' + (r.taskType === "plan" && r.moduleCount ? r.moduleCount : "—") + "</td>" +
+        tokenCell +
+        '<td class="num" title="' + escapeAttr(durationTitle) + '">' + fmtDuration(r.durationMs) + "</td>" +
+        "<td>" + reportCell + "</td>" +
+        "<td>" + moduleCacheTag(r) + "</td>" +
+        "<td>" + statusTag + statusSub + "</td>" +
+        "</tr>";
+    }).join("");
+    foot.innerHTML = "<span>共 " + fmtNumber(total) + " 条子任务请求 · 第 " + state.page + " / " + totalPages +
+      " 页</span>" + buildPager(totalPages);
+    Array.prototype.forEach.call(foot.querySelectorAll("[data-page]"), function (btn) {
+      btn.addEventListener("click", function () {
+        var p = parseInt(btn.getAttribute("data-page"), 10);
+        if (!isNaN(p) && p !== state.page) {
+          state.page = p;
+          renderTable(currentList);
+        }
+      });
+    });
+  }
+
+  /* ---------- 调用追踪视角 ---------- */
+  var TRACK_PAGE_SIZE = 8;
+
+  function applyView() {
+    var isTracking = state.view === "tracking";
+    $("trackingSection").classList.toggle("hidden", !isTracking);
+    $("detailTableSection").classList.toggle("hidden", isTracking);
+    $("listViewTitle").textContent = isTracking ? "调用追踪" : "调用明细";
+    $("trackingSummary").classList.toggle("hidden", !isTracking);
+    $("singleViewSub").classList.toggle("hidden", isTracking);
+    $("detailControls").classList.toggle("hidden", isTracking);
+  }
+
+  function buildTraceGroups(list) {
+    var map = {};
+    list.forEach(function (r) {
+      // 以主任务 trace 聚合调用链（字段仅用于分组，不在界面显示）。
+      var key = r.mainTraceId || r.id;
+      var group = map[key];
+      if (!group) {
+        group = map[key] = {
+          key: key,
+          manager: r.manager,
+          managerId: r.managerId,
+          skillId: r.skillId,
+          skillName: r.skillName,
+          branch: r.branch,
+          branchId: r.branchId,
+          tasks: [],
+          lists: [],
+          plans: [],
+          inputTokens: 0,
+          outputTokens: 0,
+          usedTokens: 0,
+          tokenTasks: 0,
+          durations: [],
+          reportHits: 0,
+          moduleRequests: 0,
+          moduleHits: 0,
+          startMs: null,
+          endMs: null,
+          latestMs: 0
+        };
+      }
+      group.tasks.push(r);
+      if (r.taskType === "list") {
+        group.lists.push(r);
+        group.branch = r.branch;
+        group.branchId = r.branchId;
+      } else {
+        group.plans.push(r);
+      }
+      if (r.inputToken !== null && r.inputToken !== undefined) {
+        group.inputTokens += r.inputToken;
+        group.outputTokens += r.outputToken;
+        group.usedTokens += r.usedTokens;
+        group.tokenTasks += 1;
+      }
+      if (r.durationMs !== null && r.durationMs !== undefined) group.durations.push(r.durationMs);
+      if (r.taskType === "plan") {
+        if (r.reportCacheHit) group.reportHits += 1;
+        group.moduleRequests += r.moduleCount;
+        group.moduleHits += r.moduleHitCount;
+      }
+      var startMs = (r.startTime || r.occurredAt).getTime();
+      if (group.startMs === null || startMs < group.startMs) group.startMs = startMs;
+      if (r.endTime) {
+        var endMs = r.endTime.getTime();
+        if (group.endMs === null || endMs > group.endMs) group.endMs = endMs;
+      }
+      var activityMs = r.endTime ? r.endTime.getTime() : r.occurredAt.getTime();
+      if (activityMs > group.latestMs) group.latestMs = activityMs;
+    });
+    return Object.keys(map).map(function (k) {
+      var g = map[k];
+      g.total = g.tasks.length;
+      g.lists.sort(function (a, b) { return a.occurredAt - b.occurredAt; });
+      g.plans.sort(function (a, b) { return a.occurredAt - b.occurredAt; });
+      g.avgDuration = average(g.durations);
+      g.durationMs = g.endMs !== null ? g.endMs - g.startMs : null;
+      return g;
+    }).sort(function (a, b) {
+      return b.latestMs - a.latestMs || b.startMs - a.startMs;
+    });
+  }
+
+  function fmtTaskTimeRange(r) {
+    var start = r.startTime || r.occurredAt;
+    var startText = fmtDateTime(start);
+    if (!r.endTime) return startText + " → —";
+    return startText + " → " + (sameDay(start, r.endTime) ? fmtTimeOnly(r.endTime) : fmtDateTime(r.endTime));
+  }
+
+  function renderListTrackItem(r) {
+    var hasToken = r.usedTokens !== null && r.usedTokens !== undefined;
+    return '<button type="button" class="track-plan-card trace-task-card" data-task-id="' + r.id +
+      '" title="查看初筛+精筛任务详情">' +
+      '<span class="track-plan-head">' +
+        '<span class="track-plan-customer"><strong>初筛+精筛任务</strong></span>' +
+        tag(STATUS_META[r.status].tag, STATUS_META[r.status].label) +
+      "</span>" +
+      '<span class="track-plan-title" title="' + escapeAttr(fmtTaskTimeRange(r)) + '">' +
+      fmtTaskTimeRange(r) + "</span>" +
+      '<span class="track-plan-meta">' +
+        "<span>耗时 " + fmtDuration(r.durationMs) + "</span>" +
+        "<span>入 " + (hasToken ? fmtTokens(r.inputToken) : "—") + " / 出 " +
+        (hasToken ? fmtTokens(r.outputToken) : "—") + "</span>" +
+      "</span></button>";
+  }
+
+  function renderPlanTrackCard(r, active, traceKey) {
+    var hasToken = r.usedTokens !== null && r.usedTokens !== undefined;
+    var reportTag = r.reportCacheHit ? tag("ok", "报告级命中") : tag("gray", "报告级未命中");
+    var moduleTag = "";
+    if (!r.reportCacheHit) {
+      if (!r.moduleCount) moduleTag = tag("gray", "无模块");
+      else if (r.moduleHitCount === r.moduleCount) moduleTag = tag("ok", "模块全命中 " + r.moduleHitCount + "/" + r.moduleCount);
+      else if (r.moduleHitCount > 0) moduleTag = tag("info", "模块部分 " + r.moduleHitCount + "/" + r.moduleCount);
+      else moduleTag = tag("gray", "模块未命中 0/" + r.moduleCount);
+    }
+    var title = r.taskName + " · " + r.branch + " · " + fmtDateTime(r.occurredAt);
+    return '<button type="button" class="track-plan-card trace-task-card' + (active ? " active" : "") +
+      '" data-track-plan="' + r.id + '" data-trace-key="' + escapeAttr(traceKey) + '" aria-pressed="' +
+      (active ? "true" : "false") + '" title="' + escapeAttr(title) + '">' +
+      '<span class="track-plan-head">' +
+        '<span class="track-plan-customer"><strong>' + escapeHtml(maskCustomerName(r.customer)) +
+        "</strong><code>" + escapeHtml(r.customerUid) + "</code></span>" +
+        tag(STATUS_META[r.status].tag, STATUS_META[r.status].label) +
+      "</span>" +
+      '<span class="track-plan-title" title="' + escapeAttr(fmtTaskTimeRange(r)) + '">' +
+      fmtTaskTimeRange(r) + "</span>" +
+      '<span class="track-plan-tags">' + reportTag + (moduleTag ? " " + moduleTag : "") + "</span>" +
+      '<span class="track-plan-meta">' +
+        "<span>整体耗时 " + fmtDuration(r.durationMs) + "</span>" +
+        "<span>入 " + (hasToken ? fmtTokens(r.inputToken) : "—") + " / 出 " +
+        (hasToken ? fmtTokens(r.outputToken) : "—") + "</span>" +
+        (r.reportCacheHit ? "" : "<span>" + (r.moduleCount ? r.moduleCount + " 个模块" : "无有效模块") + "</span>") +
+      "</span></button>";
+  }
+
+  function renderModuleNode(m) {
+    var title = m.name + " · " + fullDateTime(m.startTime) + " → " + fmtTimeOnly(m.endTime) +
+      " · 耗时 " + fmtDuration(m.durationMs) + " · 入 " + fmtNumber(m.inputToken) +
+      " / 出 " + fmtNumber(m.outputToken) + " Token" +
+      (m.cacheHit ? " · 缓存命中" : " · 缓存未命中");
+    return '<span class="trace-module-node" title="' + escapeAttr(title) + '">' +
+      '<span class="trace-module-node-head"><strong>' + escapeHtml(m.name) + "</strong>" +
+      (m.cacheHit ? tag("ok", "命中") : tag("gray", "未命中")) + "</span>" +
+      '<span class="trace-module-key">' + escapeHtml(m.key) + "</span>" +
+      '<span class="trace-module-meta">' + fmtTimeOnly(m.startTime) + " → " + fmtTimeOnly(m.endTime) + "</span>" +
+      '<span class="trace-module-meta">' + fmtDuration(m.durationMs) + " · 入 " +
+      fmtTokens(m.inputToken) + " / 出 " + fmtTokens(m.outputToken) + "</span>" +
+      "</span>";
+  }
+
+  function traceStepHead(title, countText, hint) {
+    return '<div class="trace-step-head"><span class="trace-step-dot" aria-hidden="true"></span><h3>' + title +
+      '</h3><span class="trace-step-count">' + countText + "</span>" +
+      (hint ? '<span class="trace-step-hint">' + hint + "</span>" : "") + "</div>";
+  }
+
+  function traceFlowArrow() {
+    return '<div class="trace-flow-arrow" aria-hidden="true">' +
+      '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="13 6 19 12 13 18"/></svg>' +
+      "</div>";
+  }
+
+  function renderTraceExpanded(g) {
+    var selected = null;
+    if (g.plans.length) {
+      var selectedId = state.selectedPlans[g.key];
+      g.plans.forEach(function (r) { if (r.id === selectedId) selected = r; });
+      if (!selected) {
+        selected = g.plans[0];
+        state.selectedPlans[g.key] = selected.id;
+      }
+    }
+    var listHtml = g.lists.length
+      ? '<div class="trace-task-slot scroll-hide">' + g.lists.map(renderListTrackItem).join("") + "</div>"
+      : '<div class="track-block-empty">当前筛选范围内没有初筛+精筛任务</div>';
+    var planHtml;
+    if (g.plans.length) {
+      planHtml = '<div class="trace-plan-scroll scroll-hide">' + g.plans.map(function (r) {
+        return renderPlanTrackCard(r, selected && r.id === selected.id, g.key);
+      }).join("") + "</div>";
+    } else {
+      planHtml = '<div class="track-block-empty">当前筛选范围内没有个人报告任务</div>';
+    }
+    var selectedModules = selected
+      ? (selected.modules || []).slice().sort(function (a, b) { return a.startTime - b.startTime; })
+      : [];
+    var moduleHtml;
+    if (!selected) {
+      moduleHtml = '<div class="track-block-empty">当前筛选范围内没有个人报告任务</div>';
+    } else if (!selectedModules.length) {
+      var emptyModuleText = selected.reportCacheHit
+        ? "报告级缓存命中：整份报告直接复用，不执行模块，无模块信息"
+        : "该报告未产出有效模块";
+      moduleHtml = '<div class="trace-module-panel"><div class="track-block-empty">' + emptyModuleText + "</div></div>";
+    } else {
+      moduleHtml = '<div class="trace-module-panel"><div class="trace-module-scroll scroll-hide">' +
+        '<div class="trace-module-grid">' + selectedModules.map(renderModuleNode).join("") + "</div>" +
+        "</div></div>";
+    }
+    return '<tr class="track-expanded-row"><td colspan="8"><div class="track-panel" id="trace-detail-' +
+      escapeAttr(g.key) + '">' +
+      '<div class="trace-flow">' +
+        '<section class="trace-list-step">' +
+          traceStepHead("初筛+精筛任务", g.lists.length + " 个") +
+          listHtml +
+        "</section>" +
+        traceFlowArrow() +
+        '<section class="trace-plan-step">' +
+          traceStepHead("个人报告任务", g.plans.length + " 个") +
+          planHtml +
+        "</section>" +
+        traceFlowArrow() +
+        '<section class="trace-module-step">' +
+          traceStepHead("模块", selectedModules.length + " 个模块") +
+          moduleHtml +
+        "</section>" +
+      "</div></div></td></tr>";
+  }
+
+  function buildTrackPager(totalPages) {
+    var cur = state.trackingPage;
+    var html = '<div class="pager">';
+    html += '<button type="button" class="page-btn" data-track-page="' + (cur - 1) + '"' +
+      (cur <= 1 ? " disabled" : "") + ">上一页</button>";
+    var pages = [];
+    var i;
+    if (totalPages <= 7) {
+      for (i = 1; i <= totalPages; i++) pages.push(i);
+    } else {
+      pages.push(1);
+      if (cur > 4) pages.push("...");
+      var from = Math.max(2, cur - 1);
+      var to = Math.min(totalPages - 1, cur + 1);
+      for (i = from; i <= to; i++) pages.push(i);
+      if (cur < totalPages - 3) pages.push("...");
+      pages.push(totalPages);
+    }
+    pages.forEach(function (p) {
+      if (p === "...") {
+        html += '<span class="page-ellipsis">…</span>';
+      } else {
+        html += '<button type="button" class="page-btn' + (p === cur ? " current" : "") +
+          '" data-track-page="' + p + '"' + (p === cur ? ' aria-current="page"' : "") + ">" + p + "</button>";
+      }
+    });
+    html += '<button type="button" class="page-btn" data-track-page="' + (cur + 1) + '"' +
+      (cur >= totalPages ? " disabled" : "") + ">下一页</button>";
+    html += "</div>";
+    return html;
+  }
+
+  function renderTracking(list) {
+    var groups = buildTraceGroups(list);
+    var listTotal = 0;
+    var planTotal = 0;
+    groups.forEach(function (g) {
+      listTotal += g.lists.length;
+      planTotal += g.plans.length;
+    });
+    $("trackingSummary").innerHTML = "共 <strong>" + groups.length + "</strong> 条调用链 · 初筛+精筛任务 <strong>" +
+      listTotal + "</strong> · 个人报告任务 <strong>" + planTotal + "</strong>";
+    var tbody = $("trackingBody");
+    var foot = $("trackingFoot");
+    var totalPages = Math.max(1, Math.ceil(groups.length / TRACK_PAGE_SIZE));
+    if (state.trackingPage > totalPages) state.trackingPage = totalPages;
+    if (state.trackingPage < 1) state.trackingPage = 1;
+    if (!groups.length) {
+      tbody.innerHTML = '<tr><td colspan="8"><div class="tracking-empty">当前筛选条件下暂无调用链' +
+        '<div class="empty-sub" style="margin-top:4px">可调整筛选条件或点击重置筛选</div></div></td></tr>';
+      foot.innerHTML = "<span>共 0 条调用链</span>";
+      return;
+    }
+    var start = (state.trackingPage - 1) * TRACK_PAGE_SIZE;
+    var pageGroups = groups.slice(start, start + TRACK_PAGE_SIZE);
+    var html = "";
+    pageGroups.forEach(function (g) {
+      var expanded = !!state.expandedGroups[g.key];
+      var startDate = new Date(g.startMs);
+      var endDate = g.endMs !== null ? new Date(g.endMs) : null;
+      var timeHtml = '<div class="stack"><span class="primary-line mono">' + fmtDateTime(startDate) +
+        '</span><span class="sub-line mono">' +
+        (endDate ? "止 " + (sameDay(startDate, endDate) ? fmtTimeOnly(endDate) : fmtDateTime(endDate)) : "止 —") +
+        "</span></div>";
+      var requestHtml = '<div class="stack"><span class="primary-line">' + g.total +
+        ' 个子任务</span><span class="sub-line">初筛+精筛 ' + g.lists.length + " · 个人报告 " +
+        g.plans.length + "</span></div>";
+      var tokenHtml = g.tokenTasks
+        ? '<div class="token-cell"><span class="primary-line">' + fmtTokens(g.usedTokens) +
+          '</span><span class="sub-line">入 ' + fmtTokens(g.inputTokens) + " / 出 " +
+          fmtTokens(g.outputTokens) + "</span></div>"
+        : '<span class="muted">—</span>';
+      var durationHtml = g.durationMs !== null
+        ? '<div class="token-cell"><span class="primary-line">' + fmtDuration(g.durationMs) +
+          '</span><span class="sub-line">平均任务 ' + fmtDuration(g.avgDuration) + "</span></div>"
+        : '<span class="muted">—</span>';
+      var cacheHtml = g.plans.length
+        ? '<div class="stack"><span class="primary-line">报告级 ' + g.reportHits + " / " + g.plans.length +
+          '</span><span class="sub-line">模块级 ' +
+          (g.moduleRequests ? g.moduleHits + " / " + g.moduleRequests : "—") + "</span></div>"
+        : '<span class="muted">—</span>';
+      html += '<tr class="tracking-row' + (expanded ? " expanded" : "") + '" data-group="' + escapeAttr(g.key) +
+        '" tabindex="0" aria-expanded="' + (expanded ? "true" : "false") + '">' +
+        '<td><div class="stack"><span class="primary-line">' + escapeHtml(g.manager) +
+        '</span><span class="sub-line mono">' + escapeHtml(g.managerId) + "</span></div></td>" +
+        '<td><div class="stack"><span class="primary-line ellipsis" title="' + escapeAttr(g.skillName) + '">' +
+        escapeHtml(g.skillName) + '</span><span class="sub-line mono ellipsis" title="' + escapeAttr(g.skillId) + '">' +
+        escapeHtml(g.skillId) + "</span></div></td>" +
+        '<td><div class="stack"><span class="primary-line ellipsis" title="' + escapeAttr(g.branch) + '">' +
+        escapeHtml(g.branch) + '</span><span class="sub-line mono ellipsis" title="' + escapeAttr(g.branchId) + '">' +
+        escapeHtml(g.branchId) + "</span></div></td>" +
+        "<td>" + timeHtml + "</td>" +
+        "<td>" + requestHtml + "</td>" +
+        '<td class="num">' + tokenHtml + "</td>" +
+        '<td class="num">' + durationHtml + "</td>" +
+        "<td>" + cacheHtml + "</td></tr>";
+      if (expanded) html += renderTraceExpanded(g);
+    });
+    tbody.innerHTML = html;
+    foot.innerHTML = "<span>共 " + fmtNumber(groups.length) + " 条调用链 · 第 " + state.trackingPage +
+      " / " + totalPages + " 页</span>" + buildTrackPager(totalPages);
+  }
+
+  function toggleTracking(key) {
+    var willExpand = !state.expandedGroups[key];
+    state.expandedGroups[key] = willExpand;
+    if (!willExpand) delete state.selectedPlans[key];
+    renderTracking(currentList);
+    var rows = document.querySelectorAll("tr.tracking-row");
+    for (var i = 0; i < rows.length; i++) {
+      if (rows[i].getAttribute("data-group") === key) {
+        rows[i].focus();
+        break;
+      }
+    }
+  }
+  function selectTracePlan(traceKey, taskId) {
+    state.selectedPlans[traceKey] = taskId;
+    renderTracking(currentList);
+    var btn = document.querySelector('[data-track-plan="' + taskId + '"]');
+    if (btn) btn.focus();
+  }
+
+  function syncSeg(container, attr, value) {
+    Array.prototype.forEach.call(container.querySelectorAll(".seg"), function (btn) {
+      var active = btn.getAttribute(attr) === value;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-selected", active ? "true" : "false");
+    });
+  }
+  function fmtShortDateTime(d) {
+    return pad2(d.getMonth() + 1) + "-" + pad2(d.getDate()) + " " +
+      pad2(d.getHours()) + ":" + pad2(d.getMinutes());
+  }
+  function toInputDateTime(d) {
+    return d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate()) + "T" +
+      pad2(d.getHours()) + ":" + pad2(d.getMinutes());
+  }
+  function positionRangePopover() {
+    var box = $("rangeBox").getBoundingClientRect();
+    var pop = $("rangePopover");
+    var width = pop.offsetWidth || 332;
+    var left = Math.min(Math.max(12, box.left), Math.max(12, window.innerWidth - width - 12));
+    var top = box.bottom + 6;
+    if (top + pop.offsetHeight > window.innerHeight - 12) {
+      top = Math.max(12, box.top - pop.offsetHeight - 6);
+    }
+    pop.style.left = left + "px";
+    pop.style.top = top + "px";
+  }
+  function openRangePopover() {
+    var bounds = rangeBounds(state.range);
+    $("customStart").value = toInputDateTime(bounds.start);
+    $("customEnd").value = toInputDateTime(bounds.end);
+    $("rangeError").classList.add("hidden");
+    $("rangeError").textContent = "";
+    $("rangePopover").classList.remove("hidden");
+    $("rangeBox").setAttribute("aria-expanded", "true");
+    positionRangePopover();
+    $("customStart").focus();
+  }
+  function closeRangePopover() {
+    if ($("rangePopover").classList.contains("hidden")) return;
+    $("rangePopover").classList.add("hidden");
+    $("rangeBox").setAttribute("aria-expanded", "false");
+  }
+  function showRangeError(message) {
+    $("rangeError").textContent = message;
+    $("rangeError").classList.remove("hidden");
+  }
+  function applyCustomRange() {
+    var startValue = $("customStart").value;
+    var endValue = $("customEnd").value;
+    if (!startValue || !endValue) {
+      showRangeError("请选择开始时间和结束时间");
+      return;
+    }
+    var start = new Date(startValue);
+    var end = new Date(endValue);
+    if (isNaN(start.getTime()) || isNaN(end.getTime())) {
+      showRangeError("时间格式不正确");
+      return;
+    }
+    if (start.getTime() > NOW.getTime()) {
+      showRangeError("开始时间不能晚于基准时间 2026-12-17 09:25");
+      return;
+    }
+    if (end.getTime() > NOW.getTime()) end = new Date(NOW.getTime());
+    if (start.getTime() > end.getTime()) {
+      showRangeError("开始时间不能晚于结束时间");
+      return;
+    }
+    state.range = "custom";
+    state.customStart = start;
+    state.customEnd = end;
+    state.page = 1;
+    state.trackingPage = 1;
+    state.selectedPlans = {};
+    closeRangePopover();
+    renderAll();
+  }
+  function updateRangeLabel() {
+    var bounds = rangeBounds(state.range);
+    var endText = sameDay(bounds.start, bounds.end)
+      ? pad2(bounds.end.getHours()) + ":" + pad2(bounds.end.getMinutes())
+      : fmtShortDateTime(bounds.end);
+    $("rangeLabel").textContent = fmtShortDateTime(bounds.start) + " ~ " + endText;
+    var box = $("rangeLabel").parentElement;
+    if (box) {
+      box.title = "原型固定基准时间 2026-12-17 09:25 · 点击自定义时间范围 · " +
+        fmtFullDateTime(bounds.start) + " ~ " + fmtFullDateTime(bounds.end);
+    }
+  }
+  function renderAll() {
+    var list = getFiltered();
+    currentList = list;
+    var summary = summarize(list);
+    var filterKey = [state.range, state.branch, state.skill, state.taskType, state.search].join("|");
+    if (filterKey !== lastTrackingFilterKey) {
+      state.trackingPage = 1;
+      state.selectedPlans = {};
+      lastTrackingFilterKey = filterKey;
+    }
+    updateRangeLabel();
+    syncSeg($("listViewSeg"), "data-list-view", state.view);
+    syncSeg($("rangeSeg"), "data-range", state.range);
+    syncSeg($("chartModeSeg"), "data-mode", state.chartMode);
+    renderMetrics(summary);
+    renderChart(list);
+    renderInsights(list, summary);
+    renderTracking(list);
+    renderTable(list);
+    applyView();
+  }
+
+  function resetFilters() {
+    state.range = "today";
+    state.branch = "";
+    state.skill = "";
+    state.taskType = "";
+    state.search = "";
+    state.customStart = null;
+    state.customEnd = null;
+    state.tableReportCache = "";
+    state.tableModuleCache = "";
+    state.tableStatus = "";
+    state.page = 1;
+    state.trackingPage = 1;
+    state.expandedGroups = {};
+    state.selectedPlans = {};
+    $("branchFilter").value = "";
+    $("skillFilter").value = "";
+    $("taskTypeFilter").value = "";
+    $("searchInput").value = "";
+    $("tableReportCache").value = "";
+    $("tableModuleCache").value = "";
+    $("tableStatus").value = "";
+    closeRangePopover();
+    renderAll();
+    showToast("已重置筛选");
+  }
+
+  /* ---------- 调用详情抽屉 ---------- */
+  function statCell(label, value, title) {
+    return "<div><span>" + label + "</span><strong" + (title ? ' title="' + escapeAttr(title) + '"' : "") + ">" +
+      escapeHtml(value) + "</strong></div>";
+  }
+  function findRecord(id) {
+    for (var i = 0; i < records.length; i++) {
+      if (records[i].id === id) return records[i];
+    }
+    return null;
+  }
+  function openDrawer(id) {
+    var rec = findRecord(id);
+    if (!rec) return;
+    lastFocus = document.activeElement;
+    $("drawerTitle").textContent = rec.traceId;
+    var typeMeta = TASK_TYPE_META[rec.taskType];
+    var isPlan = rec.taskType === "plan";
+    var cacheTag = isPlan
+      ? tag(rec.reportCacheHit ? "ok" : "gray", rec.reportCacheHit ? "报告级缓存命中" : "报告级缓存未命中")
+      : tag("plain", "不参与缓存");
+    var html = '<div class="drawer-tags">' +
+      tag(STATUS_META[rec.status].tag, STATUS_META[rec.status].label) + " " +
+      tag(typeMeta.tag, typeMeta.label + "（" + rec.taskType + "）") + " " +
+      cacheTag + "</div>";
+    var meta = [
+      ["子任务", rec.subtaskId],
+      ["执行记录", rec.executionId],
+      ["任务", rec.taskName],
+      ["技能", rec.skillName],
+      ["分行", rec.branch + "（" + rec.branchId + "）"],
+      ["客户", maskCustomerName(rec.customer) + "（" + rec.customerUid + "）"],
+      ["客户经理", rec.manager + "（" + rec.managerId + "）"],
+      ["整体开始时间", rec.startTime ? fmtFullDate(rec.startTime) + " " + fmtTimeOnly(rec.startTime) : "—"],
+      ["整体结束时间", rec.endTime ? fmtFullDate(rec.endTime) + " " + fmtTimeOnly(rec.endTime) : "—"]
+    ];
+    html += '<div class="meta-grid">' + meta.map(function (m) {
+      return '<div class="meta-item"><span>' + m[0] + "</span><strong>" + escapeHtml(m[1]) + "</strong></div>";
+    }).join("") + "</div>";
+    var moduleHitText = rec.moduleCount ? rec.moduleHitCount + " / " + rec.moduleCount + " 个" : "—";
+    html += '<div class="stat-grid">' +
+      statCell("整体耗时", fmtDuration(rec.durationMs)) +
+      statCell("模块级请求", isPlan ? (rec.moduleCount ? rec.moduleCount + " 个" : "—") : "不适用") +
+      statCell("模块级缓存命中", isPlan ? moduleHitText : "不适用") +
+      statCell("报告级缓存", isPlan ? (rec.reportCacheHit ? "命中" : "未命中") : "不适用") + "</div>";
+    var hasToken = rec.usedTokens !== null && rec.usedTokens !== undefined;
+    html += '<div class="drawer-section-title"><span>子任务整体 Token</span><span class="sub">' +
+      (isPlan ? "模块 Token 汇总" : "子任务级整体 Token（不统计模块）") + "</span></div>";
+    html += '<div class="stat-grid three">' +
+      statCell("输入 Token", hasToken ? fmtTokens(rec.inputToken) : "—", hasToken ? fmtNumber(rec.inputToken) + " Token" : "") +
+      statCell("输出 Token", hasToken ? fmtTokens(rec.outputToken) : "—", hasToken ? fmtNumber(rec.outputToken) + " Token" : "") +
+      statCell("总 Token", hasToken ? fmtTokens(rec.usedTokens) : "—", hasToken ? fmtNumber(rec.usedTokens) + " Token" : "") +
+      "</div>";
+    if (!isPlan) {
+      html += '<div class="drawer-section-title"><span>模块明细</span><span class="sub">初筛+精筛不统计模块</span></div>';
+      html += '<div class="info-box">' + (hasToken
+        ? "初筛+精筛任务不统计模块，也不参与缓存命中率计算；整体开始 / 结束时间与 Token 按子任务级统计。"
+        : "初筛+精筛任务不统计模块，也不参与缓存命中率计算；本次未产出有效统计，整体开始 / 结束时间与 Token 为空。") + "</div>";
+    } else if (rec.modules.length) {
+      html += '<div class="drawer-section-title"><span>模块明细</span><span class="sub">固定模块 key 过滤 · ' +
+        rec.moduleCount + " 个模块 · 命中 " + rec.moduleHitCount + " / " + rec.moduleCount + "</span></div>";
+      html += '<div class="table-wrap"><table class="mini-table module-table"><thead><tr><th>模块</th><th>开始</th><th>结束</th>' +
+        '<th class="num">耗时</th><th class="num">输入 / 输出 Token</th><th>缓存</th></tr></thead><tbody>' +
+        rec.modules.map(function (m) {
+          return '<tr style="cursor:default"><td><div class="stack"><span class="primary-line">' + escapeHtml(m.name) +
+            '</span><span class="sub-line mono">' + escapeHtml(m.key) + "</span></div></td>" +
+            '<td class="nowrap mono" title="' + escapeAttr(fullDateTime(m.startTime)) + '">' + fmtTimeOnly(m.startTime) + "</td>" +
+            '<td class="nowrap mono" title="' + escapeAttr(fullDateTime(m.endTime)) + '">' + fmtTimeOnly(m.endTime) + "</td>" +
+            '<td class="num">' + fmtDuration(m.durationMs) + "</td>" +
+            '<td class="num"><div class="token-cell" title="' + escapeAttr("输入 " + fmtNumber(m.inputToken) + " / 输出 " +
+              fmtNumber(m.outputToken) + " / 总 " + fmtNumber(m.usedTokens) + " Token") + '"><span class="primary-line">' +
+              fmtTokens(m.inputToken) + '</span><span class="sub-line">' + fmtTokens(m.outputToken) + "</span></div></td>" +
+            "<td>" + (m.cacheHit ? tag("ok", "命中") : tag("gray", "未命中")) + "</td></tr>";
+        }).join("") + "</tbody></table></div>";
+    } else {
+      html += '<div class="drawer-section-title"><span>模块明细</span><span class="sub">0 个模块</span></div>';
+      html += '<div class="info-box">本次未产出有效模块统计（失败、空结果或缺少模块时间字段），因此整体开始 / 结束时间与 Token 为空。</div>';
+    }
+    if (rec.errorMessage) {
+      var boxClass = rec.status === "failed" ? "err" : "warn";
+      var prefix = rec.status === "failed"
+        ? "失败原因：" + escapeHtml(rec.errorType)
+        : rec.status === "skipped"
+          ? "已跳过：" + escapeHtml(rec.errorType)
+          : "结果说明";
+      html += '<div class="msg-box ' + boxClass + '"><strong>' + prefix + "</strong><br>" + escapeHtml(rec.errorMessage) + "</div>";
+    }
+    html += '<div class="drawer-note">演示数据 · 由原型内置样例生成，口径与页面底部“口径说明”一致。</div>';
+    $("drawerBody").innerHTML = html;
+    $("drawerBody").scrollTop = 0;
+    $("drawerMask").classList.remove("hidden");
+    $("drawer").classList.add("open");
+    $("drawer").setAttribute("aria-hidden", "false");
+    document.body.classList.add("no-scroll");
+    $("drawerClose").focus();
+  }
+  function closeDrawer() {
+    $("drawer").classList.remove("open");
+    $("drawer").setAttribute("aria-hidden", "true");
+    $("drawerMask").classList.add("hidden");
+    document.body.classList.remove("no-scroll");
+    if (lastFocus && lastFocus.focus) {
+      try { lastFocus.focus(); } catch (e) { /* ignore */ }
+    }
+  }
+
+  /* ---------- 轻提示 / 导出 / 刷新 ---------- */
+  var toastTimer = null;
+  function showToast(text) {
+    var el = $("toast");
+    el.textContent = text;
+    el.classList.remove("hidden");
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { el.classList.add("hidden"); }, 2400);
+  }
+  function exportCsv() {
+    var rows = getTableRows(currentList);
+    if (!rows.length) {
+      showToast("当前没有可导出的明细");
+      return;
+    }
+    var headers = [
+      "请求时间", "整体开始时间", "整体结束时间", "factory_trace_id", "子任务ID", "执行ID",
+      "任务", "技能", "任务类型", "分行", "分行号", "客户", "客户UID", "客户经理", "客户经理ID",
+      "状态", "错误类型", "报告级缓存命中", "模块数", "模块命中数", "模块明细",
+      "整体耗时(ms)", "输入Token", "输出Token", "总Token"
+    ];
+    function csvCell(v) {
+      var s = String(v === null || v === undefined ? "" : v);
+      if (/[",\r\n]/.test(s)) return '"' + s.replace(/"/g, '""') + '"';
+      return s;
+    }
+    var lines = [headers.map(csvCell).join(",")];
+    rows.forEach(function (r) {
+      var moduleDetail = r.modules.map(function (m) {
+        return m.key + ":" + fmtTimeOnly(m.startTime) + "~" + fmtTimeOnly(m.endTime) +
+          ":" + m.inputToken + "/" + m.outputToken + ":" + (m.cacheHit ? "hit" : "miss");
+      }).join(" | ");
+      lines.push([
+        fmtFullDate(r.occurredAt) + " " + fmtTimeOnly(r.occurredAt),
+        fullDateTime(r.startTime),
+        fullDateTime(r.endTime),
+        r.traceId, r.subtaskId, r.executionId, r.taskName, r.skillName, r.taskType,
+        r.branch, r.branchId, maskCustomerName(r.customer), r.customerUid,
+        r.manager, r.managerId,
+        STATUS_META[r.status].label, r.errorType,
+        r.taskType === "plan" ? (r.reportCacheHit ? "是" : "否") : "不适用",
+        r.taskType === "plan" && r.moduleCount ? r.moduleCount : "",
+        r.taskType === "plan" && r.moduleCount ? r.moduleHitCount : "",
+        r.taskType === "plan" ? moduleDetail : "",
+        r.durationMs === null || r.durationMs === undefined ? "" : Math.round(r.durationMs),
+        r.inputToken === null || r.inputToken === undefined ? "" : r.inputToken,
+        r.outputToken === null || r.outputToken === undefined ? "" : r.outputToken,
+        r.usedTokens === null || r.usedTokens === undefined ? "" : r.usedTokens
+      ].map(csvCell).join(","));
+    });
+    var blob = new Blob(["\ufeff" + lines.join("\r\n")], { type: "text/csv;charset=utf-8;" });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement("a");
+    a.href = url;
+    a.download = "factory-log-subtasks-" + fmtFullDate(NOW) + ".csv";
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+    showToast("已导出 " + rows.length + " 条子任务请求（CSV）");
+  }
+  function refreshData() {
+    var btn = $("refreshBtn");
+    if (btn.disabled) return;
+    btn.disabled = true;
+    btn.classList.add("loading");
+    setTimeout(function () {
+      btn.disabled = false;
+      btn.classList.remove("loading");
+      showToast("数据已刷新（原型演示数据不变）");
+    }, 450);
+  }
+
+  /* ---------- 初始化与事件绑定 ---------- */
+  function init() {
+    BRANCHES.forEach(function (b) {
+      var option = document.createElement("option");
+      option.value = b.id;
+      option.textContent = b.name;
+      $("branchFilter").appendChild(option);
+    });
+    SKILLS.forEach(function (s) {
+      var option = document.createElement("option");
+      option.value = s.id;
+      option.textContent = s.name;
+      $("skillFilter").appendChild(option);
+    });
+    $("listViewSeg").addEventListener("click", function (ev) {
+      var btn = ev.target.closest(".seg[data-list-view]");
+      if (!btn || btn.getAttribute("data-list-view") === state.view) return;
+      state.view = btn.getAttribute("data-list-view");
+      syncSeg($("listViewSeg"), "data-list-view", state.view);
+      applyView();
+    });
+    $("rangeSeg").addEventListener("click", function (ev) {
+      var btn = ev.target.closest(".seg[data-range]");
+      if (!btn) return;
+      closeRangePopover();
+      if (btn.getAttribute("data-range") === state.range) return;
+      state.range = btn.getAttribute("data-range");
+      state.page = 1;
+      renderAll();
+    });
+    $("rangeBox").addEventListener("click", function () {
+      if ($("rangePopover").classList.contains("hidden")) openRangePopover();
+      else closeRangePopover();
+    });
+    $("rangeApply").addEventListener("click", applyCustomRange);
+    $("rangeCancel").addEventListener("click", closeRangePopover);
+    document.addEventListener("click", function (ev) {
+      if ($("rangePopover").classList.contains("hidden")) return;
+      if (ev.target.closest("#rangePopover") || ev.target.closest("#rangeBox")) return;
+      closeRangePopover();
+    });
+    window.addEventListener("resize", function () {
+      if (!$("rangePopover").classList.contains("hidden")) positionRangePopover();
+    });
+    window.addEventListener("scroll", function () {
+      if (!$("rangePopover").classList.contains("hidden")) positionRangePopover();
+    }, true);
+    $("chartModeSeg").addEventListener("click", function (ev) {
+      var btn = ev.target.closest(".seg[data-mode]");
+      if (!btn || btn.getAttribute("data-mode") === state.chartMode) return;
+      state.chartMode = btn.getAttribute("data-mode");
+      renderAll();
+    });
+    $("branchFilter").addEventListener("change", function () {
+      state.branch = this.value;
+      state.page = 1;
+      renderAll();
+    });
+    $("skillFilter").addEventListener("change", function () {
+      state.skill = this.value;
+      state.page = 1;
+      renderAll();
+    });
+    $("taskTypeFilter").addEventListener("change", function () {
+      state.taskType = this.value;
+      state.page = 1;
+      renderAll();
+    });
+    $("searchInput").addEventListener("input", function () {
+      state.search = this.value;
+      state.page = 1;
+      renderAll();
+    });
+    $("tableReportCache").addEventListener("change", function () {
+      state.tableReportCache = this.value;
+      state.page = 1;
+      renderAll();
+    });
+    $("tableModuleCache").addEventListener("change", function () {
+      state.tableModuleCache = this.value;
+      state.page = 1;
+      renderAll();
+    });
+    $("tableStatus").addEventListener("change", function () {
+      state.tableStatus = this.value;
+      state.page = 1;
+      renderAll();
+    });
+    $("resetFilters").addEventListener("click", resetFilters);
+    $("detailBody").addEventListener("click", function (ev) {
+      var tr = ev.target.closest("tr[data-id]");
+      if (tr) openDrawer(tr.getAttribute("data-id"));
+    });
+    $("trackingBody").addEventListener("click", function (ev) {
+      var planEl = ev.target.closest("[data-track-plan]");
+      if (planEl) {
+        selectTracePlan(planEl.getAttribute("data-trace-key"), planEl.getAttribute("data-track-plan"));
+        return;
+      }
+      var taskEl = ev.target.closest("[data-task-id]");
+      if (taskEl) {
+        openDrawer(taskEl.getAttribute("data-task-id"));
+        return;
+      }
+      var row = ev.target.closest("tr.tracking-row");
+      if (row) toggleTracking(row.getAttribute("data-group"));
+    });
+    $("trackingBody").addEventListener("keydown", function (ev) {
+      if (ev.key !== "Enter" && ev.key !== " ") return;
+      var row = ev.target.closest("tr.tracking-row");
+      if (!row || ev.target !== row) return;
+      ev.preventDefault();
+      toggleTracking(row.getAttribute("data-group"));
+    });
+    $("trackingBody").addEventListener("scroll", function (ev) {
+      var el = ev.target;
+      if (!el || !el.classList || !el.classList.contains("scroll-hide")) return;
+      el.classList.add("is-scrolling");
+      if (el.__scrollHideTimer) clearTimeout(el.__scrollHideTimer);
+      el.__scrollHideTimer = setTimeout(function () { el.classList.remove("is-scrolling"); }, 600);
+    }, true);
+    $("trackingFoot").addEventListener("click", function (ev) {
+      var btn = ev.target.closest("[data-track-page]");
+      if (!btn) return;
+      var p = parseInt(btn.getAttribute("data-track-page"), 10);
+      if (!isNaN(p) && p !== state.trackingPage) {
+        state.trackingPage = p;
+        renderTracking(currentList);
+      }
+    });
+    $("drawerClose").addEventListener("click", closeDrawer);
+    $("drawerMask").addEventListener("click", closeDrawer);
+    document.addEventListener("keydown", function (ev) {
+      if (ev.key === "Escape" && $("drawer").classList.contains("open")) {
+        closeDrawer();
+        return;
+      }
+      if (ev.key === "Escape" && !$("rangePopover").classList.contains("hidden")) {
+        closeRangePopover();
+        $("rangeBox").focus();
+      }
+    });
+    $("guideToggle").addEventListener("click", function () {
+      var expanded = $("guideToggle").getAttribute("aria-expanded") === "true";
+      $("guideToggle").setAttribute("aria-expanded", expanded ? "false" : "true");
+      $("guideBody").classList.toggle("hidden", expanded);
+    });
+    $("exportBtn").addEventListener("click", exportCsv);
+    $("refreshBtn").addEventListener("click", refreshData);
+    renderAll();
+  }
+
+  init();
+})();
+</script>
+</body>
+</html>

@@ -26,6 +26,25 @@
         FROM api_interface
         WHERE id = #{term} OR LOCATE(#{term}, name) > 0
     </select>
+    <select id="findSuggestions" resultType="com.cmbchina.infrastructure.monitor.dao.mapper.MonitorNameRecord">
+        <choose>
+            <when test="kind == 'expert'">
+                SELECT agent_id AS id, COALESCE(MIN(NULLIF(task_name, '')), agent_id) AS name
+                FROM operation_task
+                WHERE agent_id != ''
+                <if test="term != null">AND (LOCATE(#{term}, agent_id) > 0 OR LOCATE(#{term}, task_name) > 0)</if>
+                GROUP BY agent_id
+            </when>
+            <otherwise>
+                SELECT id, COALESCE(NULLIF(name, ''), id) AS name
+                FROM api_interface
+                WHERE id != ''
+                <if test="term != null">AND (LOCATE(#{term}, id) > 0 OR LOCATE(#{term}, name) > 0)</if>
+            </otherwise>
+        </choose>
+        ORDER BY <if test="term != null">id = #{term} DESC,</if> name, id
+        LIMIT 20
+    </select>
 
     <select id="findExperts" resultType="com.cmbchina.infrastructure.monitor.dao.mapper.MonitorNameRecord">
         SELECT agent_id AS id, task_name AS name, created_by AS owner_id, expert_user_name AS owner_name

@@ -11,18 +11,20 @@
     <sql id="deduplicatedInterfaceMetrics">
         <![CDATA[
         SELECT
-            bucket_start, interface_id, agent_id, metric_scope,
+            bucket_start, interface_id, agent_id, normalized_scope AS metric_scope,
             argMax(metric_row, statistics_time_ms) AS metric,
             max(statistics_time_ms) = 0 AND uniqExact(toString(metric_row)) > 1 AS statistics_conflict
         FROM
         (
+            WITH upper(trimBoth(toString(metric_scope))) AS scope
             SELECT
-                stat_date, bucket_start, row_kind, interface_id, agent_id, metric_scope,
+                stat_date, bucket_start, interface_id, agent_id,
+                if(scope = 'UPSTREAM', 'DOWNSTREAM', scope) AS normalized_scope,
                 toUnixTimestamp64Milli(ifNull(statistics_completed_at, toDateTime64(0, 3, 'Asia/Shanghai'))) AS statistics_time_ms,
                 tuple(started_count, success_count, failure_count, timeout_count, cancelled_count,
                     cache_read_count, cache_hit_count, latency_sample_count, latency_state, second_counts) AS metric_row
             FROM LQ13_DataGovernance.interface_monitor_offline_daily_all FINAL
-            WHERE row_kind = 'METRIC' AND
+            WHERE upper(trimBoth(row_kind)) = 'METRIC' AND
         ]]>
         <include refid="statisticsRange"/>
         <![CDATA[
@@ -30,7 +32,7 @@
                 (
                     SELECT bucket_start
                     FROM LQ13_DataGovernance.interface_monitor_offline_daily_all FINAL
-                    WHERE row_kind = 'COVERAGE' AND
+                    WHERE upper(trimBoth(row_kind)) = 'COVERAGE' AND
         ]]>
         <include refid="statisticsRange"/>
         <![CDATA[
@@ -38,8 +40,9 @@
                 AND (#{interfaceId} = '' OR interface_id = #{interfaceId})
                 AND (#{agentId} = '' OR agent_id = #{agentId})
                 AND (toUInt8(#{unattributedOnly}) = 0 OR agent_id = '')
+                AND scope IN ('EXECUTION', 'DOWNSTREAM', 'UPSTREAM')
         )
-        GROUP BY stat_date, bucket_start, row_kind, interface_id, agent_id, metric_scope
+        GROUP BY stat_date, bucket_start, interface_id, agent_id, normalized_scope
         HAVING metric.1 + metric.2 + metric.3 + metric.5 > 0
             OR notEmpty(tupleElement(metric.10, 1))
             OR statistics_conflict
@@ -51,11 +54,11 @@
         SELECT bucket_start,
             max(toUnixTimestamp64Milli(ifNull(statistics_completed_at, toDateTime64(0, 3, 'Asia/Shanghai')))) AS completed_at_ms
         FROM LQ13_DataGovernance.interface_monitor_offline_daily_all FINAL
-        WHERE row_kind = 'COVERAGE' AND
+        WHERE upper(trimBoth(row_kind)) = 'COVERAGE' AND
         ]]>
         <include refid="statisticsRange"/>
         <![CDATA[
-        GROUP BY stat_date, bucket_start, row_kind, interface_id, agent_id, metric_scope
+        GROUP BY stat_date, bucket_start, interface_id, agent_id, upper(trimBoth(toString(metric_scope)))
         ]]>
     </sql>
 
@@ -139,7 +142,7 @@
                     statistics_conflict,
                     intDiv(toUnixTimestamp64Milli(bucket_start), 1000) AS bucket_epoch_second,
                     toInt64(toUInt32(#{range.bucketSeconds})) * 1000 AS bucket_ms,
-                    multiIf(#{groupBy} = 'interface', interface_id, #{groupBy} = 'expert', agent_id, '') AS group_key,
+                    multiIf(lower(trimBoth(#{groupBy})) = 'interface', interface_id, lower(trimBoth(#{groupBy})) = 'expert', agent_id, '') AS group_key,
                     if(bucket_ms = 0, toInt64(0),
                         intDiv(toUnixTimestamp64Milli(bucket_start) + 28800000, greatest(bucket_ms, 1))
                             * bucket_ms - 28800000) AS bucket_key
@@ -220,7 +223,7 @@
             parseDateTime64BestEffort(#{statisticsCompletedAt}, 3, 'Asia/Shanghai'),
             interface_id,
             agent_id,
-            metric_scope,
+            if(metric_scope = 'UPSTREAM', 'DOWNSTREAM', metric_scope),
             countIf(is_start) AS started_count,
             countIf(is_finish AND outcome = 'SUCCESS') AS success_count,
             countIf(is_finish AND outcome = 'FAILURE') AS failure_count,
@@ -242,17 +245,24 @@
             ) AS second_counts
         FROM
         (
-            SELECT occurred_at, interface_id, agent_id, metric_scope, event_phase, outcome, failure_kind, cache_result, elapsed_millis
+            SELECT occurred_at, interface_id, agent_id,
+                if(scope = 'UPSTREAM', 'DOWNSTREAM', scope) AS metric_scope,
+                phase AS event_phase, upper(trimBoth(toString(outcome))) AS outcome,
+                upper(trimBoth(toString(failure_kind))) AS failure_kind,
+                upper(trimBoth(toString(cache_result))) AS cache_result, elapsed_millis
             FROM
             (
-                WITH if(metric_scope = 'UPSTREAM', ifNull(attempt_id, ''), execution_id) AS operation_id
-                SELECT occurred_at, interface_id, agent_id, metric_scope, event_phase, outcome, failure_kind, cache_result, elapsed_millis,
+                WITH upper(trimBoth(toString(metric_scope))) AS scope,
+                    upper(trimBoth(toString(event_phase))) AS phase,
+                    if(scope IN ('UPSTREAM', 'DOWNSTREAM'), ifNull(attempt_id, ''), execution_id) AS operation_id
+                SELECT occurred_at, interface_id, agent_id, scope, phase, outcome, failure_kind, cache_result, elapsed_millis,
                     row_number() OVER (
-                        PARTITION BY metric_scope, event_phase, empty(operation_id), if(empty(operation_id), event_id, operation_id)
+                        PARTITION BY scope, phase, empty(operation_id), if(empty(operation_id), event_id, operation_id)
                         ORDER BY occurred_at, event_id, interface_id, agent_id
                     ) AS phase_row
                 FROM LQ13_DataGovernance.interface_monitor_event_all FINAL
                 WHERE occurred_date = toDate(#{statDate})
+                    AND scope IN ('EXECUTION', 'DOWNSTREAM', 'UPSTREAM')
                     AND occurred_at >= toDateTime64(toDate(#{statDate}), 3, 'Asia/Shanghai')
                     AND occurred_at < toDateTime64(addDays(toDate(#{statDate}), 1), 3, 'Asia/Shanghai')
                     AND occurred_at < parseDateTime64BestEffort(#{coveredUntil}, 3, 'Asia/Shanghai')
@@ -260,14 +270,17 @@
             WHERE phase_row = 1
             UNION ALL
             -- 重算范围内已经失去全部事件的旧分组也需要写入零指标。
-            SELECT bucket_start, interface_id, agent_id, metric_scope, '', '', '', '', NULL
+            SELECT bucket_start, interface_id, agent_id, upper(trimBoth(toString(metric_scope))), '', '', '', '', NULL
             FROM LQ13_DataGovernance.interface_monitor_offline_daily_all
-            WHERE stat_date = toDate(#{statDate}) AND row_kind = 'METRIC'
+            WHERE stat_date = toDate(#{statDate}) AND upper(trimBoth(row_kind)) = 'METRIC'
+                AND bucket_start >= parseDateTime64BestEffort(#{coveredFrom}, 3, 'Asia/Shanghai')
                 AND bucket_start + INTERVAL 10 MINUTE <= parseDateTime64BestEffort(#{coveredUntil}, 3, 'Asia/Shanghai')
-            GROUP BY bucket_start, interface_id, agent_id, metric_scope
+            GROUP BY bucket_start, interface_id, agent_id, upper(trimBoth(toString(metric_scope)))
         )
-        WHERE metric_bucket_start + INTERVAL 10 MINUTE <= parseDateTime64BestEffort(#{coveredUntil}, 3, 'Asia/Shanghai')
-        GROUP BY metric_bucket_start, interface_id, agent_id, metric_scope
+        WHERE metric_bucket_start >= parseDateTime64BestEffort(#{coveredFrom}, 3, 'Asia/Shanghai')
+            AND metric_bucket_start + INTERVAL 10 MINUTE <= parseDateTime64BestEffort(#{coveredUntil}, 3, 'Asia/Shanghai')
+        GROUP BY metric_bucket_start, interface_id, agent_id,
+            if(metric_scope = 'UPSTREAM', 'DOWNSTREAM', metric_scope)
         ]]>
     </insert>
 
@@ -297,22 +310,28 @@
             toUInt64(0),
             quantilesTDigestIfState(0.95, 0.99)(toUInt64(0), toUInt8(0))
         FROM numbers(144)
-        WHERE covered_bucket_start + INTERVAL 10 MINUTE <= parseDateTime64BestEffort(#{coveredUntil}, 3, 'Asia/Shanghai')
+        WHERE covered_bucket_start >= parseDateTime64BestEffort(#{coveredFrom}, 3, 'Asia/Shanghai')
+            AND covered_bucket_start + INTERVAL 10 MINUTE <= parseDateTime64BestEffort(#{coveredUntil}, 3, 'Asia/Shanghai')
         GROUP BY covered_bucket_start
         ]]>
     </insert>
 
+    <sql id="engineBatchEntrypoint">
+        entrypoint IN ('/batch-query', '/batch-query/details',
+            '/api/engine/v1/rule-data/batch-query', '/api/engine/v1/rule-data/batch-query/details')
+    </sql>
+
     <sql id="deduplicatedBatchRows">
         <![CDATA[
         SELECT
-            bucket_start, row_kind, agent_id,
+            bucket_start, bucket_kind AS row_kind, agent_id,
             max(statistics_time_ms) AS completed_at_ms,
             argMax(metric_row, statistics_time_ms) AS metric,
-            row_kind = 'METRIC' AND completed_at_ms = 0 AND uniqExact(toString(metric_row)) > 1 AS statistics_conflict
+            bucket_kind = 'METRIC' AND completed_at_ms = 0 AND uniqExact(toString(metric_row)) > 1 AS statistics_conflict
         FROM
         (
             SELECT
-                stat_date, bucket_start, row_kind, entrypoint, agent_id,
+                stat_date, bucket_start, upper(trimBoth(row_kind)) AS bucket_kind, entrypoint, agent_id,
                 toUnixTimestamp64Milli(ifNull(statistics_completed_at, toDateTime64(0, 3, 'Asia/Shanghai'))) AS statistics_time_ms,
                 tuple(started_count, success_count, partial_failure_count, failure_count, cancelled_count,
                     if(http_latency_only = 1, latency_sum_millis, toUInt64(0)),
@@ -323,20 +342,21 @@
             WHERE
         ]]>
         <include refid="statisticsRange"/>
-        <![CDATA[
-                AND (row_kind = 'COVERAGE' OR
-                    (row_kind = 'METRIC' AND (#{agentId} = '' OR agent_id = #{agentId})
+                AND (bucket_kind = 'COVERAGE' OR
+                    (bucket_kind = 'METRIC' AND <include refid="engineBatchEntrypoint"/>
+                        AND (#{agentId} = '' OR agent_id = #{agentId})
                         AND (toUInt8(#{unattributedOnly}) = 0 OR agent_id = '')))
+        <![CDATA[
         )
-        GROUP BY stat_date, bucket_start, row_kind, entrypoint, agent_id
-        HAVING row_kind = 'COVERAGE' OR metric.1 + metric.2 + metric.3 + metric.4 + metric.5 > 0
+        GROUP BY stat_date, bucket_start, bucket_kind, entrypoint, agent_id
+        HAVING bucket_kind = 'COVERAGE' OR metric.1 + metric.2 + metric.3 + metric.4 + metric.5 > 0
             OR statistics_conflict
         ]]>
     </sql>
 
     <select id="queryBatchStatistics" resultType="com.cmbchina.domain.monitor.model.MonitorBatchMetric">
         <choose>
-            <when test="groupBy == 'expert'">
+            <when test="groupBy != null and groupBy.trim().equalsIgnoreCase('expert')">
                 SELECT agent_id AS group_key,
                     max(statistics_conflict) AS statistics_conflict,
                     sum(metric.1) AS started_count,
@@ -354,7 +374,7 @@
                 WHERE row_kind = 'METRIC'
                     AND bucket_start GLOBAL IN (
                         SELECT bucket_start FROM LQ13_DataGovernance.interface_monitor_batch_minute_all FINAL
-                        WHERE row_kind = 'COVERAGE' AND <include refid="statisticsRange"/>
+                        WHERE upper(trimBoth(row_kind)) = 'COVERAGE' AND <include refid="statisticsRange"/>
                     )
                 GROUP BY agent_id
                 ORDER BY started_count DESC, agent_id
@@ -404,7 +424,7 @@
             GROUP BY bucket_start
             HAVING countIf(row_kind = 'COVERAGE') > 0
         )
-        GROUP BY if(#{groupBy} = 'total', toInt64(0), toUnixTimestamp64Milli(minute_at))
+        GROUP BY if(lower(trimBoth(#{groupBy})) = 'total', toInt64(0), toUnixTimestamp64Milli(minute_at))
         ORDER BY min(minute_at)
         ]]>
             </otherwise>
@@ -440,31 +460,38 @@
             toUInt8(1)
         FROM
         (
-            SELECT occurred_at, entrypoint, batch_agent_id AS agent_id, event_phase, outcome, elapsed_millis, latency_scope
+            SELECT occurred_at, entrypoint, batch_agent_id AS agent_id, phase AS event_phase,
+                upper(trimBoth(toString(outcome))) AS outcome, elapsed_millis, upper(trimBoth(latency_scope)) AS latency_scope
             FROM
             (
-                WITH tuple(occurred_at, entrypoint, agent_id, event_id) AS event_order
-                SELECT occurred_date, occurred_at, entrypoint, event_phase, outcome, elapsed_millis, latency_scope,
+                WITH tuple(occurred_at, entrypoint, agent_id, event_id) AS event_order,
+                    upper(trimBoth(toString(event_phase))) AS phase
+                SELECT occurred_date, occurred_at, entrypoint, phase, outcome, elapsed_millis, latency_scope,
                     row_number() OVER (
-                        PARTITION BY occurred_date, event_phase, batch_id
+                        PARTITION BY occurred_date, phase, batch_id, ifNull(attempt_id, '')
                         ORDER BY event_order
                     ) AS phase_row,
-                    argMinIf(agent_id, tuple(event_phase != 'FINISH', event_order), agent_id != '')
-                        OVER (PARTITION BY batch_id) AS batch_agent_id
+                    argMinIf(agent_id, tuple(phase != 'FINISH', event_order), agent_id != '')
+                        OVER (PARTITION BY batch_id, ifNull(attempt_id, '')) AS batch_agent_id
                 FROM LQ13_DataGovernance.interface_monitor_batch_event_all FINAL
                 WHERE occurred_date BETWEEN subtractDays(toDate(#{statDate}), 2) AND addDays(toDate(#{statDate}), 2)
-                    AND event_phase IN ('START', 'FINISH')
+        ]]>
+                    AND <include refid="engineBatchEntrypoint"/>
+        <![CDATA[
+                    AND phase IN ('START', 'FINISH')
                     AND (occurred_date = toDate(#{statDate}) OR agent_id != '')
             )
             WHERE occurred_date = toDate(#{statDate}) AND phase_row = 1
             UNION ALL
             SELECT bucket_start, entrypoint, agent_id, '', '', NULL, ''
             FROM LQ13_DataGovernance.interface_monitor_batch_minute_all
-            WHERE stat_date = toDate(#{statDate}) AND row_kind = 'METRIC'
+            WHERE stat_date = toDate(#{statDate}) AND upper(trimBoth(row_kind)) = 'METRIC'
+                AND bucket_start >= parseDateTime64BestEffort(#{coveredFrom}, 3, 'Asia/Shanghai')
                 AND bucket_start + INTERVAL 1 MINUTE <= parseDateTime64BestEffort(#{coveredUntil}, 3, 'Asia/Shanghai')
             GROUP BY bucket_start, entrypoint, agent_id
         )
-        WHERE minute_start + INTERVAL 1 MINUTE <= parseDateTime64BestEffort(#{coveredUntil}, 3, 'Asia/Shanghai')
+        WHERE minute_start >= parseDateTime64BestEffort(#{coveredFrom}, 3, 'Asia/Shanghai')
+            AND minute_start + INTERVAL 1 MINUTE <= parseDateTime64BestEffort(#{coveredUntil}, 3, 'Asia/Shanghai')
         GROUP BY minute_start, entrypoint, agent_id
         ]]>
     </insert>
@@ -486,7 +513,8 @@
             toUInt64(0), toUInt64(0),
             quantilesTDigestIfState(0.95, 0.99)(toUInt64(0), toUInt8(0))
         FROM numbers(1440)
-        WHERE minute_start + INTERVAL 1 MINUTE <= parseDateTime64BestEffort(#{coveredUntil}, 3, 'Asia/Shanghai')
+        WHERE minute_start >= parseDateTime64BestEffort(#{coveredFrom}, 3, 'Asia/Shanghai')
+            AND minute_start + INTERVAL 1 MINUTE <= parseDateTime64BestEffort(#{coveredUntil}, 3, 'Asia/Shanghai')
         GROUP BY minute_start
         ]]>
     </insert>

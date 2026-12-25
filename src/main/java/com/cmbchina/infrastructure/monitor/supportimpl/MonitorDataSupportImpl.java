@@ -28,6 +28,7 @@ import java.util.Map;
 import java.util.Set;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Component;
 
 /** 读取 ClickHouse 离线统计，并从合并后的业务库补齐名称。 */
@@ -36,7 +37,6 @@ import org.springframework.stereotype.Component;
 public class MonitorDataSupportImpl implements MonitorDataSupport {
     private static final int BUCKET_MINUTES = 10;
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSS");
-
     @Autowired
     private MonitorNameMapper nameMapper;
 
@@ -86,15 +86,23 @@ public class MonitorDataSupportImpl implements MonitorDataSupport {
                 .effectiveSeconds(row.getEffectiveSeconds()).statisticsCompletedAt(toApiTime(row.getStatisticsCompletedAt())).build();
     }
 
-    /** 按已闭合的十分钟和一分钟桶逐日重算离线指标。 */
+    /** 在后台按已闭合的时间桶逐日重算离线指标。 */
     @Override
+    @Async
     public synchronized void refresh(MonitorRefreshCommand request) {
         LocalDateTime now = LocalDateTime.now();
         LocalDate today = now.toLocalDate();
         long offset = request.getOffset();
+        LocalDateTime minuteCutoff = now.truncatedTo(ChronoUnit.MINUTES);
+        LocalDateTime cutoff = minuteCutoff.minusMinutes(now.getMinute() % BUCKET_MINUTES);
+        boolean hourly = "hour".equals(request.getPeriodType());
+        LocalDateTime hourlyMetricFrom = cutoff.minusHours(hourly ? request.getHours() : 0);
         LocalDate start;
         LocalDate end;
-        if ("week".equals(request.getPeriodType())) {
+        if (hourly) {
+            start = hourlyMetricFrom.toLocalDate();
+            end = today.plusDays(1);
+        } else if ("week".equals(request.getPeriodType())) {
             start = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)).minusWeeks(offset);
             end = start.plusWeeks(1);
         } else if ("month".equals(request.getPeriodType())) {
@@ -107,22 +115,41 @@ public class MonitorDataSupportImpl implements MonitorDataSupport {
         if (start.toEpochDay() < 0) {
             throw new BusinessException(ResponseEnum.VALIDATION_ERROR.getCode(), "离线更新日期超出 ClickHouse 支持范围", null);
         }
-        LocalDateTime minuteCutoff = now.truncatedTo(ChronoUnit.MINUTES);
-        LocalDateTime cutoff = minuteCutoff.minusMinutes(now.getMinute() % BUCKET_MINUTES);
+        LocalDateTime metricFrom = hourly ? hourlyMetricFrom : start.atStartOfDay();
+        LocalDateTime batchFrom = hourly ? minuteCutoff.minusHours(request.getHours()) : start.atStartOfDay();
+        refreshDates(start, end, metricFrom, cutoff, batchFrom, minuteCutoff);
+    }
+
+    private void refreshDates(LocalDate start, LocalDate end, LocalDateTime metricFrom, LocalDateTime cutoff, LocalDateTime batchFrom,
+            LocalDateTime minuteCutoff) {
         try {
             for (LocalDate date = start; date.isBefore(end) && date.atStartOfDay().isBefore(minuteCutoff); date = date.plusDays(1)) {
-                LocalDateTime nextDay = date.plusDays(1).atStartOfDay();
-                String statDate = date.toString();
-                String coveredUntil = TIME.format(nextDay.isBefore(cutoff) ? nextDay : cutoff);
-
-                statisticsMapper.saveMetrics(statDate, coveredUntil, TIME.format(LocalDateTime.now()));
-                statisticsMapper.saveCoverage(statDate, coveredUntil, TIME.format(LocalDateTime.now()));
-                String batchCoveredUntil = TIME.format(nextDay.isBefore(minuteCutoff) ? nextDay : minuteCutoff);
-                statisticsMapper.saveBatchMetrics(statDate, batchCoveredUntil, TIME.format(LocalDateTime.now()));
-                statisticsMapper.saveBatchCoverage(statDate, batchCoveredUntil, TIME.format(LocalDateTime.now()));
+                refreshDate(date, metricFrom, cutoff, batchFrom, minuteCutoff);
             }
         } catch (DataAccessException error) {
             throw new BusinessException(ResponseEnum.MONITOR_UPSTREAM_ERROR.getCode(), "ClickHouse 监控离线更新失败", error);
+        }
+    }
+
+    private void refreshDate(LocalDate date, LocalDateTime metricFrom, LocalDateTime cutoff, LocalDateTime batchFrom, LocalDateTime minuteCutoff) {
+        LocalDateTime dayStart = date.atStartOfDay();
+        LocalDateTime nextDay = dayStart.plusDays(1);
+        LocalDateTime metricStart = metricFrom.isAfter(dayStart) ? metricFrom : dayStart;
+        LocalDateTime metricEnd = nextDay.isBefore(cutoff) ? nextDay : cutoff;
+        LocalDateTime batchStart = batchFrom.isAfter(dayStart) ? batchFrom : dayStart;
+        LocalDateTime batchEnd = nextDay.isBefore(minuteCutoff) ? nextDay : minuteCutoff;
+        String statDate = date.toString();
+        if (metricStart.isBefore(metricEnd)) {
+            String coveredFrom = TIME.format(metricStart);
+            String coveredUntil = TIME.format(metricEnd);
+            statisticsMapper.saveMetrics(statDate, coveredFrom, coveredUntil, TIME.format(LocalDateTime.now()));
+            statisticsMapper.saveCoverage(statDate, coveredFrom, coveredUntil, TIME.format(LocalDateTime.now()));
+        }
+        if (batchStart.isBefore(batchEnd)) {
+            String coveredFrom = TIME.format(batchStart);
+            String coveredUntil = TIME.format(batchEnd);
+            statisticsMapper.saveBatchMetrics(statDate, coveredFrom, coveredUntil, TIME.format(LocalDateTime.now()));
+            statisticsMapper.saveBatchCoverage(statDate, coveredFrom, coveredUntil, TIME.format(LocalDateTime.now()));
         }
     }
 
