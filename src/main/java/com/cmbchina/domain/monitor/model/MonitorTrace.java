@@ -3,6 +3,7 @@ package com.cmbchina.domain.monitor.model;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
 import lombok.AllArgsConstructor;
@@ -30,6 +31,8 @@ public final class MonitorTrace {
         private String keyword;
         private List<String> statuses;
         private String dataType;
+        private BigDecimal minElapsedSeconds;
+        private BigDecimal minBatchElapsedSeconds;
         private List<String> cacheStatuses;
         private String expert;
         private String expertId;
@@ -46,6 +49,12 @@ public final class MonitorTrace {
         private List<String> expertIds;
         @JsonIgnore
         private List<String> interfaceIds;
+        @JsonIgnore
+        private Long minElapsedMillis;
+        @JsonIgnore
+        private Long minBatchElapsedMillis;
+        @JsonIgnore
+        private long finishWindowMinutes;
         @JsonIgnore
         private String eventsUntil;
         @JsonIgnore

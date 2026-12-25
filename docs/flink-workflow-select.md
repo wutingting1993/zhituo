@@ -28,6 +28,7 @@ Kafka 工作流消息通过两段 Flink SQL 分别写入 `LQ13_DataGovernance` �
 | 字段 | 处理规则 |
 | --- | --- |
 | `metric_scope`、`node_kind` | 固定为 WORKFLOW |
+| `source` | 运行环境。调试填 DEBUG，正式填 PROD 或空串。源列为可空 STRING，未提供时写空串，两个阶段保持相同 |
 | `batch_id`、`trace_id` | 透传同一次客户级执行的批次 ID 和链路 ID |
 | `attempt_id` | 同一次工作流执行的开始、结束、请求和响应共用，业务重试生成新值 |
 | `parent_attempt_id` | 直接调用方的执行 ID，入口工作流可为空 |
@@ -59,7 +60,7 @@ SELECT
     COALESCE(agentId, '') AS agent_id,
     agentVersion AS agent_version,
     bbkId AS bbk_id,
-    COALESCE(NULLIF(`source`, ''), 'OTHER') AS `source`,
+    COALESCE(`source`, '') AS `source`,
     'WORKFLOW' AS metric_scope,
     CASE WHEN eventType = 'WORKFLOW_STARTED' THEN 'START' ELSE 'FINISH' END AS event_phase,
     CAST(startedAt AS TIMESTAMP(3)) AS started_at,
@@ -112,11 +113,11 @@ WHERE bodyFormat = 'TEXT'
 
 源字段按示例假设，实际字段名需与源表对齐。eventId 必须唯一且重发保持不变，两个阶段分别追加 -START 和 -FINISH。两行均写入 nodeName，四行共用 attemptId。跨日时事件分别按发生日分区，快照都取开始日。
 
-示例未提供的专家信息、来源、失败分类、HTTP 信息和错误详情使用空串、OTHER 或 NULL。若源有这些信息，应映射实际值。正文按 UTF-8 文本计算字节数，无法仅凭 NULL 区分超时未收到和未采集。列清单按部署写入样例核对，不包含查询中出现的 sap_id，需确认目标表允许省略该列。未在 Flink 或 CK 上执行。
+示例未提供的专家信息、失败分类、HTTP 信息和错误详情使用空串或 NULL。若源有这些信息，应映射实际值。正文按 UTF-8 文本计算字节数，无法仅凭 NULL 区分超时未收到和未采集。列清单按部署写入样例核对，不包含查询中出现的 sap_id，需确认目标表允许省略该列。未在 Flink 或 CK 上执行。
 
 ```sql
 -- 单条工作流完成消息，源表 workflow_kafka 仅包含工作流记录。
--- 源列 eventId batchId traceId attemptId parentAttemptId nodeId nodeName startedAt finishedAt elapsedMillis outcome input output
+-- 源列 eventId batchId traceId attemptId parentAttemptId nodeId nodeName startedAt finishedAt elapsedMillis outcome source input output
 -- elapsedMillis 为 BIGINT，其余为 STRING。时间为北京时间 yyyy-MM-dd HH:mm:ss.SSS。
 -- 假设版本为 1，input/output 为脱敏文本，NULL 表示未采集。两个 SELECT 组分别绑定 Sink。
 
@@ -134,7 +135,7 @@ SELECT
     '' AS `agent_id`,
     CAST(NULL AS STRING) AS `agent_version`,
     CAST(NULL AS STRING) AS `bbk_id`,
-    'OTHER' AS `source`,
+    COALESCE(`source`, '') AS `source`,
     'WORKFLOW' AS `metric_scope`,
     'START' AS `event_phase`,
     CAST(startedAt AS TIMESTAMP(3)) AS `started_at`,
@@ -165,7 +166,7 @@ SELECT
     '' AS `agent_id`,
     CAST(NULL AS STRING) AS `agent_version`,
     CAST(NULL AS STRING) AS `bbk_id`,
-    'OTHER' AS `source`,
+    COALESCE(`source`, '') AS `source`,
     'WORKFLOW' AS `metric_scope`,
     'FINISH' AS `event_phase`,
     CAST(startedAt AS TIMESTAMP(3)) AS `started_at`,

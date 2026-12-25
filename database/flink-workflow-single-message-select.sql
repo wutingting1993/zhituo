@@ -1,5 +1,5 @@
 -- 单条工作流完成消息，源表 workflow_kafka 仅包含工作流记录。
--- 源列 eventId batchId traceId attemptId parentAttemptId nodeId nodeName startedAt finishedAt elapsedMillis outcome input output
+-- 源列 eventId batchId traceId attemptId parentAttemptId nodeId nodeName startedAt finishedAt elapsedMillis outcome source input output
 -- elapsedMillis 为 BIGINT，其余为 STRING。时间为北京时间 yyyy-MM-dd HH:mm:ss.SSS。
 -- 假设版本为 1，input/output 为脱敏文本，NULL 表示未采集。两个 SELECT 组分别绑定 Sink。
 
@@ -17,7 +17,7 @@ SELECT
     '' AS `agent_id`,
     CAST(NULL AS STRING) AS `agent_version`,
     CAST(NULL AS STRING) AS `bbk_id`,
-    'OTHER' AS `source`,
+    COALESCE(`source`, '') AS `source`,
     'WORKFLOW' AS `metric_scope`,
     'START' AS `event_phase`,
     CAST(startedAt AS TIMESTAMP(3)) AS `started_at`,
@@ -48,7 +48,7 @@ SELECT
     '' AS `agent_id`,
     CAST(NULL AS STRING) AS `agent_version`,
     CAST(NULL AS STRING) AS `bbk_id`,
-    'OTHER' AS `source`,
+    COALESCE(`source`, '') AS `source`,
     'WORKFLOW' AS `metric_scope`,
     'FINISH' AS `event_phase`,
     CAST(startedAt AS TIMESTAMP(3)) AS `started_at`,

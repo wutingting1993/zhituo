@@ -31,7 +31,7 @@
                 argMinIf(tuple(start_at, event_id, attempt, kind), tuple(start_at, event_id), kind != 'MODULE') AS entry,
                 argMinIf(bbk, tuple(kind = 'MODULE', start_at, event_id), bbk != '') AS root_bbk_id,
                 argMinIf(sap, tuple(kind = 'MODULE', start_at, event_id), sap != '') AS root_sap_id,
-                if(max(is_prod) = 1, 'PROD', 'DEBUG') AS data_type,
+                if(max(is_debug) = 1, 'DEBUG', 'PROD') AS data_type,
                 argMaxIf(tuple(occurred_at, event_id), tuple(occurred_at, event_id), is_finish) AS terminal,
                 argMaxIf(error_text, tuple(occurred_at, event_id), is_failure AND error_text != '') AS failure_message,
                 countIf(is_success) &gt; 0 AS has_success,
@@ -39,22 +39,32 @@
                 countIf(is_finish) &gt; 0 AS has_finish,
                 argMinIf(expert, tuple(kind = 'MODULE', start_at, occurred_at, event_id), expert != '') AS attributed_agent,
                 groupUniqArrayIf(api, kind = 'EXECUTION' AND phase = 'START' AND api != '') AS interface_ids
+                <if test="filterBatchElapsed">
+                    , arraySort(arrayFilter(call -&gt; call.1 &lt; addMinutes(entry.1, #{finishWindowMinutes}),
+                        groupArrayIf(tuple(occurred_at, event_id, attempt, assumeNotNull(batch_millis)),
+                            isNotNull(batch_millis)))) AS batch_calls
+                </if>
             FROM
             (
                 SELECT assumeNotNull(trace_id) AS trace_key, batch_id, event_id, occurred_at, ifNull(started_at, occurred_at) AS start_at,
-                    if(metric_scope = 'WORKFLOW' AND task_type = 'MODULE', 'MODULE', metric_scope) AS kind,
+                    if(metric_scope = 'WORKFLOW' AND upper(task_type) = 'MODULE', 'MODULE', metric_scope) AS kind,
                     if(kind = 'MODULE', '', event_phase) AS phase, ifNull(attempt_id, '') AS attempt,
                     trimBoth(ifNull(agent_id, '')) AS expert, ifNull(interface_id, '') AS api, ifNull(error_message, '') AS error_text,
-                    ifNull(outcome, '') AS result, ifNull(source, '') = 'PROD' AS is_prod,
+                    ifNull(outcome, '') AS result, ifNull(source, '') = 'DEBUG' AS is_debug,
                     trimBoth(ifNull(bbk_id, '')) AS bbk, trimBoth(ifNull(sap_id, '')) AS sap
+                    <if test="filterBatchElapsed">, NULL AS batch_millis</if>
                 FROM LQ13_DataGovernance.interface_monitor_event_all FINAL
                 WHERE <include refid="com.cmbchina.infrastructure.monitor.dao.mapper.ChainStatisticsMapper.period"/>
                     AND metric_scope != 'MODULE'
                 UNION ALL
                 SELECT assumeNotNull(trace_id) AS trace_key, batch_id, event_id, occurred_at, occurred_at AS start_at,
                     'HTTP' AS kind, event_phase AS phase, ifNull(attempt_id, '') AS attempt, trimBoth(ifNull(agent_id, '')) AS expert, '' AS api,
-                    ifNull(error_message, '') AS error_text, ifNull(outcome, '') AS result, 0 AS is_prod,
+                    ifNull(error_message, '') AS error_text, ifNull(outcome, '') AS result, 0 AS is_debug,
                     trimBoth(ifNull(bbk_id, '')) AS bbk, trimBoth(ifNull(sap_id, '')) AS sap
+                    <if test="filterBatchElapsed">
+                        , if(entrypoint IN <include refid="com.cmbchina.infrastructure.monitor.dao.mapper.MonitorTraceMapper.engineBatchPaths"/>,
+                            <include refid="com.cmbchina.infrastructure.monitor.dao.mapper.MonitorTraceMapper.batchCallMillis"/>, NULL)
+                    </if>
                 FROM LQ13_DataGovernance.interface_monitor_batch_event_all FINAL
                 WHERE <include refid="com.cmbchina.infrastructure.monitor.dao.mapper.ChainStatisticsMapper.period"/>
             )
@@ -62,10 +72,17 @@
             HAVING countIf(kind != 'MODULE') &gt; 0
                 AND entry.1 &gt;= toDateTime64(#{startTime}, 3, 'Asia/Shanghai')
                 AND entry.1 &lt; toDateTime64(#{endTime}, 3, 'Asia/Shanghai')
+                <if test="filterBatchElapsed">
+                    <!-- 与列表汇总一致：同一调用取首个有效耗时，无调用标识的历史终态逐条累加。 -->
+                    AND notEmpty(batch_calls)
+                    AND arraySum((call, seq) -&gt; if(call.3 = '' OR seq = 1, call.4, 0),
+                        batch_calls, arrayEnumerateUniq(arrayMap(call -&gt; call.3, batch_calls))) &gt;= #{minBatchElapsedMillis}
+                </if>
         )
     </sql>
 
     <select id="aggregate" resultType="com.cmbchina.domain.monitor.model.ChainAggregate">
+        <bind name="filterBatchElapsed" value="false"/>
         WITH root_status IN ('SUCCESS', 'FAILURE', 'PARTIAL_FAILURE') AND isNotNull(elapsed_ms)
             AND dimension.1 IN ('summary','minute','expert') AS sampled
         SELECT dimension.1 AS category, dimension.2 AS group_key, dimension.3 AS interface_id,

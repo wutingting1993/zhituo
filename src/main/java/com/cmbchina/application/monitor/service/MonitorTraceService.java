@@ -23,6 +23,7 @@ import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.Maps;
 import com.google.common.collect.Sets;
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -52,6 +53,7 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
     private static final int MAX_SIZE = 100;
     private static final int EXTERNAL_LOOKBACK_DAYS = 2;
     private static final int TERM_LIMIT = 256;
+    private static final int MILLIS_SCALE = 3;
     private static final int MAX_BRANCHES = 45;
     private static final Set<String> PAYLOAD_KINDS = ImmutableSet.of("HTTP", "DOWNSTREAM", "UPSTREAM", "WORKFLOW", "SERVICE");
     private static final Set<String> CACHE_STATUSES = ImmutableSet.of("ALL_HIT", "PARTIAL_HIT", "ALL_MISS", "READ_ERROR", "NOT_QUERIED");
@@ -355,6 +357,23 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
         }
     }
 
+    private Long minElapsedMillis(boolean chainMode, BigDecimal seconds, String label) {
+        if (seconds == null) {
+            return null;
+        }
+        if (!chainMode) {
+            throw invalid(label + "仅支持链路模式");
+        }
+        if (seconds.signum() < 0 || seconds.scale() > 0) {
+            throw invalid(label + "必须为非负整数秒");
+        }
+        try {
+            return seconds.scaleByPowerOfTen(MILLIS_SCALE).longValueExact();
+        } catch (ArithmeticException error) {
+            throw new BusinessException(ResponseEnum.VALIDATION_ERROR.getCode(), label + "超出范围", error);
+        }
+    }
+
     private void validate(Query query) {
         LocalDateTime start = parse(query.getStartTime());
         LocalDateTime end = parse(query.getEndTime());
@@ -369,9 +388,12 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
         }
         validateSelections(query.getStatuses(), STATUSES, "请求状态无效");
         validateDataType(query);
+        query.setMinElapsedMillis(minElapsedMillis(query.isChainMode(), query.getMinElapsedSeconds(), "总耗时下限"));
+        query.setMinBatchElapsedMillis(minElapsedMillis(query.isChainMode(), query.getMinBatchElapsedSeconds(), "批量耗时下限"));
         validateSelections(query.getCacheStatuses(), CACHE_STATUSES, "缓存结果无效");
         query.setPageNumber(pageNumber);
         query.setPageSize(limit);
+        query.setFinishWindowMinutes(finishWindowMinutes);
         query.setEventsUntil(TIME.format(end.plusMinutes(finishWindowMinutes)));
         query.setTraceId(term(query.getTraceId()));
         query.setBatchId(term(query.getBatchId()));

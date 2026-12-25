@@ -1,48 +1,73 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.cmbchina.infrastructure.monitor.dao.mapper.SkillRuntimeMapper">
-    <!-- 模块复用工作流的 attempt_id，按任务类型分组。 -->
+    <sql id="period">
+        <include refid="com.cmbchina.infrastructure.monitor.dao.mapper.ChainStatisticsMapper.period"/>
+        AND notEmpty(trimBoth(agent_id))
+        <if test="agentId != null">AND agent_id=#{agentId}</if>
+        <if test="traceId != null">AND trace_id=#{traceId}</if>
+        <if test="batchId != null">AND batch_id=#{batchId}</if>
+    </sql>
+    <!-- 每次模块执行有独立的 attempt_id，同一模块的多次调用分别计数。 -->
     <sql id="calls">
-        SELECT trace_id, agent_id, sap_id, batch_id, attempt_id, node_id, task_type AS typ,
-            any(node_name) AS title, any(bbk_id) AS branch,
+        SELECT trace_id, agent_id, sap_id, batch_id, attempt_id, node_id, upper(task_type) AS typ,
+            argMax(nullIf(node_name,''),event_phase='FINISH') AS title, any(bbk_id) AS branch,
             any(parent_attempt_id) AS parent_id,
             min(started_at) AS began, maxIf(toNullable(occurred_at), event_phase='FINISH') AS stopped,
             argMaxIf(outcome, tuple(occurred_at,event_id), event_phase='FINISH') AS result,
-            argMaxIf(cache_result, tuple(occurred_at,event_id), event_phase='FINISH') = 'HIT' AS hit,
+            argMaxIf(cache_result, tuple(occurred_at,event_id), event_phase='FINISH') AS cache_state,
             argMaxIf(if(empty(failure_kind), ifNull(error_code,''), failure_kind),
                 tuple(occurred_at,event_id), event_phase='FINISH') AS failure,
             sumIf(ifNull(tokens,0),event_phase='START') AS tin,
             sumIf(ifNull(tokens,0),event_phase='FINISH') AS tout,
-            count(tokens) AS coverage
+            count(tokens) AS coverage, 0 AS has_debug
         FROM LQ13_DataGovernance.interface_monitor_event_all FINAL
-        WHERE <include refid="com.cmbchina.infrastructure.monitor.dao.mapper.ChainStatisticsMapper.period"/>
-            AND metric_scope='WORKFLOW' AND source='RMASSIST'
-            AND (task_type != 'MODULE' OR notEmpty(ifNull(node_id,'')))
-            AND notEmpty(agent_id) AND notEmpty(ifNull(sap_id,'')) AND notEmpty(ifNull(attempt_id,''))
-            <if test="agentId != null">AND agent_id=#{agentId}</if>
-            <if test="traceId != null">AND trace_id=#{traceId}</if>
-            <if test="batchId != null">AND batch_id=#{batchId}</if>
-            <if test="sapId != null">AND sap_id=#{sapId}</if>
-        GROUP BY trace_id, agent_id, sap_id, batch_id, attempt_id, node_id, task_type
+        WHERE <include refid="period"/>
+            AND metric_scope='WORKFLOW' AND trimBoth(ifNull(source,'')) IN ('PROD','')
+            AND (typ != 'MODULE' OR notEmpty(ifNull(node_id,'')))
+            AND notEmpty(ifNull(sap_id,'')) AND notEmpty(ifNull(attempt_id,''))
+        GROUP BY trace_id, agent_id, sap_id, batch_id, attempt_id, node_id, typ
+        UNION ALL
+        <!-- 非工作流补充时间。调试标记按完整子任务键汇总，避免因缺少工号或调用 ID 漏掉调试节点。 -->
+        SELECT trace_id, agent_id, NULL AS sap_id, batch_id, NULL AS attempt_id, NULL AS node_id,
+            '' AS typ, NULL AS title, NULL AS branch, NULL AS parent_id,
+            min(start_at) AS began, maxIf(toNullable(occurred_at),event_phase='FINISH') AS stopped,
+            '' AS result, '' AS cache_state, '' AS failure, 0 AS tin, 0 AS tout, 0 AS coverage,
+            max(is_debug) AS has_debug
+        FROM (
+            SELECT trace_id, agent_id, batch_id, ifNull(started_at,occurred_at) AS start_at, occurred_at, event_phase,
+                trimBoth(ifNull(source,''))='DEBUG' AS is_debug
+            FROM LQ13_DataGovernance.interface_monitor_event_all FINAL
+            WHERE <include refid="period"/>
+                AND ((metric_scope != 'WORKFLOW' AND trimBoth(ifNull(source,'')) IN ('PROD','')) OR is_debug)
+            UNION ALL
+            SELECT trace_id, agent_id, batch_id, occurred_at AS start_at, occurred_at, event_phase, 0 AS is_debug
+            FROM LQ13_DataGovernance.interface_monitor_batch_event_all FINAL
+            WHERE <include refid="period"/> AND event_phase IN ('START','FINISH')
+        )
+        GROUP BY trace_id,agent_id,batch_id
     </sql>
     <sql id="tasks">
-        SELECT trace_id, agent_id, sap_id, batch_id, kind, branch_id, entry_id, parent_id_final, final_status,
+        SELECT trace_id, agent_id, manager AS sap_id, batch_id, kind, branch_id, entry_id, parent_id_final, final_status,
             error_type, req, done, report_hit, mod_count, mod_hits, consumed_in, consumed_out, covered,
-            if(kind='PLAN' AND NOT report_hit, module_ms, root_ms) AS ms
+            toUnixTimestamp64Milli(done) - toUnixTimestamp64Milli(req) AS ms
             <if test="view == 'MODULE' or view == 'DETAIL'">, records</if>
         FROM (
+            <!-- 方案入口有跨批父调用，只有入口 PLAN 的终态携带报告缓存标记。 -->
             WITH typ IN ('LIST','PLAN') AS root,
-                typ='MODULE' AS part, tuple(ifNull(stopped,began),attempt_id) AS ordering
-            SELECT trace_id, agent_id, sap_id, batch_id,
-                minIf(began,root) AS req, maxIf(stopped,root) AS done,
+                (typ='LIST' AND empty(ifNull(parent_id,''))) OR
+                    (typ='PLAN' AND cache_state IN ('HIT','MISS')) AS is_entry,
+                typ='MODULE' AS part, cache_state='HIT' AS hit,
+                tuple(is_entry,ifNull(stopped,began),attempt_id) AS ordering
+            SELECT trace_id, agent_id, batch_id,
+                argMaxIf(sap_id,ordering,root) AS manager,
+                min(began) AS req, max(stopped) AS done,
                 argMaxIf(typ,ordering,root) AS kind, argMaxIf(branch,ordering,root) AS branch_id,
                 argMaxIf(attempt_id,ordering,root) AS entry_id,
                 argMaxIf(ifNull(parent_id,''),ordering,root) AS parent_id_final,
                 argMaxIf(result,ordering,root) AS final_status, argMaxIf(failure,ordering,root) AS error_type,
                 kind='PLAN' AND argMaxIf(hit,ordering,root) AS report_hit,
                 countIf(part) AS mod_count, countIf(part AND hit) AS mod_hits,
-                toUnixTimestamp64Milli(done) - toUnixTimestamp64Milli(req) AS root_ms,
-                toUnixTimestamp64Milli(maxIf(stopped,part)) - toUnixTimestamp64Milli(minIf(began,part)) AS module_ms,
                 if(kind='LIST', sumIf(tin,NOT part),sumIf(tin,part)) AS consumed_in,
                 if(kind='LIST', sumIf(tout,NOT part),sumIf(tout,part)) AS consumed_out,
                 if(kind='LIST',sumIf(coverage,NOT part),sumIf(coverage,part)) AS covered
@@ -50,11 +75,12 @@
                 ,groupArrayIf(tuple(node_id,title,attempt_id,began,stopped,hit,tin,tout,coverage,result),part) AS records
                 </if>
             FROM (<include refid="calls"/>)
-            GROUP BY trace_id,agent_id,sap_id,batch_id
-            HAVING countIf(root)>0 AND req >= toDateTime64(#{startTime},3,'Asia/Shanghai')
-                AND req &lt; toDateTime64(#{endTime},3,'Asia/Shanghai')
+            GROUP BY trace_id,agent_id,batch_id
+            HAVING max(has_debug)=0 AND countIf(root)>0 AND minIf(began,root) >= toDateTime64(#{startTime},3,'Asia/Shanghai')
+                AND minIf(began,root) &lt; toDateTime64(#{endTime},3,'Asia/Shanghai')
+                <if test="sapId != null">AND manager=#{sapId}</if>
                 <if test="bbkId != null">AND branch_id=#{bbkId}</if>
-                <if test="taskType != null">AND kind=#{taskType}</if>
+                <if test="taskType != null">AND kind=upper(#{taskType})</if>
                 <if test="status != null">AND final_status=#{status}</if>
         )
     </sql>
