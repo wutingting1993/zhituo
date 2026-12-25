@@ -479,7 +479,9 @@ data 中的 `batch` 结构同列表项，专家及终态遵循相同选择规则
 
 ## POST /api/v1/interface-monitor/traces/payload
 
-复用接口监控访问权限，按日分区按需读取指定节点的两个方向。引擎节点使用批次开始日，工作流或服务使用详情返回的 `snapshotDate`。跨日响应仍使用对应节点请求快照所在的日期。
+复用接口监控访问权限，按日分区按需读取指定节点的两个方向。引擎节点使用批次开始日，工作流、模块或服务使用详情返回的 `snapshotDate`。跨日响应仍使用对应节点请求快照所在的日期。
+
+详情中 `kind=MODULE` 的模块属于工作流调用。点击模块时，使用 `nodeKind=WORKFLOW`、本批次的 `batchId`、模块自身的 `attemptId` 和 `batchDate=snapshotDate` 查询本次调用的请求与响应，不使用父调用的 ID。
 
 | 参数 | 类型 | 必填及校验 |
 | --- | --- | --- |
@@ -488,7 +490,9 @@ data 中的 `batch` 结构同列表项，专家及终态遵循相同选择规则
 | `nodeKind` | string | 必填，`HTTP`、`DOWNSTREAM`、`UPSTREAM`、`WORKFLOW` 或 `SERVICE`；传 `DOWNSTREAM` 时兼容读取历史 `UPSTREAM` 正文 |
 | `attemptId` | string | 必填，最多 256 字符。使用详情事件的 `attemptId`。历史 `HTTP` 事件缺少独立 ID 时传 `batchId`。 |
 
-`data` 为 HTTP 快照数组，按 `direction` 排序，暂无快照记录时返回空数组。请求行和响应行独立发布，可先后到达。HTTP 请求节点展示批次请求头、响应头和正文，上游调用节点另展示该次尝试的实际请求地址。HTTP 入口、HTTP 响应、配置接口及缓存节点不读取快照。
+`data` 为 HTTP 快照数组，按 `direction` 排序，暂无快照记录时返回空数组。请求行和响应行独立发布，可先后到达。HTTP 请求节点展示批次请求头、响应头和正文，下游调用节点另展示该次尝试的实际请求地址。HTTP 入口、HTTP 响应及缓存节点不读取快照。
+
+点击配置接口时，页面保留配置执行的缓存结果，按 `executionId` 关联下游调用，默认读取最后一次尝试的快照，可切换其他尝试。请求使用 `nodeKind=DOWNSTREAM` 和该次下游调用的 `attemptId`，日期沿用该调用的快照分区。没有下游调用记录时不发起快照请求，不能用配置接口的 `executionId` 替代下游 `attemptId`。
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
