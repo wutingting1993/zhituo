@@ -10,20 +10,22 @@
     </sql>
     <!-- 每次模块执行有独立的 attempt_id，同一模块的多次调用分别计数。 -->
     <sql id="calls">
-        SELECT trace_id, agent_id, sap_id, batch_id, attempt_id, node_id, upper(task_type) AS typ,
-            argMax(nullIf(node_name,''),event_phase='FINISH') AS title, any(bbk_id) AS branch,
+        WITH upper(trimBoth(toString(event_phase))) AS workflow_phase,
+            upper(trimBoth(toString(failure_kind))) AS failure_type
+        SELECT trace_id, agent_id, sap_id, batch_id, attempt_id, node_id, upper(trimBoth(task_type)) AS typ,
+            argMax(nullIf(node_name,''),workflow_phase='FINISH') AS title, any(bbk_id) AS branch,
             any(parent_attempt_id) AS parent_id,
-            min(started_at) AS began, maxIf(toNullable(occurred_at), event_phase='FINISH') AS stopped,
-            argMaxIf(outcome, tuple(occurred_at,event_id), event_phase='FINISH') AS result,
-            argMaxIf(cache_result, tuple(occurred_at,event_id), event_phase='FINISH') AS cache_state,
-            argMaxIf(if(empty(failure_kind), ifNull(error_code,''), failure_kind),
-                tuple(occurred_at,event_id), event_phase='FINISH') AS failure,
-            sumIf(ifNull(tokens,0),event_phase='START') AS tin,
-            sumIf(ifNull(tokens,0),event_phase='FINISH') AS tout,
+            min(started_at) AS began, maxIf(toNullable(occurred_at), workflow_phase='FINISH') AS stopped,
+            argMaxIf(upper(trimBoth(toString(outcome))), tuple(occurred_at,event_id), workflow_phase='FINISH') AS result,
+            argMaxIf(upper(trimBoth(toString(cache_result))), tuple(occurred_at,event_id), workflow_phase='FINISH') AS cache_state,
+            argMaxIf(if(empty(failure_type), ifNull(error_code,''), failure_type),
+                tuple(occurred_at,event_id), workflow_phase='FINISH') AS failure,
+            sumIf(ifNull(tokens,0),workflow_phase='START') AS tin,
+            sumIf(ifNull(tokens,0),workflow_phase='FINISH') AS tout,
             count(tokens) AS coverage, 0 AS has_debug
         FROM LQ13_DataGovernance.interface_monitor_event_all FINAL
         WHERE <include refid="period"/>
-            AND metric_scope='WORKFLOW' AND trimBoth(ifNull(source,'')) IN ('PROD','')
+            AND upper(trimBoth(toString(metric_scope)))='WORKFLOW' AND upper(trimBoth(ifNull(source,''))) IN ('PROD','')
             AND (typ != 'MODULE' OR notEmpty(ifNull(node_id,'')))
             AND notEmpty(ifNull(sap_id,'')) AND notEmpty(ifNull(attempt_id,''))
         GROUP BY trace_id, agent_id, sap_id, batch_id, attempt_id, node_id, typ
@@ -31,19 +33,21 @@
         <!-- 非工作流补充时间。调试标记按完整子任务键汇总，避免因缺少工号或调用 ID 漏掉调试节点。 -->
         SELECT trace_id, agent_id, NULL AS sap_id, batch_id, NULL AS attempt_id, NULL AS node_id,
             '' AS typ, NULL AS title, NULL AS branch, NULL AS parent_id,
-            min(start_at) AS began, maxIf(toNullable(occurred_at),event_phase='FINISH') AS stopped,
+            min(start_at) AS began, maxIf(toNullable(occurred_at),phase='FINISH') AS stopped,
             '' AS result, '' AS cache_state, '' AS failure, 0 AS tin, 0 AS tout, 0 AS coverage,
             max(is_debug) AS has_debug
         FROM (
-            SELECT trace_id, agent_id, batch_id, ifNull(started_at,occurred_at) AS start_at, occurred_at, event_phase,
-                trimBoth(ifNull(source,''))='DEBUG' AS is_debug
+            WITH upper(trimBoth(ifNull(source,''))) AS environment
+            SELECT trace_id, agent_id, batch_id, ifNull(started_at,occurred_at) AS start_at, occurred_at,
+                upper(trimBoth(toString(event_phase))) AS phase, environment='DEBUG' AS is_debug
             FROM LQ13_DataGovernance.interface_monitor_event_all FINAL
             WHERE <include refid="period"/>
-                AND ((metric_scope != 'WORKFLOW' AND trimBoth(ifNull(source,'')) IN ('PROD','')) OR is_debug)
+                AND ((upper(trimBoth(toString(metric_scope))) != 'WORKFLOW' AND environment IN ('PROD','')) OR is_debug)
             UNION ALL
-            SELECT trace_id, agent_id, batch_id, occurred_at AS start_at, occurred_at, event_phase, 0 AS is_debug
+            SELECT trace_id, agent_id, batch_id, occurred_at AS start_at, occurred_at,
+                upper(trimBoth(toString(event_phase))) AS phase, 0 AS is_debug
             FROM LQ13_DataGovernance.interface_monitor_batch_event_all FINAL
-            WHERE <include refid="period"/> AND event_phase IN ('START','FINISH')
+            WHERE <include refid="period"/> AND phase IN ('START','FINISH')
         )
         GROUP BY trace_id,agent_id,batch_id
     </sql>
@@ -51,7 +55,7 @@
         SELECT trace_id, agent_id, manager AS sap_id, batch_id, kind, branch_id, entry_id, parent_id_final, final_status,
             error_type, req, done, report_hit, mod_count, mod_hits, consumed_in, consumed_out, covered,
             toUnixTimestamp64Milli(done) - toUnixTimestamp64Milli(req) AS ms
-            <if test="view == 'MODULE' or view == 'DETAIL'">, records</if>
+            <if test="runtimeView == 'MODULE' or runtimeView == 'DETAIL'">, records</if>
         FROM (
             <!-- 方案入口有跨批父调用，只有入口 PLAN 的终态携带报告缓存标记。 -->
             WITH typ IN ('LIST','PLAN') AS root,
@@ -71,7 +75,7 @@
                 if(kind='LIST', sumIf(tin,NOT part),sumIf(tin,part)) AS consumed_in,
                 if(kind='LIST', sumIf(tout,NOT part),sumIf(tout,part)) AS consumed_out,
                 if(kind='LIST',sumIf(coverage,NOT part),sumIf(coverage,part)) AS covered
-                <if test="view == 'MODULE' or view == 'DETAIL'">
+                <if test="runtimeView == 'MODULE' or runtimeView == 'DETAIL'">
                 ,groupArrayIf(tuple(node_id,title,attempt_id,began,stopped,hit,tin,tout,coverage,result),part) AS records
                 </if>
             FROM (<include refid="calls"/>)
@@ -80,8 +84,8 @@
                 AND minIf(began,root) &lt; toDateTime64(#{endTime},3,'Asia/Shanghai')
                 <if test="sapId != null">AND manager=#{sapId}</if>
                 <if test="bbkId != null">AND branch_id=#{bbkId}</if>
-                <if test="taskType != null">AND kind=upper(#{taskType})</if>
-                <if test="status != null">AND final_status=#{status}</if>
+                <if test="taskType != null">AND kind=upper(trimBoth(#{taskType}))</if>
+                <if test="status != null">AND final_status=upper(trimBoth(#{status}))</if>
         )
     </sql>
     <sql id="metrics">
@@ -92,8 +96,9 @@
         if(count(ms)>0,toFloat64(quantileTDigest(0.95)(ms)),NULL) AS p95_ms
     </sql>
     <select id="query" resultType="com.cmbchina.domain.monitor.model.RuntimeAggregate">
+        <bind name="runtimeView" value="view.trim().toUpperCase(@java.util.Locale@ROOT)"/>
         <choose>
-            <when test="view == 'SUMMARY'">
+            <when test="runtimeView == 'SUMMARY'">
                 SELECT dim.1 AS category, dim.2 AS label, dim.3 AS reason, uniqExactIf(tuple(trace_id,agent_id),dim.1='TOTAL') AS chains, <include refid="metrics"/>
                 FROM (<include refid="tasks"/>)
                 ARRAY JOIN [('TOTAL','',''),('TYPE',kind,''),
@@ -101,25 +106,25 @@
                     (concat('TREND_',kind), toString(toStartOfHour(req)),'')] AS dim
                 GROUP BY dim ORDER BY category,label
             </when>
-            <when test="view == 'MODULE' or view == 'DETAIL'">
+            <when test="runtimeView == 'MODULE' or runtimeView == 'DETAIL'">
                 SELECT rec.1 AS category, any(rec.2) AS label, count() AS modules, sum(rec.6) AS module_hits,
                     sum(rec.7) AS input_tokens,sum(rec.8) AS output_tokens, countIf(rec.9>0) AS token_samples,
                     count(rec.5) AS samples
-                    <if test="view == 'MODULE'">
+                    <if test="runtimeView == 'MODULE'">
                     ,if(count(rec.5)>0,toFloat64(quantileTDigest(0.90)(toUnixTimestamp64Milli(rec.5) - toUnixTimestamp64Milli(rec.4))),NULL) AS p90_ms
                     ,if(count(rec.5)>0,toFloat64(quantileTDigest(0.95)(toUnixTimestamp64Milli(rec.5) - toUnixTimestamp64Milli(rec.4))),NULL) AS p95_ms
                     </if>
-                    <if test="view == 'DETAIL'">
+                    <if test="runtimeView == 'DETAIL'">
                     ,toFloat64(toUnixTimestamp64Milli(max(rec.5)) - toUnixTimestamp64Milli(min(rec.4))) AS elapsed_ms
                     ,trace_id,agent_id,sap_id,batch_id,rec.3 AS attempt, toString(min(rec.4)) AS started,
                     toString(max(rec.5)) AS ended, any(rec.10) AS status
                     </if>
                 FROM (<include refid="tasks"/>) ARRAY JOIN records AS rec
                 GROUP BY rec.1
-                <if test="view == 'DETAIL'">,trace_id,agent_id,sap_id,batch_id,rec.3 ORDER BY started,attempt,category LIMIT #{offset},21</if>
-                <if test="view == 'MODULE'">ORDER BY modules DESC,category</if>
+                <if test="runtimeView == 'DETAIL'">,trace_id,agent_id,sap_id,batch_id,rec.3 ORDER BY started,attempt,category LIMIT #{offset},21</if>
+                <if test="runtimeView == 'MODULE'">ORDER BY modules DESC,category</if>
             </when>
-            <when test="view == 'MAIN'">
+            <when test="runtimeView == 'MAIN'">
                 SELECT trace_id,agent_id,uniqExact(tasks.sap_id) AS managers,uniqExact(ifNull(branch_id,'')) AS branches,
                     if(managers=1,any(tasks.sap_id),NULL) AS sap_id,if(branches=1,any(branch_id),NULL) AS bbk_id,
                     toString(min(req)) AS started,toString(max(done)) AS ended,
@@ -135,13 +140,13 @@
                     consumed_in AS input_tokens, consumed_out AS output_tokens, covered>0 AS token_samples
                 FROM (<include refid="tasks"/>)
                 <choose>
-                    <when test="view == 'ROUND' and taskType != null">ORDER BY req</when>
-                    <when test="view == 'ROUND'">ORDER BY sap_id,if(kind='LIST',entry_id,parent_id_final),kind,req</when>
-                    <when test="view == 'SLOW'">WHERE ms IS NOT NULL ORDER BY ms DESC</when>
+                    <when test="runtimeView == 'ROUND' and taskType != null">ORDER BY req</when>
+                    <when test="runtimeView == 'ROUND'">ORDER BY sap_id,if(kind='LIST',entry_id,parent_id_final),kind,req</when>
+                    <when test="runtimeView == 'SLOW'">WHERE ms IS NOT NULL ORDER BY ms DESC</when>
                     <otherwise>ORDER BY req DESC</otherwise>
                 </choose>
                 ,trace_id,agent_id,sap_id,batch_id
-                <choose><when test="view == 'SLOW'">LIMIT 8</when><otherwise>LIMIT #{offset},21</otherwise></choose>
+                <choose><when test="runtimeView == 'SLOW'">LIMIT 8</when><otherwise>LIMIT #{offset},21</otherwise></choose>
             </otherwise>
         </choose>
     </select>

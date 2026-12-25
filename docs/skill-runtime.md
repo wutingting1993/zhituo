@@ -11,12 +11,12 @@
 主任务是 trace_id、agent_id。子任务唯一键为 `traceId + agentId + batchId`。同一链路内不同专家的相同批次分别统计。名单与方案分批，模块与方案同批。工号和分行取自入口工作流。每次工作流调用使用独立 attempt_id。模块调用通过 parent_attempt_id 关联直接调用方，按完整 node_id 识别模块类型。方案入口 parent_attempt_id 指向同 trace、专家、工号下的名单入口 attempt_id，允许跨 batch。名单入口 attempt_id 在此范围内须唯一。查询优先从父调用为空的 LIST、终态有报告缓存标志 HIT/MISS 的 PLAN 中选取最后结束的入口，确定结果、调用 ID、父调用和报告命中。缺少入口标志时沿用同类型工作流最后结束的记录。重试消耗保留。过滤后若父任务不在范围，保留方案及其父标识。技术链路仍按 batch 展示，MODULE 仅参与技能指标和详情展示，按实际调用关系关联。
 
 ## 采集约定
-每条完成日志展开为 START 和 FINISH，分别写输入与输出 tokens。空表示未采集，零为有效数值。总量按输入加输出计算，不再存总量。工作流自身消耗不含下级。LIST 累加工作流，PLAN 只累加有效模块，禁止重复累加入口。报告命中不产生模块。工作流 FINISH 读取末节点 outputData.cacheHit，仅 `true` 写 HIT、`false` 写 MISS，其余（包括缺失和 NULL）写空字符串。START 始终留空。模块编码由 metadataKey 与请求体中的 moduleConfig.agentId 拼接。入口、内部工作流和模块的 `metric_scope` 均为 `WORKFLOW`。`task_type` 按所属任务写入，名单工作流均为 `LIST`，个人报告非模块工作流均为 `PLAN`，模块为 `MODULE`，非工作流留空。任务类型不区分大小写，采集和查询时统一转为大写，再按类型归并同一调用的 START 和 FINISH。
+每条完成日志展开为 START 和 FINISH，分别写输入与输出 tokens。空表示未采集，零为有效数值。总量按输入加输出计算，不再存总量。工作流自身消耗不含下级。LIST 累加工作流，PLAN 只累加有效模块，禁止重复累加入口。报告命中不产生模块。工作流 FINISH 读取末节点 outputData.cacheHit，仅 `true` 写 HIT、`false` 写 MISS，其余（包括缺失和 NULL）写空字符串。START 始终留空。模块编码由 metadataKey 与请求体中的 moduleConfig.agentId 拼接。入口、内部工作流和模块的 `metric_scope` 均为 `WORKFLOW`。`task_type` 按所属任务写入，名单工作流均为 `LIST`，个人报告非模块工作流均为 `PLAN`，模块为 `MODULE`，非工作流留空。查询时对任务类型、节点类型、事件阶段、执行结果、失败类型和缓存结果去除首尾空格并转为大写，再归并同一调用的 START 和 FINISH。带空格或大小写不同的 HIT、MISS 使用相同的入口选择和命中统计规则。
 
 ## 查询与展示
 按批次中最早的 LIST 或 PLAN 工作流开始时间筛选请求（上海时间，左闭右开），事件读取到查询结束时间加 `app.monitor.trace-finish-window-minutes`（默认 10 分钟），超过窗口的异步终态不计入。CK 先归并执行，再归并子任务，再做主任务分页或按类型、时间、最终结果和慢任务聚合。分行和专家沿用现有展示映射，业务统计不读 MySQL。页面按时间、分行、专家、任务类型和状态筛选，下钻按工号及链路标识精确定位，不取客户信息。主任务展开按工号、名单轮次、名单先于方案排序。明细可定位模块。趋势与慢任务按当前过滤结果。
 
-仅统计正式子任务。运行环境优先取 input.source，空白时回退到第二节点输出的 source。两处均为空时按正式写入 PROD。查询时对事件表的 `source` 使用 `trimBoth(ifNull(source, ''))`，兼容 `PROD ` 等带首尾空格的历史值。读取窗口内同一子任务键下任一节点为 DEBUG，整组排除，包括仅服务或模块标记为调试的情况。批量 HTTP 事件无该字段，单独不能触发调试判定。
+仅统计正式子任务。运行环境优先取 input.source，空白时回退到第二节点输出的 source。两处均为空时按正式写入 PROD。查询时对事件表的 `source` 使用 `upper(trimBoth(ifNull(source, '')))`，兼容 `PROD `、` debug ` 等历史值。读取窗口内同一子任务键下任一节点为 DEBUG，整组排除，包括仅服务或模块标记为调试的情况。批量 HTTP 事件无该字段，单独不能触发调试判定。
 
 按 trace_id、agent_id、batch_id 严格匹配并合并工作流、模块、服务、接口执行、下游请求和批量 HTTP 请求。批量请求从 interface_monitor_batch_event_all 取 START、FINISH 的 occurred_at，其他节点从 interface_monitor_event_all 取 started_at 和 FINISH 的 occurred_at。名单和个人报告均取整批最晚结束减最早开始，包含重试间隔及异步调用，重叠区间只计一次。缺少 agent_id 的事件一律排除，无论能否从同批工作流推断专家。三个键齐全的非工作流即使缺少 task_type 或 sap_id 也参与计时，不改变结果、缓存、Token 或子任务数。模块明细只取模块本身的起止时间。
 
