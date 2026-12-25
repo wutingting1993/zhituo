@@ -23,3 +23,7 @@ app:
     clickhouse-jdbc-url: ${CLICKHOUSE_JDBC_URL:}
     clickhouse-user: ${CLICKHOUSE_USER:default}
     clickhouse-password: ${CLICKHOUSE_PASSWORD:}
+  report:
+    contact-trace:
+      insurance-skill-ids: ${CONTACT_TRACE_INSURANCE_SKILL_IDS:xxx}
+      customer-upgrade-skill-ids: ${CONTACT_TRACE_UPGRADE_SKILL_IDS:xxx}

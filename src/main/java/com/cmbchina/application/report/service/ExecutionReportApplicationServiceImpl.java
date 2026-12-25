@@ -105,9 +105,6 @@ public class ExecutionReportApplicationServiceImpl implements ExecutionReportApp
         if (request.getStartDate().isAfter(request.getEndDate())) {
             throw invalid("开始日期不能晚于结束日期");
         }
-        if (request.getSkillIds().size() > 1) {
-            throw invalid("技能筛选仅支持单选");
-        }
         return ReportQuery.builder().bbkId(request.getBbkId()).orgId(request.getOrgId()).level(request.getLevel()).skillIds(request.getSkillIds())
                 .startDate(request.getStartDate()).endDate(request.getEndDate()).build();
     }

@@ -25,10 +25,20 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/v1/reports")
 public class ReportController {
     @Autowired
+    private com.cmbchina.application.report.api.ContactTraceApplicationService contactTrace;
+
+    @Autowired
     private ReportApplicationService service;
 
     @Autowired
     private ExecutionReportApplicationService execution;
+
+    /** 按真实接触日期追踪技能覆盖及点击关联。 */
+    @PostMapping("/contact-trace")
+    public Result<com.cmbchina.application.report.api.dto.ContactTraceResponse> contactTrace(
+            @Valid @RequestBody com.cmbchina.application.report.api.dto.ContactTraceRequest request) {
+        return Result.success(contactTrace.trace(request));
+    }
 
     /** 获取所选日期区间的执行走势。 */
     @PostMapping("/execution-trend")

@@ -6,7 +6,10 @@
     <if test="query.bbkId != null">AND zhituo_skill_detail_all.first_bbk_id = #{query.bbkId}</if>
     <if test="query.orgId != null">AND zhituo_skill_detail_all.org_id = #{query.orgId}</if>
     <if test="query.level != null">AND zhituo_skill_detail_all.pst_lvl = #{query.level}</if>
-    <if test="!query.skillIds.isEmpty()">AND zhituo_skill_detail_all.skill_id = #{query.skillIds[0]}</if>
+    <if test="!query.skillIds.isEmpty()">
+      AND zhituo_skill_detail_all.skill_id IN
+      <foreach collection="query.skillIds" item="skillId" open="(" separator="," close=")">#{skillId}</foreach>
+    </if>
   </sql>
   <sql id="dimensionKeys">
     <choose>

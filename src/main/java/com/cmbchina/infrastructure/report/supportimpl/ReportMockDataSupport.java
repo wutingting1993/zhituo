@@ -1,6 +1,12 @@
 package com.cmbchina.infrastructure.report.supportimpl;
 
 import com.cmbchina.domain.report.model.ExecutionMetrics;
+import com.cmbchina.domain.report.model.ContactTraceContact;
+import com.cmbchina.domain.report.model.ContactTraceEvidence;
+import com.cmbchina.domain.report.model.ContactTraceStatistics;
+import com.cmbchina.domain.report.support.ContactTraceAccumulator;
+import com.cmbchina.domain.report.support.ContactTraceDataSupport;
+import com.google.common.collect.Maps;
 import com.cmbchina.domain.report.model.ReportAggregate;
 import com.cmbchina.domain.report.model.ReportBranchPage;
 import com.cmbchina.domain.report.model.ReportDimension;
@@ -29,7 +35,7 @@ import org.springframework.stereotype.Component;
 /** 本地联调使用的确定性报表数据，按请求的日期范围与筛选条件即时生成，不读取数据库。 */
 @Component
 @ConditionalOnProperty(name = "app.report.mock-enabled", havingValue = "true")
-public class ReportMockDataSupport implements ReportDataSupport {
+public class ReportMockDataSupport implements ReportDataSupport, ContactTraceDataSupport {
     private static final String EMPTY = "";
     private static final String KEY_SEPARATOR = "|";
     private static final int RANKING_SIZE = 10;
@@ -92,6 +98,41 @@ public class ReportMockDataSupport implements ReportDataSupport {
             new Manager("M022", "崔颖", LEVEL_2, GAOXIN, ImmutableList.of(WEALTH, PENSION)),
             new Manager("M023", "唐宁", LEVEL_1, CHENGHUA, ImmutableList.of(FUND)),
             new Manager("M024", "方圆", LEVEL_2, CHENGHUA, ImmutableList.of(INSURANCE, ALLOCATION)));
+
+    /** 接触链路使用同一机构与经理集合，忽略页面技能筛选，不访问数据库。 */
+    @Override
+    public ContactTraceStatistics trace(ReportQuery query) {
+        ContactTraceAccumulator accumulator = new ContactTraceAccumulator();
+        Map<String, List<String>> groups = Maps.newLinkedHashMap();
+        groups.put("1", ImmutableList.of("MOCK_INSURANCE_1", "MOCK_INSURANCE_2"));
+        groups.put("2", ImmutableList.of("MOCK_UPGRADE_1", "MOCK_UPGRADE_2"));
+        for (Manager manager : MANAGERS) {
+            if (!matchesQuery(query, manager)) {
+                continue;
+            }
+            for (LocalDate day = query.getStartDate(); !day.isAfter(query.getEndDate()); day = day.plusDays(1)) {
+                for (String category : groups.keySet()) {
+                    mockTraceContacts(accumulator, manager, day, category);
+                }
+            }
+        }
+        return accumulator.result(groups);
+    }
+
+    private static void mockTraceContacts(ContactTraceAccumulator accumulator, Manager manager, LocalDate day, String category) {
+        Random random = new Random(seed(manager.sapId, "contact-" + category, day.toEpochDay()));
+        int count = 16 + random.nextInt(17);
+        int shift = (int) Math.floorMod(day.toEpochDay(), 48);
+        for (int index = 0; index < count; index++) {
+            String customer = "MOCK_CONTACT_" + manager.sapId + "_" + ((index + shift) % 48);
+            ContactTraceContact contact = ContactTraceContact.builder().custUid(customer).sapId(manager.sapId).category(category)
+                    .contactTime(day.atTime(10, 0).plusMinutes(index)).build();
+            int kind = random.nextInt(4);
+            ContactTraceEvidence evidence = ContactTraceEvidence.builder().custUid(customer).sapId(manager.sapId).covered(kind != 3)
+                    .clickTime(kind == 0 ? day.atTime(9, 0) : kind == 2 ? contact.getContactTime().plusMinutes(1) : null).build();
+            accumulator.accept(contact, evidence);
+        }
+    }
 
     /** 返回固定维度的模拟汇总。 */
     @Override
@@ -203,13 +244,13 @@ public class ReportMockDataSupport implements ReportDataSupport {
 
     private List<Fact> facts(ReportQuery query) {
         List<Fact> facts = Lists.newArrayList();
-        String skillId = query.getSkillIds().isEmpty() ? null : query.getSkillIds().get(0);
+        List<String> skillIds = query.getSkillIds();
         for (Manager manager : MANAGERS) {
             if (!matchesQuery(query, manager)) {
                 continue;
             }
             for (Skill skill : manager.skills) {
-                if (skillId != null && !skillId.equals(skill.id)) {
+                if (!skillIds.isEmpty() && !skillIds.contains(skill.id)) {
                     continue;
                 }
                 for (LocalDate day = query.getStartDate(); !day.isAfter(query.getEndDate()); day = day.plusDays(1)) {
