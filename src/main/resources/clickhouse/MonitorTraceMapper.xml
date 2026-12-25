@@ -350,7 +350,7 @@
             bbk_id, sap_id, if(scope = 'WORKFLOW' AND normalized_type = 'MODULE', 'MODULE', scope) AS kind,
             upper(trimBoth(toString(event_phase))) AS phase, upper(trimBoth(toString(external_events.outcome))) AS outcome, elapsed_millis, http_status,
             agent_id, agent_version, upper(trimBoth(toString(external_events.cache_result))) AS cache_result, tokens,
-            normalized_type AS task_type,
+            upper(trimBoth(external_events.task_type)) AS task_type,
             attempt_id, parent_attempt_id, node_id, node_name, toString(external_events.started_at) AS started_at,
             toString(toDate(external_events.started_at, 'Asia/Shanghai')) AS snapshot_date, error_code, error_message
         FROM LQ13_DataGovernance.interface_monitor_event_all AS external_events FINAL
