@@ -31,7 +31,7 @@
                 argMinIf(tuple(start_at, event_id, attempt, kind), tuple(start_at, event_id), kind != 'MODULE') AS entry,
                 argMinIf(bbk, tuple(kind = 'MODULE', start_at, event_id), bbk != '') AS root_bbk_id,
                 argMinIf(sap, tuple(kind = 'MODULE', start_at, event_id), sap != '') AS root_sap_id,
-                if(max(is_prod) = 1, 'PROD', 'DEBUG') AS data_type,
+                if(max(is_debug) = 1, 'DEBUG', 'PROD') AS data_type,
                 argMaxIf(tuple(occurred_at, event_id), tuple(occurred_at, event_id), is_finish) AS terminal,
                 argMaxIf(error_text, tuple(occurred_at, event_id), is_failure AND error_text != '') AS failure_message,
                 countIf(is_success) &gt; 0 AS has_success,
@@ -50,7 +50,7 @@
                     if(metric_scope = 'WORKFLOW' AND upper(task_type) = 'MODULE', 'MODULE', metric_scope) AS kind,
                     if(kind = 'MODULE', '', event_phase) AS phase, ifNull(attempt_id, '') AS attempt,
                     trimBoth(ifNull(agent_id, '')) AS expert, ifNull(interface_id, '') AS api, ifNull(error_message, '') AS error_text,
-                    ifNull(outcome, '') AS result, ifNull(source, '') = 'PROD' AS is_prod,
+                    ifNull(outcome, '') AS result, ifNull(source, '') = 'DEBUG' AS is_debug,
                     trimBoth(ifNull(bbk_id, '')) AS bbk, trimBoth(ifNull(sap_id, '')) AS sap
                     <if test="filterBatchElapsed">, NULL AS batch_millis</if>
                 FROM LQ13_DataGovernance.interface_monitor_event_all FINAL
@@ -59,7 +59,7 @@
                 UNION ALL
                 SELECT assumeNotNull(trace_id) AS trace_key, batch_id, event_id, occurred_at, occurred_at AS start_at,
                     'HTTP' AS kind, event_phase AS phase, ifNull(attempt_id, '') AS attempt, trimBoth(ifNull(agent_id, '')) AS expert, '' AS api,
-                    ifNull(error_message, '') AS error_text, ifNull(outcome, '') AS result, 0 AS is_prod,
+                    ifNull(error_message, '') AS error_text, ifNull(outcome, '') AS result, 0 AS is_debug,
                     trimBoth(ifNull(bbk_id, '')) AS bbk, trimBoth(ifNull(sap_id, '')) AS sap
                     <if test="filterBatchElapsed">
                         , if(entrypoint IN <include refid="com.cmbchina.infrastructure.monitor.dao.mapper.MonitorTraceMapper.engineBatchPaths"/>,

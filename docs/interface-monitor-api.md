@@ -376,7 +376,7 @@ summary 和 points 的每项均返回下表字段，计数为非负 int64。buck
 
 `start.bbkId` 为原始分行编号，`start.bbkName` 为内置映射得到的中文分行名，`start.sapId` 为客户经理 SAP ID；三者均可为空，详情 `events[]` 同样返回这三个字段。
 
-链路模式的 `start.dataType` 为必返非空字符串。读取窗口内同一 `traceId + batchId` 任一事件的 `source` 精确等于 `PROD` 时返回 `PROD`，其余返回 `DEBUG`，包括仅有 HTTP 埋点的链路。筛选在计数和分页前执行。请求示例 `{"chainMode":true,"timeMode":"HOURS","duration":1,"dataType":"PROD"}`，响应项片段 `{"start":{"dataType":"PROD","bbkId":"110","bbkName":"北京分行","sapId":"S01"},"expert":{"id":"A01","name":"资产分析"}}`。
+链路模式的 `start.dataType` 为必返非空字符串。读取窗口内同一 `traceId + batchId` 任一事件的 `source` 为 `DEBUG` 时整条链路返回 `DEBUG`，其余返回 `PROD`。PROD 和空值均代表正式。批量 HTTP 事件无该字段，只有 HTTP 事件的链路按正式处理。筛选在计数和分页前执行。请求示例 `{"chainMode":true,"timeMode":"HOURS","duration":1,"dataType":"PROD"}`，响应项片段 `{"start":{"dataType":"PROD","bbkId":"110","bbkName":"北京分行","sapId":"S01"},"expert":{"id":"A01","name":"资产分析"}}`。
 
 链路模式按同一 `traceId + batchId` 分别取分行、客户经理 ID 和归属专家的首个非空值，允许来自不同事件。按开始时间排序，分行和客户经理同时间按事件 ID 排序，专家同时间先按发生时间再按事件 ID 排序。各字段缺失时再从 MODULE 事件补齐，模块不单独形成链路或决定终态。列表筛选使用补齐后的值。分行无法映射时 `start.bbkName` 回退为分行编号，专家名称缺失时列表展示 `expert.id`。
 
@@ -454,7 +454,7 @@ data 中的 `batch` 结构同列表项，专家及终态遵循相同选择规则
 | 阶段字段 | 类型 | 口径 |
 | --- | --- | --- |
 | eventId、batchId、occurredAt | string | 非空，分别为事件 ID、批次 ID 和阶段时间 |
-| traceId、entrypoint、agentId、agentVersion | string 或 null | 跟踪标识、入口路径、专家归属及版本。专家空字符串表示未归属 |
+| traceId、entrypoint、agentId、agentVersion | string 或 null | 跟踪标识、入口路径、专家归属及版本。专家空字符串表示未归属。工作流、模块及服务的 agentVersion 取阶段事件 agent_version，未采集时可空 |
 | bbkId、bbkName、sapId | string 或 null | 调用分行编号、映射后的中文分行名及客户经理 SAP ID。历史记录未采集时为空 |
 | kind、phase | string 或 null | kind 为 HTTP、EXECUTION、DOWNSTREAM、RULE_LOOKUP、RULE_PARSE、WORKFLOW、SERVICE 或 MODULE；历史 `UPSTREAM` 事件返回时归一为 `DOWNSTREAM`。phase 为 START 或 FINISH。规则失败事件仅在详情返回，phase 为 FINISH，outcome 为 FAILURE。列表 start 只填入口元数据 |
 | outcome、businessOutcome、writeOutcome | string 或 null | 阶段结果、批次业务结果、HTTP 写出结果。writeOutcome 为 WRITTEN、WRITE_ERROR、TIMEOUT、FAILED、CANCELLED 或 UNKNOWN |
@@ -469,7 +469,7 @@ data 中的 `batch` 结构同列表项，专家及终态遵循相同选择规则
 
 下游事件地址示例为 `{"kind":"DOWNSTREAM","phase":"FINISH","interfaceAddress":"https://downstream.example/api/query"}`，这里只展示相关字段。
 
-外部节点示例 `{"kind":"WORKFLOW","phase":"FINISH","nodeId":"customer-review","nodeName":"前置核验工作流","attemptId":"qa-workflow","startedAt":"2026-12-14 23:59:58.100","occurredAt":"2026-12-15 00:00:00.100","snapshotDate":"2026-12-14","httpStatus":200}`。
+外部节点示例 `{"kind":"WORKFLOW","phase":"FINISH","nodeId":"customer-review","nodeName":"前置核验工作流","attemptId":"qa-workflow","agentVersion":"v1","startedAt":"2026-12-14 23:59:58.100","occurredAt":"2026-12-15 00:00:00.100","snapshotDate":"2026-12-14","httpStatus":200}`。
 
 规则失败示例为 `{"kind":"RULE_LOOKUP","phase":"FINISH","outcome":"FAILURE","interfaceId":"customer_assets","ruleId":"customer_assets_0001","queryIndex":1,"errorMessage":"规则不存在于已启用的发布版本"}`。RULE_LOOKUP 对应调用前的规则查找，RULE_PARSE 对应准备规则字段或请求参数时的失败。规则事件的 occurredAt 为实际记录的失败时间，上游调用和响应转换错误沿用现有事件口径。历史批次缺少规则失败事件时，仍可通过已有的 HTTP 响应快照查看可用的原始原因。
 
@@ -595,8 +595,8 @@ JSON 请求，遵循本文件通用响应信封。业务口径见[技能运行�
 
 ### 链路详情增量
 
-上述 POST /api/v1/interface-monitor/traces/detail 输入及错误码不变。埋点 `task_type` 不区分大小写，返回的 `taskType` 统一为大写或空字符串。模块事件返回 `kind=MODULE`、`taskType=MODULE`，复用工作流 attemptId，以 nodeId 区分模块。可空字段 taskType（string，LIST、PLAN、MODULE 或空字符串）及 tokens（int64，START 输入、FINISH 输出）随事件返回。cacheResult 在方案和模块 FINISH 可为 HIT 或 MISS。技能入口允许 EMPTY、SKIPPED，技术链路按正常结束处理，业务分开计数。模块不参与技术链路统计，无独立正文。
+上述 POST /api/v1/interface-monitor/traces/detail 输入及错误码不变。埋点 `task_type` 不区分大小写，返回的 `taskType` 统一为大写或空字符串。模块事件返回 `kind=MODULE`、`taskType=MODULE`，每次模块执行使用本次独立的工作流 attemptId，parentAttemptId 为实际父调用 ID。同一次模块调用不额外生成 PLAN 事件。可空字段 taskType（string，LIST、PLAN、MODULE 或空字符串）及 tokens（int64，START 输入、FINISH 输出）随事件返回。工作流 FINISH 的 cacheResult 取末节点 outputData.cacheHit，`true` 对应 HIT，`false` 对应 MISS，其余值或缺失时为空字符串。技能入口允许 EMPTY、SKIPPED，技术链路按正常结束处理，业务分开计数。模块不参与技术链路统计，无独立正文。
 
-模块的 `nodeId` 由上游按 `${工作流id}_${模块id}` 拼接。执行链路直接显示模块埋点的 `nodeName`，优先取 FINISH，其次取 START，均无名称时显示完整 `nodeId`，不使用工作流配置名称。
+模块的 `nodeId` 由 Flink 按 `${工作流ID}_${请求体中的模块ID}` 拼接。工作流定义 ID 取 metadataKey，模块 ID 取本次请求体的 moduleConfig.agentId。不同模块可使用同一工作流定义。重复执行同一模块时完整 nodeId 不变，attemptId 不同。执行链路直接显示模块埋点的 `nodeName`，优先取 FINISH，其次取 START，均无名称时显示完整 `nodeId`，不使用工作流配置名称。
 
-事件片段示例 `{"eventId":"M1-FINISH","batchId":"B02","traceId":"T01","kind":"MODULE","attemptId":"A02","nodeId":"wf-customer-review_PROFILE","nodeName":"客户画像","taskType":"MODULE","phase":"FINISH","outcome":"SUCCESS","cacheResult":"MISS","tokens":300,"occurredAt":"2026-12-17 09:00:01.000"}`。
+事件片段示例 `{"eventId":"M1-FINISH","batchId":"B02","traceId":"T01","kind":"MODULE","attemptId":"A03","parentAttemptId":"A02","nodeId":"wf-customer-review_PROFILE","nodeName":"客户画像","taskType":"MODULE","phase":"FINISH","outcome":"SUCCESS","cacheResult":"MISS","tokens":300,"occurredAt":"2026-12-17 09:00:01.000"}`。

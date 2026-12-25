@@ -30,7 +30,7 @@ ALTER TABLE LQ13_DataGovernance.interface_monitor_batch_event_all
 -- 2. 事件写入。示例按 api-config 的部署表字段编写，zhituo 的本地样例表字段有差异。
 -- 部署表的 occurred_date 取 occurred_at 的北京时间日期，started_at 在同一次调用的两条事件上相同。
 -- 外部节点使用 node_id 表示业务对象，interface_id、execution_id、cache_result 留空。
--- agent_id 未知时用空串，agent_version 和 bbk_id 未采集时用 NULL，source 沿用现有来源枚举。
+-- agent_id 未知时用空串，agent_version 和 bbk_id 未采集时用 NULL，source 为 DEBUG 表示调试，PROD 或空串表示正式。
 -- schema_version 示例为 1，实际填采集消息使用的契约版本。
 -- START 的 outcome 为空，elapsed_millis 为 NULL。FINISH 写 SUCCESS、FAILURE 或 CANCELLED。
 -- 超时示例使用 FAILURE / TIMEOUT。HTTP 状态码仅在实际收到 HTTP 响应时填写。
@@ -43,43 +43,43 @@ INSERT INTO LQ13_DataGovernance.interface_monitor_event
      cache_result, http_status, error_code, error_message, node_id, node_name, parent_attempt_id)
 VALUES
     ('demo-wf-finish', 1, '2026-12-16 00:00:01.000', '2026-12-16', 'demo-batch-101', 'demo-trace-01',
-     '', 'demo-wf-attempt-01', '', '', NULL, NULL, 'OTHER',
+     '', 'demo-wf-attempt-01', '', '', NULL, NULL, 'PROD',
      'WORKFLOW', 'FINISH', '2026-12-15 23:59:58.100', 'SUCCESS', '', 2900,
      '', NULL, NULL, NULL, 'wf-customer-review', '客户核验工作流', NULL),
     ('demo-wf-start', 1, '2026-12-15 23:59:58.100', '2026-12-15', 'demo-batch-101', 'demo-trace-01',
-     '', 'demo-wf-attempt-01', '', '', NULL, NULL, 'OTHER',
+     '', 'demo-wf-attempt-01', '', '', NULL, NULL, 'PROD',
      'WORKFLOW', 'START', '2026-12-15 23:59:58.100', '', '', NULL,
      '', NULL, NULL, NULL, 'wf-customer-review', '客户核验工作流', NULL),
     ('demo-wf-child-start', 1, '2026-12-15 23:59:58.700', '2026-12-15', 'demo-batch-101', 'demo-trace-01',
-     '', 'demo-wf-child-01', '', '', NULL, NULL, 'OTHER',
+     '', 'demo-wf-child-01', '', '', NULL, NULL, 'PROD',
      'WORKFLOW', 'START', '2026-12-15 23:59:58.700', '', '', NULL,
      '', NULL, NULL, NULL, 'wf-risk-review', '风险复核子工作流', 'demo-wf-attempt-01'),
     ('demo-wf-child-finish', 1, '2026-12-16 00:00:00.850', '2026-12-16', 'demo-batch-101', 'demo-trace-01',
-     '', 'demo-wf-child-01', '', '', NULL, NULL, 'OTHER',
+     '', 'demo-wf-child-01', '', '', NULL, NULL, 'PROD',
      'WORKFLOW', 'FINISH', '2026-12-15 23:59:58.700', 'SUCCESS', '', 2150,
      '', NULL, NULL, NULL, 'wf-risk-review', '风险复核子工作流', 'demo-wf-attempt-01'),
     ('demo-svc-start', 1, '2026-12-15 23:59:59.900', '2026-12-15', 'demo-batch-101', 'demo-trace-01',
-     '', 'demo-svc-attempt-01', '', '', NULL, NULL, 'OTHER',
+     '', 'demo-svc-attempt-01', '', '', NULL, NULL, 'PROD',
      'SERVICE', 'START', '2026-12-15 23:59:59.900', '', '', NULL,
      '', NULL, NULL, NULL, 'risk-service.check', '风险服务检查', 'demo-wf-child-01'),
     ('demo-svc-finish', 1, '2026-12-16 00:00:00.400', '2026-12-16', 'demo-batch-101', 'demo-trace-01',
-     '', 'demo-svc-attempt-01', '', '', NULL, NULL, 'OTHER',
+     '', 'demo-svc-attempt-01', '', '', NULL, NULL, 'PROD',
      'SERVICE', 'FINISH', '2026-12-15 23:59:59.900', 'FAILURE', 'TIMEOUT', 500,
      '', NULL, 'TIMEOUT', '服务处理超时', 'risk-service.check', '风险服务检查', 'demo-wf-child-01'),
     ('demo-exec-02-start', 1, '2026-12-16 00:00:00.450', '2026-12-16', 'demo-batch-101', 'demo-trace-01',
-     'demo-exec-02', NULL, 'risk-profile', '', NULL, NULL, 'OTHER',
+     'demo-exec-02', NULL, 'risk-profile', '', NULL, NULL, 'PROD',
      'EXECUTION', 'START', '2026-12-16 00:00:00.450', '', '', NULL,
      '', NULL, NULL, NULL, NULL, NULL, 'demo-http-attempt-02'),
     ('demo-exec-02-finish', 1, '2026-12-16 00:00:00.750', '2026-12-16', 'demo-batch-101', 'demo-trace-01',
-     'demo-exec-02', NULL, 'risk-profile', '', NULL, NULL, 'OTHER',
+     'demo-exec-02', NULL, 'risk-profile', '', NULL, NULL, 'PROD',
      'EXECUTION', 'FINISH', '2026-12-16 00:00:00.450', 'SUCCESS', '', 300,
      'MISS', NULL, NULL, NULL, NULL, NULL, 'demo-http-attempt-02'),
     ('demo-downstream-02-start', 1, '2026-12-16 00:00:00.500', '2026-12-16', 'demo-batch-101', 'demo-trace-01',
-     'demo-exec-02', 'demo-downstream-02', 'risk-profile', '', NULL, NULL, 'OTHER',
+     'demo-exec-02', 'demo-downstream-02', 'risk-profile', '', NULL, NULL, 'PROD',
      'DOWNSTREAM', 'START', '2026-12-16 00:00:00.500', '', '', NULL,
      '', NULL, NULL, NULL, NULL, NULL, 'demo-exec-02'),
     ('demo-downstream-02-finish', 1, '2026-12-16 00:00:00.720', '2026-12-16', 'demo-batch-101', 'demo-trace-01',
-     'demo-exec-02', 'demo-downstream-02', 'risk-profile', '', NULL, NULL, 'OTHER',
+     'demo-exec-02', 'demo-downstream-02', 'risk-profile', '', NULL, NULL, 'PROD',
      'DOWNSTREAM', 'FINISH', '2026-12-16 00:00:00.500', 'SUCCESS', '', 220,
      '', 200, NULL, NULL, NULL, NULL, 'demo-exec-02');
 

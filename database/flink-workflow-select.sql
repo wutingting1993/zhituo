@@ -16,7 +16,7 @@ SELECT
     COALESCE(agentId, '') AS agent_id,
     agentVersion AS agent_version,
     bbkId AS bbk_id,
-    COALESCE(NULLIF(`source`, ''), 'OTHER') AS `source`,
+    COALESCE(`source`, '') AS `source`,
     'WORKFLOW' AS metric_scope,
     CASE WHEN eventType = 'WORKFLOW_STARTED' THEN 'START' ELSE 'FINISH' END AS event_phase,
     CAST(startedAt AS TIMESTAMP(3)) AS started_at,

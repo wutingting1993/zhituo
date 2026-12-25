@@ -45,12 +45,12 @@ demo-batch-101
 | `event_id` | `String` | 唯一 ID | 必填。每个阶段一条，重发沿用。 | `demo-wf-start` |
 | `schema_version` | `UInt16` | 采集契约版本 | 必填。按发布方与接收端约定的版本填写。 | `1` |
 | `occurred_at` | `DateTime64(3, 'Asia/Shanghai')` | 北京时间，毫秒精度 | 必填。取本阶段实际发生时间。 | `2026-12-15 23:59:58.100` |
-| `occurred_date` | `Date` | `yyyy-MM-dd` | ClickHouse 分区日期，取 `occurred_at` 的北京时间日期。直接写部署表时填写，本地若为物化列则由表生成。 | `2026-12-15` |
+| `occurred_date` | `Date` | `yyyy-MM-dd` | 技能工作流 START、FINISH 均取 inTime 的北京时间日期，其他分阶段事件取 occurred_at 的北京时间日期。本地物化列由表生成。 | `2026-12-15` |
 | `batch_id` | `String` | 执行发起方生成的 ID | 必填。同一次客户级执行的全部节点共用。 | `demo-batch-101` |
 | `trace_id` | `Nullable(String)` | 上游 Trace ID | 本方案必填。继承上游上下文。 | `demo-trace-01` |
 | `attempt_id` | `Nullable(String)` | 本次节点执行 ID | 工作流、下游服务和下游请求必填。`START`、`FINISH` 和正文行共用。引擎内部 `EXECUTION` 在详情统一映射 `execution_id` 为 `attemptId`。 | `demo-wf-attempt-01` |
 | `parent_attempt_id` | `Nullable(String)` | 父节点的执行 ID | 新增列。子节点的开始、结束填同一个父 ID，入口工作流或旧数据可为 `NULL`。 | `demo-wf-child-01` |
-| `task_type` | `LowCardinality(String)` | LIST、PLAN、MODULE、空字符串 | 名单入口写 LIST，方案入口写 PLAN，模块写 MODULE，普通内部工作流留空。任务类型值不区分大小写。 | PLAN |
+| `task_type` | `LowCardinality(String)` | LIST、PLAN、MODULE、空字符串 | 名单工作流均写 LIST，个人报告非模块工作流均写 PLAN，模块写 MODULE，非工作流留空。任务类型值不区分大小写。 | PLAN |
 | `tokens` | `Nullable(UInt64)` | 非负整数 | START 输入、FINISH 输出，未采集为空。 | 120 |
 | `metric_scope` | `LowCardinality(String)` | `WORKFLOW`、`SERVICE`、`EXECUTION`、`DOWNSTREAM` | 分别表示工作流（含模块）、下游服务、配置接口执行和实际下游 HTTP 请求。历史行可能为 `UPSTREAM`，消费时按 `DOWNSTREAM` 处理。 | `WORKFLOW` |
 | `event_phase` | `LowCardinality(String)` | `START`、`FINISH` | 必填。实际开始或执行终态。 | `START` |
@@ -61,15 +61,15 @@ demo-batch-101
 | `http_status` | `Nullable(UInt16)` | 实际收到的 HTTP 状态码 | 有 HTTP 响应时填写，其余填 `NULL`。HTTP 状态与业务结果分别记录。 | `200` |
 | `error_code` | `Nullable(String)` | 实际错误码 | 可空。失败且有稳定错误码时填写。 | `TIMEOUT` |
 | `error_message` | `Nullable(String)` | 脱敏后的错误摘要 | 可空。失败且有可记录的错误时填写。 | `服务处理超时` |
-| `node_id` | `Nullable(String)` | 工作流定义 ID、模块编码或服务操作标识 | 外部节点必填。模块由上游将工作流 ID 与模块 ID 用下划线连接后写入，监控按完整值区分模块。 | `wf-customer-review`、`wf-customer-review_PROFILE`、`risk-service.check` |
+| `node_id` | `Nullable(String)` | 工作流定义 ID、模块编码或服务操作标识 | 外部节点必填。模块的工作流 ID 取 metadataKey，模块 ID 取请求体 moduleConfig.agentId，Flink 按 `${工作流ID}_${请求体中的模块ID}` 拼接，监控使用完整值。 | `wf-customer-review`、`wf-customer-review_PROFILE`、`risk-service.check` |
 | `node_name` | `Nullable(String)` | 工作流、模块或服务操作名称 | 可空，记录执行当时的名称。模块直接使用埋点名称，不查询工作流配置。 | `客户核验工作流`、`客户画像`、`风险服务检查` |
 | `interface_id` | `String` | 外部节点填空字符串 | 现有引擎配置接口字段。 | `''` |
 | `execution_id` | `String` | 外部节点填空字符串 | 现有引擎批内共享接口执行字段。 | `''` |
-| `cache_result` | `LowCardinality(String)` | 方案入口或模块 FINISH 填 HIT/MISS，其余外部节点填空字符串 | 与接口缓存按 scope 隔离。 | `''` |
+| `cache_result` | `LowCardinality(String)` | 工作流 FINISH 的 cacheHit 为 true 填 HIT，false 填 MISS，其他值及 START 填空字符串 | 与接口缓存按 scope 隔离。 | `''` |
 | `agent_id` | `String` | 专家 ID 或空字符串 | 能从上下文取得时填写，未知时填空字符串。 | `''` |
-| `agent_version` | `Nullable(String)` | 专家版本 | 未取得时填 `NULL`。 | `NULL` |
+| `agent_version` | `Nullable(String)` | 专家版本 | 技能工作流 START 和 FINISH 均写入，取 input.agentVersion，空白时取第二节点输出的 agentVersion，未取得时填 `NULL`。 | `NULL` |
 | `bbk_id` | `Nullable(String)` | 分行标识 | 未取得时填 `NULL`。 | `NULL` |
-| `source` | `String` | 沿用现有调用来源取值 | 没有来源信息时填 `OTHER`。 | `OTHER` |
+| `source` | `String` | 运行环境，DEBUG 为调试，PROD 或空串为正式 | 技能工作流在请求体和第二节点均无有效值时写 PROD，其他事件可保留空串。START、FINISH 使用同一环境。 | `PROD` |
 
 ## 批量 HTTP 事件 `interface_monitor_batch_event`
 
@@ -142,7 +142,7 @@ Kafka 消息使用现有驼峰命名，例如 `batchId`、`traceId`、`attemptId
 | 响应正文 `nodeKind` | `WORKFLOW` | `SERVICE` |
 | `nodeId` | 工作流定义 ID，例如 `wf-customer-review` | 服务操作标识，例如 `risk-service.check` |
 
-外部节点阶段消息必填 `eventType`、`schemaVersion`、`eventId`、`batchId`、`traceId`、`attemptId`、`nodeId`、`occurredAt`、`startedAt`。有父节点时附带 `parentAttemptId`。`FINISH` 另填 `outcome`、`elapsedMillis`，按实际情况附带失败分类、错误或 HTTP 状态。接收端从 `eventType` 映射 `metric_scope`、`event_phase`，从 `occurredAt` 取得 `occurred_date`。外部节点未上报的 `interfaceId`、`executionId`、`cacheResult`、`agentId` 写库时补空字符串，未上报的 `source` 补 `OTHER`。
+外部节点阶段消息必填 `eventType`、`schemaVersion`、`eventId`、`batchId`、`traceId`、`attemptId`、`nodeId`、`occurredAt`、`startedAt`。有父节点时附带 `parentAttemptId`。`FINISH` 另填 `outcome`、`elapsedMillis`，按实际情况附带失败分类、错误或 HTTP 状态。分阶段采集从 `eventType` 映射 `metric_scope`、`event_phase`，从 `occurredAt` 取得 `occurred_date`。技能工作流完成消息单独按开始日归档。外部节点未上报的 `interfaceId`、`executionId`、`cacheResult`、`agentId` 写库时补空字符串，分阶段采集未上报的 `source` 补空字符串。技能工作流完成日志的两个来源均为空时写 PROD。
 
 `START` 还需填写 `batchDate`、`bodyFormat=TEXT`、`bodyStatus` 和对应的正文及元数据字段。未采集请求正文时仍发送开始消息，填 `bodyStatus=NOT_CAPTURED`、`body=null`，字节数未知时填 `null`。
 
@@ -339,7 +339,7 @@ SELECT
     COALESCE(a.agentId, '') AS agent_id,
     a.agentVersion AS agent_version,
     a.bbkId AS bbk_id,
-    COALESCE(a.source, 'OTHER') AS source,
+    COALESCE(a.`source`, '') AS `source`,
     CASE
         WHEN a.eventType IN ('EXECUTION_STARTED', 'EXECUTION_FINISHED') THEN 'EXECUTION'
         WHEN a.eventType IN ('DOWNSTREAM_STARTED', 'DOWNSTREAM_FINISHED') THEN 'DOWNSTREAM'
@@ -454,4 +454,4 @@ WHERE a.bodyFormat = 'TEXT'
 | 正常响应和 HTTP 500 均有正文 | 展开两个节点，核对请求头、响应头、请求体、响应体、开始时间、结束时间和 HTTP 状态码分别与消息一致。 |
 | 旧 Kafka 消息和旧批次 | 原有类型、详情和快照可用，接口统计结果不混入外部事件。 |
 
-技能单消息采集以[技能运行设计](skill-runtime.md)为准。模块复用所属工作流 attempt_id，按模块编码区分，parent_attempt_id 为空，不独立采集正文。
+技能单消息采集以[技能运行设计](skill-runtime.md)为准。按[技能运行埋点与统计规范](standards/skill-telemetry.md)，参与子任务计时的工作流、模块、服务及引擎事件均须传递 `traceId + agentId + batchId`。缺少 agentId 的事件仍可按技术链路规则展示，技能子任务计时一律排除。一次模块执行对应一次独立工作流调用，只写 MODULE 的 START 和 FINISH，保留该调用的 attempt_id 和实际 parent_attempt_id，不重复写 PLAN。不同模块可使用相同工作流定义，不共用调用 ID。

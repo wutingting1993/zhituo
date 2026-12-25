@@ -338,7 +338,7 @@
         SELECT DISTINCT event_id, batch_id, toString(external_events.occurred_at) AS occurred_at, trace_id,
             bbk_id, sap_id, if(metric_scope = 'WORKFLOW' AND upper(external_events.task_type) = 'MODULE', 'MODULE', metric_scope) AS kind,
             event_phase AS phase, outcome, elapsed_millis, http_status,
-            agent_id, cache_result, tokens, upper(external_events.task_type) AS task_type,
+            agent_id, agent_version, cache_result, tokens, upper(external_events.task_type) AS task_type,
             attempt_id, parent_attempt_id, node_id, node_name, toString(external_events.started_at) AS started_at,
             toString(toDate(external_events.started_at, 'Asia/Shanghai')) AS snapshot_date, error_code, error_message
         FROM LQ13_DataGovernance.interface_monitor_event_all AS external_events FINAL
