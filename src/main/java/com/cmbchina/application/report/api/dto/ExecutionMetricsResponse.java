@@ -10,14 +10,13 @@ import java.math.BigDecimal;
 @Builder
 public class ExecutionMetricsResponse {
     private long taskCount;
-    private long scheduledTaskCount;
-    private long executedTaskCount;
-    private long pendingTaskCount;
-    private long failedTaskCount;
     private long recommendedCustomerCount;
     private long viewCustomerCount;
     private long insightCustomerCount;
     private long callCustomerCount;
+    private long viewClickCount;
+    private long insightClickCount;
+    private long callClickCount;
     private long contactCustomerCount;
     private BigDecimal viewRate;
     private BigDecimal insightRate;

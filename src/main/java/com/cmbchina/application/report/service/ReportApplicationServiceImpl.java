@@ -6,11 +6,10 @@ import com.cmbchina.application.report.api.dto.ReportSummaryRequest;
 import com.cmbchina.application.report.api.dto.ReportSummaryResponse;
 import com.cmbchina.application.report.api.dto.ReportOption;
 import com.cmbchina.application.report.api.dto.ReportBranchOption;
-import com.cmbchina.application.report.api.dto.MostUsedSkillResponse;
 import com.cmbchina.domain.report.model.ReportQuery;
 import com.cmbchina.domain.report.model.ReportStatistics;
-import com.cmbchina.domain.report.model.MostUsedSkill;
 import com.cmbchina.domain.report.support.ReportDataSupport;
+import com.cmbchina.domain.report.support.ReportQueryExecutor;
 import com.cmbchina.infrastructure.common.ResponseEnum;
 import com.cmbchina.infrastructure.common.exception.BusinessException;
 import com.google.common.collect.Lists;
@@ -20,20 +19,36 @@ import java.math.RoundingMode;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
+import java.util.concurrent.Callable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
-/** 报表过滤、统计及机构基准用例。 */
+/** 报表筛选与统计用例。 */
 @Service
 public class ReportApplicationServiceImpl implements ReportApplicationService {
     private static final BigDecimal HUNDRED = BigDecimal.valueOf(100);
     @Autowired
     private ReportDataSupport data;
 
+    @Autowired
+    private ReportQueryExecutor queryExecutor;
+
     @Override
     public ReportFiltersResponse filters(ReportFilterRequest request) {
+        List<Object> filterData = queryExecutor.execute(Lists.<Callable<Object>>newArrayList(
+                () -> data.findFilterOrganizations(),
+                () -> data.findFilterSkills(request.getBbkId(), request.getOrgId()),
+                () -> data.findFilterLevels()));
+        @SuppressWarnings("unchecked")
+        List<com.cmbchina.domain.report.model.ReportOrganization> organizations =
+                (List<com.cmbchina.domain.report.model.ReportOrganization>) filterData.get(0);
+        @SuppressWarnings("unchecked")
+        List<com.cmbchina.domain.report.model.ReportSkillOption> skills =
+                (List<com.cmbchina.domain.report.model.ReportSkillOption>) filterData.get(1);
+        @SuppressWarnings("unchecked")
+        List<String> levels = (List<String>) filterData.get(2);
         Map<String, ReportBranchOption> branches = Maps.newTreeMap();
         Map<String, List<ReportOption>> children = Maps.newHashMap();
-        for (com.cmbchina.domain.report.model.ReportOrganization organization : data.findFilterOrganizations()) {
+        for (com.cmbchina.domain.report.model.ReportOrganization organization : organizations) {
             List<ReportOption> subBranches = children.computeIfAbsent(organization.getBbkId(), ignored -> Lists.newArrayList());
             branches.putIfAbsent(organization.getBbkId(),
                     ReportBranchOption.builder().id(organization.getBbkId()).name(organization.getBbkName()).subBranches(subBranches).build());
@@ -42,9 +57,9 @@ public class ReportApplicationServiceImpl implements ReportApplicationService {
             }
         }
         return ReportFiltersResponse.builder().branches(Lists.newArrayList(branches.values()))
-                .skills(data.findFilterSkills(request.getBbkId(), request.getOrgId()).stream()
+                .skills(skills.stream()
                         .map(skill -> ReportOption.builder().id(skill.getId()).name(skill.getName()).build()).collect(Collectors.toList()))
-                .levels(data.findFilterLevels()).build();
+                .levels(levels).build();
     }
 
     @Override
@@ -54,52 +69,27 @@ public class ReportApplicationServiceImpl implements ReportApplicationService {
         }
         ReportQuery query = ReportQuery.builder().bbkId(request.getBbkId()).orgId(request.getOrgId()).level(request.getLevel())
                 .skillIds(request.getSkillIds()).startDate(request.getStartDate()).endDate(request.getEndDate()).build();
-        ReportStatistics current = data.summarize(query);
-        if (query.getOrgId() == null && query.getLevel() == null && query.getSkillIds().isEmpty()) {
-            return response(current, current);
-        }
-        ReportQuery benchmark = ReportQuery.builder().bbkId(request.getBbkId()).startDate(request.getStartDate()).endDate(request.getEndDate())
-                .build();
-        return response(current, data.summarizeCustomerBenchmark(benchmark));
+        return response(data.summarize(query));
     }
 
-    private ReportSummaryResponse response(ReportStatistics current, ReportStatistics benchmark) {
-        MostUsedSkill skill = current.getMostUsedSkill();
-        MostUsedSkillResponse mostUsed = skill == null
-                ? null
-                : MostUsedSkillResponse.builder().id(skill.getId()).name(skill.getName()).userCount(skill.getUserCount()).build();
+
+    private ReportSummaryResponse response(ReportStatistics current) {
         return ReportSummaryResponse.builder().planCount(current.getPlanCount()).skillCount(current.getSkillCount()).taskCount(current.getTaskCount())
-                .scheduledTaskCount(current.getScheduledTaskCount()).executedTaskCount(current.getExecutedTaskCount())
-                .pendingTaskCount(current.getPendingTaskCount()).failedTaskCount(current.getFailedTaskCount())
                 .recommendedCustomerCount(current.getRecommendedCustomerCount()).coveredSubBranchCount(current.getCoveredSubBranchCount())
-                .mostUsedSkill(mostUsed).averageTaskCount(average(current.getTaskCount(), current.getUserCount()))
+                .averageTaskCount(average(current.getTaskCount(), current.getUserCount()))
                 .averageRecommendedCustomerCount(average(current.getRecommendedCustomerCount(), current.getUserCount()))
                 .viewRate(rate(current.getViewedCustomerCount(), current.getRecommendedCustomerCount()))
                 .contactRate(rate(current.getContactedCustomerCount(), current.getRecommendedCustomerCount()))
-                .benchmarkViewRate(rate(benchmark.getViewedCustomerCount(), benchmark.getRecommendedCustomerCount()))
-                .benchmarkContactRate(rate(benchmark.getContactedCustomerCount(), benchmark.getRecommendedCustomerCount()))
-                .viewRateDifference(difference(current.getViewedCustomerCount(), current, benchmark.getViewedCustomerCount(), benchmark))
-                .contactRateDifference(difference(current.getContactedCustomerCount(), current, benchmark.getContactedCustomerCount(), benchmark))
                 .build();
     }
+
 
     private Long average(long count, long users) {
         return users == 0 ? null : BigDecimal.valueOf(count).divide(BigDecimal.valueOf(users), 0, RoundingMode.HALF_UP).longValueExact();
     }
 
+
     private BigDecimal rate(long count, long customers) {
         return customers == 0 ? null : BigDecimal.valueOf(count).multiply(HUNDRED).divide(BigDecimal.valueOf(customers), 2, RoundingMode.HALF_UP);
-    }
-
-    private BigDecimal difference(long currentCount, ReportStatistics current, long benchmarkCount, ReportStatistics benchmark) {
-        long currentCustomers = current.getRecommendedCustomerCount();
-        long benchmarkCustomers = benchmark.getRecommendedCustomerCount();
-        if (currentCustomers == 0 || benchmarkCustomers == 0) {
-            return null;
-        }
-        BigDecimal numerator = BigDecimal.valueOf(currentCount).multiply(BigDecimal.valueOf(benchmarkCustomers))
-                .subtract(BigDecimal.valueOf(benchmarkCount).multiply(BigDecimal.valueOf(currentCustomers))).multiply(HUNDRED);
-        BigDecimal denominator = BigDecimal.valueOf(currentCustomers).multiply(BigDecimal.valueOf(benchmarkCustomers));
-        return numerator.divide(denominator, 2, RoundingMode.HALF_UP);
     }
 }

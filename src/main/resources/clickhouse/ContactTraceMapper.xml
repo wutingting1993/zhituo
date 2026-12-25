@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.cmbchina.infrastructure.report.dao.mapper.ContactTraceMapper">
+  <select id="contacts" resultType="com.cmbchina.infrastructure.report.dao.po.ContactTraceContactPo">
+    SELECT cust_uid, cm_id AS sap_id, cmt_ctg AS category, max(cont_start_tm) AS contact_time
+    FROM (
+      SELECT DISTINCT cust_uid, brn_org_id, cm_id, cont_start_tm, cmt_ctg
+      FROM claw_cust_cont_cmt_mrk_all FINAL
+      WHERE cont_dt = #{day} AND notEmpty(cust_uid)
+      <if test="query.bbkId != null">AND frs_bbk_org_id = #{query.bbkId}</if>
+      <if test="query.orgId != null">AND brn_org_id = #{query.orgId}</if>
+      <if test="query.level != null">AND pst_lvl = #{query.level}</if>
+    ) AS deduplicated_contacts
+    GROUP BY cust_uid, cm_id, cmt_ctg
+    LIMIT #{limit}
+  </select>
+  <sql id="skillScope">
+    skill_id IN <foreach collection="query.skillIds" item="skill" open="(" separator="," close=")">#{skill}</foreach>
+    AND sap_id IN <foreach collection="query.managerIds" item="manager" open="(" separator="," close=")">#{manager}</foreach>
+  </sql>
+  <!-- 单次读取同时映射两组；一个技能在两组时，各组均获得证据。 -->
+  <sql id="categories">
+    arrayJoin(arrayFilter(group_code -&gt; notEmpty(group_code), [
+      if(
+        <choose>
+          <when test="!query.groupOneSkillIds.isEmpty()">
+            skill_id IN <foreach collection="query.groupOneSkillIds" item="skill" open="(" separator="," close=")">#{skill}</foreach>
+          </when>
+          <otherwise>0</otherwise>
+        </choose>, '1', ''),
+      if(
+        <choose>
+          <when test="!query.groupTwoSkillIds.isEmpty()">
+            skill_id IN <foreach collection="query.groupTwoSkillIds" item="skill" open="(" separator="," close=")">#{skill}</foreach>
+          </when>
+          <otherwise>0</otherwise>
+        </choose>, '2', '')
+    ])) AS category
+  </sql>
+  <select id="recommendations" resultType="com.cmbchina.infrastructure.report.dao.po.ContactTraceEvidencePo">
+    SELECT sap_id, cust_uid, <include refid="categories"/>,
+      toUInt8(1) AS covered, CAST(NULL AS Nullable(DateTime)) AS earliest_click_time
+    FROM zhituo_skill_detail_all FINAL
+    WHERE execute_date = #{query.day} AND notEmpty(cust_uid) AND notEmpty(sap_id)
+      AND <include refid="skillScope"/>
+    GROUP BY sap_id, cust_uid, category
+    LIMIT #{query.limit}
+  </select>
+  <select id="clicks" resultType="com.cmbchina.infrastructure.report.dao.po.ContactTraceEvidencePo">
+    SELECT sap_id, click_cust_uid AS cust_uid, <include refid="categories"/>, toUInt8(0) AS covered,
+      min(parseDateTimeBestEffortOrNull(click_time, 'Asia/Shanghai')) AS earliest_click_time
+    FROM zhituo_skill_detail_all FINAL
+    WHERE notEmpty(click_cust_uid) AND notEmpty(sap_id)
+      AND toDate(parseDateTimeBestEffortOrNull(click_time, 'Asia/Shanghai'), 'Asia/Shanghai') = #{query.day}
+      AND <include refid="skillScope"/>
+    GROUP BY sap_id, click_cust_uid, category
+    LIMIT #{query.limit}
+  </select>
+</mapper>

@@ -1,27 +1,19 @@
 package com.cmbchina.adapter.report.web;
 import com.cmbchina.application.report.api.ExecutionReportApplicationService;
 import com.cmbchina.application.report.api.dto.ExecutionTrendResponse;
-import com.cmbchina.application.report.api.dto.SkillParticipationRequest;
-import com.cmbchina.application.report.api.dto.SkillParticipationResponse;
-import com.cmbchina.application.report.api.dto.AttentionBranchesResponse;
 import com.cmbchina.application.report.api.dto.ExecutionBranchesRequest;
 import com.cmbchina.application.report.api.dto.ExecutionBranchesResponse;
 import com.cmbchina.application.report.api.dto.ExecutionDetailsRequest;
 import com.cmbchina.application.report.api.dto.ExecutionManagerDetailsResponse;
 import com.cmbchina.application.report.api.dto.ExecutionOverviewResponse;
 import com.cmbchina.application.report.api.dto.ExecutionSkillDetailsResponse;
-import com.cmbchina.application.report.api.PlanCoverageApplicationService;
-import com.cmbchina.application.report.api.dto.PlanCoverageResponse;
-import com.cmbchina.application.report.api.dto.PlanDetailsRequest;
-import com.cmbchina.application.report.api.dto.PlanDetailsResponse;
+import com.cmbchina.application.report.api.dto.ExecutionExportResponse;
 import com.cmbchina.application.api.dto.Result;
 import com.cmbchina.application.report.api.ReportApplicationService;
 import com.cmbchina.application.report.api.dto.ReportFilterRequest;
 import com.cmbchina.application.report.api.dto.ReportFiltersResponse;
 import com.cmbchina.application.report.api.dto.ReportSummaryRequest;
 import com.cmbchina.application.report.api.dto.ReportSummaryResponse;
-import com.cmbchina.application.report.api.dto.PlanSourcesResponse;
-import com.cmbchina.application.report.api.dto.PlanSourcesRequest;
 import javax.validation.Valid;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -33,29 +25,31 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/v1/reports")
 public class ReportController {
     @Autowired
-    private ReportApplicationService service;
+    private com.cmbchina.application.report.api.ContactTraceApplicationService contactTrace;
+
     @Autowired
-    private PlanCoverageApplicationService coverage;
+    private ReportApplicationService service;
 
     @Autowired
     private ExecutionReportApplicationService execution;
+
+    /** 独立读取范围配置，统计查询失败时仍可调整范围。 */
+    @PostMapping("/contact-trace/scopes")
+    public Result<java.util.List<com.cmbchina.application.report.api.dto.ContactTraceScopeResponse>> contactTraceScopes() {
+        return Result.success(contactTrace.scopes());
+    }
+
+    /** 按真实接触日期追踪技能覆盖及点击关联。 */
+    @PostMapping("/contact-trace")
+    public Result<com.cmbchina.application.report.api.dto.ContactTraceResponse> contactTrace(
+            @Valid @RequestBody com.cmbchina.application.report.api.dto.ContactTraceRequest request) {
+        return Result.success(contactTrace.trace(request));
+    }
 
     /** 获取所选日期区间的执行走势。 */
     @PostMapping("/execution-trend")
     public Result<ExecutionTrendResponse> executionTrend(@Valid @RequestBody ReportSummaryRequest request) {
         return Result.success(execution.trend(request));
-    }
-
-    /** 获取技能参与度排名。 */
-    @PostMapping("/skill-participation")
-    public Result<SkillParticipationResponse> skillParticipation(@Valid @RequestBody SkillParticipationRequest request) {
-        return Result.success(execution.participation(request));
-    }
-
-    /** 获取需关注支行。 */
-    @PostMapping("/attention-branches")
-    public Result<AttentionBranchesResponse> attentionBranches(@Valid @RequestBody ReportSummaryRequest request) {
-        return Result.success(execution.attention(request));
     }
 
     /** 获取执行链路概览。 */
@@ -82,22 +76,10 @@ public class ReportController {
         return Result.success(execution.skills(request));
     }
 
-    /** 获取规划来源结构排名分行。 */
-    @PostMapping("/plan-sources")
-    public Result<PlanSourcesResponse> planSources(@Valid @RequestBody PlanSourcesRequest request) {
-        return Result.success(coverage.sources(request));
-    }
-
-    /** 获取分支行规划覆盖。 */
-    @PostMapping("/plan-coverage")
-    public Result<PlanCoverageResponse> coverage(@Valid @RequestBody ReportSummaryRequest request) {
-        return Result.success(coverage.coverage(request));
-    }
-
-    /** 获取机构内规划明细。 */
-    @PostMapping("/plan-coverage/details")
-    public Result<PlanDetailsResponse> details(@Valid @RequestBody PlanDetailsRequest request) {
-        return Result.success(coverage.details(request));
+    /** 批量获取执行视角 Excel 导出数据。 */
+    @PostMapping("/execution-export")
+    public Result<ExecutionExportResponse> executionExport(@Valid @RequestBody ReportSummaryRequest request) {
+        return Result.success(execution.export(request));
     }
 
     /** 获取检索选项。 */

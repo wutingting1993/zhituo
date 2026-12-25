@@ -9,5 +9,8 @@ public enum ReportDimension {
     SKILL,
     PLAN,
     MANAGER_SKILL,
-    PLAN_SKILL
+    PLAN_SKILL,
+    EXPORT_SKILL,
+    EXPORT_MANAGER,
+    EXPORT_MANAGER_SKILL
 }
