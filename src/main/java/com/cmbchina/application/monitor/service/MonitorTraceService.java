@@ -58,6 +58,7 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
     private static final Set<String> PAYLOAD_KINDS = ImmutableSet.of("HTTP", "DOWNSTREAM", "UPSTREAM", "WORKFLOW", "SERVICE");
     private static final Set<String> CACHE_STATUSES = ImmutableSet.of("ALL_HIT", "PARTIAL_HIT", "ALL_MISS", "READ_ERROR", "NOT_QUERIED");
     private static final Set<String> STATUSES = ImmutableSet.of("SUCCESS", "PARTIAL_FAILURE", "FAILURE", "CANCELLED", "PENDING");
+    private static final Set<String> CHAIN_TYPES = ImmutableSet.of("LIST", "PLAN", "MIXED", "UNKNOWN");
     private static final Comparator<Event> HTTP_EVENT_ORDER = Comparator.comparing(Event::getOccurredAt)
             .thenComparing(Event::getEntrypoint, Comparator.nullsLast(Comparator.naturalOrder()))
             .thenComparing(Event::getAgentId, Comparator.nullsLast(Comparator.naturalOrder())).thenComparing(Event::getEventId);
@@ -347,14 +348,16 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
         }
     }
 
-    private void validateDataType(Query query) {
+    private void validateChainTypes(Query query) {
         String type = query.getDataType();
-        if (type == null) {
-            return;
-        }
-        if (!query.isChainMode() || (!"PROD".equals(type) && !"DEBUG".equals(type))) {
+        if (type != null && (!query.isChainMode() || (!"PROD".equals(type) && !"DEBUG".equals(type)))) {
             throw invalid("链路数据类型仅支持 PROD 或 DEBUG");
         }
+        String chainType = term(query.getChainType());
+        if (chainType != null && (!query.isChainMode() || !CHAIN_TYPES.contains(chainType))) {
+            throw invalid("链路类型仅限链路模式，支持 LIST、PLAN、MIXED 或 UNKNOWN");
+        }
+        query.setChainType(chainType);
     }
 
     private Long minElapsedMillis(boolean chainMode, BigDecimal seconds, String label) {
@@ -387,7 +390,7 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
             throw invalid("页码必须大于等于 1");
         }
         validateSelections(query.getStatuses(), STATUSES, "请求状态无效");
-        validateDataType(query);
+        validateChainTypes(query);
         query.setMinElapsedMillis(minElapsedMillis(query.isChainMode(), query.getMinElapsedSeconds(), "总耗时下限"));
         query.setMinBatchElapsedMillis(minElapsedMillis(query.isChainMode(), query.getMinBatchElapsedSeconds(), "批量耗时下限"));
         validateSelections(query.getCacheStatuses(), CACHE_STATUSES, "缓存结果无效");

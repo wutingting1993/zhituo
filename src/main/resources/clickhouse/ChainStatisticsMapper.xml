@@ -14,6 +14,7 @@
         SELECT trace_id, batch_id, attributed_agent AS agent_id, entry.1 AS root_start,
             entry.2 AS root_event_id, entry.3 AS root_attempt_id, entry.4 AS root_kind,
             root_bbk_id, root_sap_id, data_type,
+            multiIf(has_list AND has_plan, 'MIXED', has_list, 'LIST', has_plan, 'PLAN', 'UNKNOWN') AS chain_type,
             if(has_finish, terminal.1, NULL) AS root_end,
             if(has_finish, terminal.2, NULL) AS root_finish_id,
             nullIf(failure_message, '') AS root_error_message,
@@ -32,6 +33,8 @@
                 argMinIf(bbk, tuple(kind = 'MODULE', start_at, event_id), bbk != '') AS root_bbk_id,
                 argMinIf(sap, tuple(kind = 'MODULE', start_at, event_id), sap != '') AS root_sap_id,
                 if(max(is_debug) = 1, 'DEBUG', 'PROD') AS data_type,
+                max(kind = 'WORKFLOW' AND workflow_type = 'LIST') AS has_list,
+                max(kind = 'WORKFLOW' AND workflow_type = 'PLAN') AS has_plan,
                 argMaxIf(tuple(occurred_at, event_id), tuple(occurred_at, event_id), is_finish) AS terminal,
                 argMaxIf(error_text, tuple(occurred_at, event_id), is_failure AND error_text != '') AS failure_message,
                 countIf(is_success) &gt; 0 AS has_success,
@@ -46,9 +49,9 @@
                 </if>
             FROM
             (
-                WITH upper(trimBoth(toString(metric_scope))) AS scope
+                WITH upper(trimBoth(toString(metric_scope))) AS scope, upper(trimBoth(task_type)) AS normalized_type
                 SELECT assumeNotNull(trace_id) AS trace_key, batch_id, event_id, occurred_at, ifNull(started_at, occurred_at) AS start_at,
-                    if(scope = 'WORKFLOW' AND upper(trimBoth(task_type)) = 'MODULE', 'MODULE', scope) AS kind,
+                    if(scope = 'WORKFLOW' AND normalized_type = 'MODULE', 'MODULE', scope) AS kind, normalized_type AS workflow_type,
                     if(kind = 'MODULE', '', upper(trimBoth(toString(event_phase)))) AS phase, ifNull(attempt_id, '') AS attempt,
                     trimBoth(ifNull(agent_id, '')) AS expert, ifNull(interface_id, '') AS api, ifNull(error_message, '') AS error_text,
                     upper(trimBoth(ifNull(toString(outcome), ''))) AS result, upper(trimBoth(ifNull(source, ''))) = 'DEBUG' AS is_debug,
@@ -59,7 +62,8 @@
                     AND scope != 'MODULE'
                 UNION ALL
                 SELECT assumeNotNull(trace_id) AS trace_key, batch_id, event_id, occurred_at, occurred_at AS start_at,
-                    'HTTP' AS kind, upper(trimBoth(toString(event_phase))) AS phase, ifNull(attempt_id, '') AS attempt, trimBoth(ifNull(agent_id, '')) AS expert, '' AS api,
+                    'HTTP' AS kind, '' AS workflow_type, upper(trimBoth(toString(event_phase))) AS phase,
+                    ifNull(attempt_id, '') AS attempt, trimBoth(ifNull(agent_id, '')) AS expert, '' AS api,
                     ifNull(error_message, '') AS error_text, upper(trimBoth(ifNull(toString(outcome), ''))) AS result, 0 AS is_debug,
                     trimBoth(ifNull(bbk_id, '')) AS bbk, trimBoth(ifNull(sap_id, '')) AS sap
                     <if test="filterBatchElapsed">

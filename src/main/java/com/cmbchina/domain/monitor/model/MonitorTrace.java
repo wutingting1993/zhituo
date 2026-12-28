@@ -31,6 +31,7 @@ public final class MonitorTrace {
         private String keyword;
         private List<String> statuses;
         private String dataType;
+        private String chainType;
         private BigDecimal minElapsedSeconds;
         private BigDecimal minBatchElapsedSeconds;
         private List<String> cacheStatuses;
@@ -99,6 +100,8 @@ public final class MonitorTrace {
         private String rootStatus;
         @JsonInclude(JsonInclude.Include.NON_NULL)
         private String dataType;
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        private String chainType;
         @JsonIgnore
         private String rootFinishId;
         @JsonIgnore

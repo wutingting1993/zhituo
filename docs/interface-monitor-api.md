@@ -324,6 +324,10 @@ summary 和 points 的每项均返回下表字段，计数为非负 int64。buck
 
 链路模式的 `data.items[]` 只返回批量汇总，不返回 `batchCalls`。`interfaces` 固定为 `[]`，接口名称随链路详情加载。默认批量模式仍按入口查询。
 
+链路模式下 `data.items[].start.chainType` 为必返非空字符串。对同一 `traceId + batchId` 读取窗口内的 WORKFLOW 事件，将 `task_type` 去除首尾空格并转大写。只出现 LIST 返回 `LIST`（名单），只出现 PLAN 返回 `PLAN`（方案），两者都出现返回 `MIXED`（混合），两者都未出现返回 `UNKNOWN`（未识别）。MODULE 和非工作流不提供分类依据。未收到工作流完成日志时可暂为 UNKNOWN，重新查询时按已入库事件判定。默认批量模式不返回该字段。
+
+方案筛选请求示例 `{"chainMode":true,"chainType":"PLAN","startTime":"2026-12-17 14:00:00.000","endTime":"2026-12-17 15:00:00.000","pageNumber":1,"pageSize":10}`。响应项片段 `{"start":{"traceId":"T1","batchId":"B1","occurredAt":"2026-12-17 14:03:00.000","kind":"SERVICE","chainType":"PLAN","rootStatus":"SUCCESS"}}`。
+
 | 汇总字段 | JSON 类型 | 口径 |
 | --- | --- | --- |
 | batchCallCount | integer | 必返非空，仅计接口引擎批量查询请求，按下方批量调用明细规则去重，无调用为 0 |
@@ -349,6 +353,7 @@ summary 和 points 的每项均返回下表字段，计数为非负 int64。buck
 | expertId、interfaceId | string | 可选，精确匹配专家 ID、接口 ID。有非空 ID 时优先使用 ID，同项的手输条件不参与匹配 |
 | workflowId | string | 可选，仅 chainMode 为 true 时参与筛选，精确匹配链路内 WORKFLOW 事件的 nodeId，排除模块；其他模式忽略 |
 | dataType | string 或 null | 仅链路模式支持，省略或 null 查全部，PROD 为正式，DEBUG 为调试。非法值或非链路模式传非空值返回 10000 |
+| chainType | string 或 null | 可选，省略、null 或去除首尾空白后为空时查全部。仅 `chainMode=true` 可指定单个大写值 LIST、PLAN、UNKNOWN 或 MIXED。聚合后筛选，同时用于总数和分页。非法值或非链路模式传非空值返回 10000 |
 | minElapsedSeconds | integer 或 null | 可选，仅 `chainMode=true` 时可设。总耗时下限为非负整数秒。省略或 null 不限制耗时。非链路模式传非空值、负数、小数或换算为毫秒后超出 int64 范围时返回 10000 |
 | minBatchElapsedSeconds | integer 或 null | 可选，仅 `chainMode=true` 时可设。批量耗时下限为非负整数秒。省略或 null 不限制批量耗时。非链路模式传非空值、负数、小数或换算为毫秒后超出 int64 范围时返回 10000 |
 | unattributedOnly | boolean | 可选，默认 false。为 true 时仅查询未归属链路（专家 ID 为空），与 `expert`、`expertId` 互斥；冲突返回 10000 |
@@ -442,6 +447,8 @@ summary 和 points 的每项均返回下表字段，计数为非负 int64。buck
 ```
 
 ## POST /api/v1/interface-monitor/traces/detail
+
+链路模式命中记录时，`data.batch.start.chainType` 为必返非空字符串，枚举和判定规则同[链路列表](#post-apiv1interface-monitortracesquery)。请求无需传链路类型。响应片段 `{"batch":{"start":{"traceId":"T1","batchId":"B1","kind":"SERVICE","chainType":"PLAN"}}}`。节点仍使用 `events[].taskType`。默认批量模式不返回 `chainType`。详情按入口开始时间计算读取截止时间，晚到或超出详情窗口的工作流可能导致两次查询的分类不同。
 
 两种模式的 `events` 均仅将上述两个引擎入口的 START 和 FINISH 返回为 HTTP 节点。默认批量模式的时间范围也排除其他 HTTP 入口。规则查找和解析失败仍作为独立事件保留，工作流、模块、服务、接口执行和下游调用沿用原有口径。
 
