@@ -5,6 +5,7 @@ import com.cmbchina.domain.monitor.model.ExpertDirectory.Entry;
 import com.cmbchina.domain.monitor.support.ExpertDirectorySupport;
 import com.cmbchina.infrastructure.monitor.client.dto.ExpertCatalogRecord;
 import com.cmbchina.infrastructure.monitor.client.dto.ExpertCatalogResponse;
+import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.Lists;
 import java.util.Comparator;
 import java.util.List;
@@ -28,6 +29,8 @@ public class ExpertDirectorySupportImpl implements ExpertDirectorySupport {
     private static final String EXPERTS_PATH = "/api/expert-tasks/all";
     private static final String USER_HEADER = "x-user-id";
     private static final String USER_ID = "admin";
+    private static final ImmutableMap<String, Integer> STATUS_ORDER = ImmutableMap.of("PUBLISHED", 0, "UNPUBLISHED", 1, "PUBLISHING", 1, "OFFLINEING",
+            2, "INACTIVE", 3);
 
     @Autowired
     private RestTemplateBuilder restTemplateBuilder;
@@ -59,13 +62,15 @@ public class ExpertDirectorySupportImpl implements ExpertDirectorySupport {
             }
             List<Entry> entries = Lists.newArrayList();
             for (ExpertCatalogRecord record : response.getExperts()) {
-                validate(record);
+                if (record == null || !StringUtils.hasText(record.getAgentId())) {
+                    continue;
+                }
                 entries.add(Entry.builder().agentId(record.getAgentId()).taskId(record.getTaskId()).expertName(normalize(record.getExpertName()))
                         .visibilityStatus(record.getVisibilityStatus()).versionNo(record.getVersionNo()).versionId(record.getVersionId())
                         .creatorName(normalize(record.getCreatorName())).creatorId(record.getCreatorId()).build());
             }
-            entries.sort(Comparator.comparingInt((Entry entry) -> statusOrder(entry.getVisibilityStatus())).thenComparing(Entry::getTaskId)
-                    .thenComparing(Entry::getAgentId));
+            entries.sort(Comparator.comparingInt((Entry entry) -> STATUS_ORDER.getOrDefault(entry.getVisibilityStatus(), Integer.MAX_VALUE))
+                    .thenComparing(Entry::getTaskId, Comparator.nullsLast(Comparator.naturalOrder())).thenComparing(Entry::getAgentId));
             return new ExpertDirectory(entries);
         } catch (RestClientException error) {
             throw new DataRetrievalFailureException("专家列表接口调用失败", error);
@@ -80,31 +85,8 @@ public class ExpertDirectorySupportImpl implements ExpertDirectorySupport {
         return value + EXPERTS_PATH;
     }
 
-    private void validate(ExpertCatalogRecord record) {
-        if (record == null || !StringUtils.hasText(record.getAgentId()) || !StringUtils.hasText(record.getTaskId())
-                || !StringUtils.hasText(record.getVisibilityStatus()) || record.getCreatorId() == null) {
-            throw new DataRetrievalFailureException("专家列表响应缺少必要字段");
-        }
-    }
-
     private String normalize(String value) {
         return StringUtils.hasText(value) ? value.trim() : null;
     }
 
-    /** 发布中与未发布均属于页面的草稿排序组。 */
-    private int statusOrder(String status) {
-        if ("PUBLISHED".equals(status)) {
-            return 0;
-        }
-        if ("UNPUBLISHED".equals(status) || "PUBLISHING".equals(status)) {
-            return 1;
-        }
-        if ("OFFLINEING".equals(status)) {
-            return 2;
-        }
-        if ("INACTIVE".equals(status)) {
-            return 3;
-        }
-        return 4;
-    }
 }

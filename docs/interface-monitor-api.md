@@ -12,20 +12,20 @@
 
 ## POST /api/v1/interface-monitor/expert-catalog
 
-页面加载专家检索目录。请求无业务参数，前端发送空对象 `{}`。后端为本次请求调用一次 `GET /api/expert-tasks/all`，按已发布、草稿、待下线、已下线排序后返回；同一状态组内按 `taskId`、`agentId` 升序。状态分组为：`PUBLISHED` 对应已发布，`UNPUBLISHED` 和 `PUBLISHING` 对应草稿，`OFFLINEING` 对应待下线，`INACTIVE` 对应已下线，未知状态置后。
+页面加载专家检索目录。请求无业务参数，前端发送空对象 `{}`。后端为本次请求调用一次 `GET /api/expert-tasks/all`。目录保持原有排序：`PUBLISHED`、`UNPUBLISHED` 与 `PUBLISHING` 同组、`OFFLINEING`、`INACTIVE`，同组按 `taskId`、`agentId` 升序。前端按已上线、待上线、待下线、草稿、已下线分别展示这五种状态。
 
 成功响应的 `data` 为数组，字段如下。
 
 | 字段 | JSON 类型 | 必填 / 可空 | 说明 |
 | --- | --- | --- | --- |
 | agentId | string | 必填、非空 | 专家 ID，检索选中后作为筛选值 |
-| taskId | string | 必填、非空 | 专家任务 ID |
+| taskId | string 或 null | 可空 | 专家任务 ID，缺失时同组内排在最后 |
 | expertName | string 或 null | 必填、可空 | 专家名称；为空时页面回退显示 agentId |
-| visibilityStatus | string | 必填、非空 | 发布状态，取值及排序见上文 |
+| visibilityStatus | string 或 null | 可空 | 状态未知或缺失时排在已知状态之后，仍可检索 |
 | versionNo | integer 或 null | 必填、可空 | 版本号 |
 | versionId | integer 或 null | 必填、可空 | 版本 ID |
 | creatorName | string 或 null | 必填、可空 | 创建人姓名 |
-| creatorId | string | 必填、非空 | 创建人 ID |
+| creatorId | string 或 null | 可空 | 创建人 ID |
 
 请求示例：`{}`。
 
@@ -35,7 +35,7 @@
 {"code":200,"message":"成功","success":true,"data":[{"agentId":"agent-01","taskId":"task-01","expertName":"财富顾问","visibilityStatus":"PUBLISHED","versionNo":3,"versionId":301,"creatorName":"示例人员","creatorId":"user-01"}]}
 ```
 
-专家服务地址未配置、网络调用失败、响应为空或必要字段缺失时返回监控数据源错误 `10006`。本接口不接收筛选参数，页面取得全量目录后在本地完成专家下拉检索。
+所有监控查询只保留 `agentId` 为非空白字符串的专家，其他字段不参与过滤。空数组或全部被过滤时目录接口返回 `{"code":200,"message":"成功","success":true,"data":[]}`。专家服务地址未配置、网络调用失败、响应体为空或 `experts` 缺失、非数组时仍返回监控数据源错误 `10006`。
 
 ## 接口执行和上游调用统计
 

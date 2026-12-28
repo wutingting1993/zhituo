@@ -1,6 +1,5 @@
 package com.cmbchina.infrastructure.monitor.client.dto;
 
-import com.google.common.collect.Lists;
 import java.util.List;
 import lombok.Getter;
 import lombok.Setter;
@@ -9,5 +8,5 @@ import lombok.Setter;
 @Getter
 @Setter
 public class ExpertCatalogResponse {
-    private List<ExpertCatalogRecord> experts = Lists.newArrayList();
+    private List<ExpertCatalogRecord> experts;
 }
