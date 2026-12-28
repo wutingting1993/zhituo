@@ -123,29 +123,19 @@ public class MonitorTraceSupportImpl implements MonitorTraceSupport {
     }
 
     @Override
-    public List<String> findExpertIds(String term) {
-        return nameMapper.findExpertIds(term);
-    }
-
-    @Override
     public List<String> findInterfaceIds(String term) {
         return nameMapper.findInterfaceIds(term);
     }
 
     @Override
-    public List<NamedId> findSuggestions(String kind, String term) {
-        return nameMapper.findSuggestions(kind, term).stream().map(record -> new NamedId(record.getId(), record.getName()))
+    public List<NamedId> findInterfaceSuggestions(String term) {
+        return nameMapper.findInterfaceSuggestions(term).stream().map(record -> new NamedId(record.getId(), record.getName()))
                 .collect(Collectors.toList());
     }
 
     @Override
-    public Map<String, NamedId> findExperts(Set<String> ids) {
-        return nameMapper.findNames(false, ids);
-    }
-
-    @Override
     public Map<String, NamedId> findInterfaces(Set<String> ids) {
-        return nameMapper.findNames(true, ids);
+        return nameMapper.findInterfaceNames(ids);
     }
 
     @Override

@@ -1,6 +1,7 @@
 package com.cmbchina.application.monitor.service;
 
 import com.cmbchina.application.monitor.api.MonitorTraceApplicationService;
+import com.cmbchina.domain.monitor.model.ExpertDirectory;
 import com.cmbchina.domain.monitor.model.MonitorTrace.Batch;
 import com.cmbchina.domain.monitor.model.MonitorTrace.BatchCall;
 import com.cmbchina.domain.monitor.model.MonitorTrace.ChainSummary;
@@ -15,6 +16,7 @@ import com.cmbchina.domain.monitor.model.MonitorTrace.Query;
 import com.cmbchina.domain.monitor.model.MonitorTrace.SuggestionQuery;
 import com.cmbchina.domain.monitor.model.MonitorTrace.TimeRange;
 import com.cmbchina.domain.monitor.model.MonitorTrace.TimelineWindow;
+import com.cmbchina.domain.monitor.support.ExpertDirectorySupport;
 import com.cmbchina.domain.monitor.support.MonitorTraceSupport;
 import com.cmbchina.infrastructure.common.ResponseEnum;
 import com.cmbchina.infrastructure.common.exception.BusinessException;
@@ -65,6 +67,8 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
 
     @Autowired(required = false)
     private MonitorTraceSupport support;
+    @Autowired
+    private ExpertDirectorySupport expertDirectory;
 
     @Value("${app.monitor.trace-finish-window-minutes}")
     private long finishWindowMinutes;
@@ -74,10 +78,11 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
     public Page query(Query query) {
         resolveTime(query);
         validate(query);
-        if (support == null) {
-            return new Page(Collections.emptyList(), 0, 1);
-        }
         try {
+            ExpertDirectory directory = expertDirectory.load();
+            if (support == null) {
+                return new Page(Collections.emptyList(), 0, 1);
+            }
             resolveNames(query);
             long total = support.countStarts(query);
             if (total == 0) {
@@ -91,7 +96,7 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
                 return new Page(Collections.emptyList(), total, pageNumber);
             }
             Set<String> expertIds = page.stream().map(Event::getAttributedAgentId).filter(this::hasValue).collect(Collectors.toSet());
-            Map<String, NamedId> experts = support.findExperts(expertIds);
+            Map<String, NamedId> experts = directory.find(expertIds);
             if (query.isChainMode()) {
                 return new Page(chainPage(page, query, experts), total, pageNumber);
             }
@@ -130,7 +135,7 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
         }).collect(Collectors.toList());
     }
 
-    /** 从配置库查找请求链路筛选项。 */
+    /** 查找请求链路筛选项。 */
     @Override
     public List<NamedId> suggestions(SuggestionQuery query) {
         String kind = query.getKind();
@@ -138,11 +143,14 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
             throw invalid("候选项类型无效");
         }
         String searchTerm = term(query.getTerm());
-        if (support == null) {
-            return Collections.emptyList();
-        }
         try {
-            return support.findSuggestions(kind, searchTerm);
+            if ("expert".equals(kind)) {
+                return expertDirectory.load().suggestions(searchTerm, 20);
+            }
+            if (support == null) {
+                return Collections.emptyList();
+            }
+            return support.findInterfaceSuggestions(searchTerm);
         } catch (DataAccessException error) {
             throw new BusinessException(ResponseEnum.MONITOR_UPSTREAM_ERROR, error);
         }
@@ -157,10 +165,11 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
             throw invalid("批次 ID 必填");
         }
         validateRoot(locator);
-        if (support == null) {
-            return new Detail(null, Collections.emptyList());
-        }
         try {
+            ExpertDirectory directory = expertDirectory.load();
+            if (support == null) {
+                return new Detail(null, Collections.emptyList());
+            }
             List<Event> events = support.findEvents(Collections.singleton(batchId), TIME.format(start),
                     TIME.format(start.plusMinutes(finishWindowMinutes)), true);
             events.forEach(this::decorate);
@@ -173,7 +182,7 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
                 events = chainEvents(entry, events);
             }
             String expertId = detailExpert(entry, events);
-            Map<String, NamedId> experts = !hasValue(expertId) ? Collections.emptyMap() : support.findExperts(Collections.singleton(expertId));
+            Map<String, NamedId> experts = !hasValue(expertId) ? Collections.emptyMap() : directory.find(Collections.singleton(expertId));
             List<Event> downstream = events.stream().filter(event -> isDownstream(event.getKind()) && hasValue(event.getInterfaceId()))
                     .collect(Collectors.toList());
             Set<String> interfaceIds = downstream.stream().map(Event::getInterfaceId).collect(Collectors.toSet());
@@ -424,7 +433,7 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
         if (!query.isUnattributedOnly() && query.getExpertId() != null) {
             query.setExpertIds(Collections.singletonList(query.getExpertId()));
         } else if (!query.isUnattributedOnly() && query.getExpert() != null) {
-            query.setExpertIds(withExactId(query.getExpert(), support.findExpertIds(query.getExpert())));
+            query.setExpertIds(Collections.singletonList(query.getExpert()));
         }
         if (query.getInterfaceId() != null) {
             query.setInterfaceIds(Collections.singletonList(query.getInterfaceId()));

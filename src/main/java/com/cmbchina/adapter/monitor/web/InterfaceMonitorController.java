@@ -2,6 +2,7 @@ package com.cmbchina.adapter.monitor.web;
 
 import com.cmbchina.application.api.dto.Result;
 import com.cmbchina.application.monitor.api.MonitorApplicationService;
+import com.cmbchina.application.monitor.api.dto.ExpertCatalogItem;
 import com.cmbchina.application.monitor.api.dto.MonitorQuery;
 import com.cmbchina.application.monitor.api.dto.MonitorBatchResponse;
 import com.cmbchina.application.monitor.api.dto.MonitorRefresh;
@@ -33,6 +34,12 @@ public class InterfaceMonitorController {
 
     @Autowired
     private MonitorTraceApplicationService traceService;
+
+    /** 查询全量业务专家，每次请求只调用一次专家列表接口。 */
+    @PostMapping("/expert-catalog")
+    public Result<List<ExpertCatalogItem>> expertCatalog() {
+        return Result.success(service.expertCatalog());
+    }
 
     /** 查询全局总览。 */
     @PostMapping("/overview")

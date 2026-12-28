@@ -8,8 +8,10 @@ import com.cmbchina.application.monitor.api.dto.ChainStatisticsResponse.Expert;
 import com.cmbchina.application.monitor.api.dto.ChainStatisticsResponse.Metrics;
 import com.cmbchina.application.monitor.api.dto.ChainStatisticsResponse.Point;
 import com.cmbchina.domain.monitor.model.ChainAggregate;
+import com.cmbchina.domain.monitor.model.ExpertDirectory;
 import com.cmbchina.domain.monitor.model.MonitorTrace.NamedId;
 import com.cmbchina.domain.monitor.support.ChainStatisticsSupport;
+import com.cmbchina.domain.monitor.support.ExpertDirectorySupport;
 import com.cmbchina.domain.monitor.support.MonitorTraceSupport;
 import com.cmbchina.infrastructure.common.ResponseEnum;
 import com.cmbchina.infrastructure.common.exception.BusinessException;
@@ -41,16 +43,19 @@ public class ChainStatisticsService implements ChainStatisticsApplicationService
     private ChainStatisticsSupport support;
     @Autowired(required = false)
     private MonitorTraceSupport names;
+    @Autowired
+    private ExpertDirectorySupport expertDirectory;
 
     @Override
     public ChainStatisticsResponse statistics(ChainStatisticsRequest request) {
         validate(request);
         try {
+            ExpertDirectory directory = expertDirectory.load();
             List<ChainAggregate> rows = support == null
                     ? Collections.emptyList()
                     : support.aggregate(request.getStartTime(), request.getEndTime(), request.getExpertId());
             Map<String, List<ChainAggregate>> groups = rows.stream().collect(Collectors.groupingBy(ChainAggregate::getCategory));
-            return assemble(groups);
+            return assemble(groups, directory);
         } catch (DataAccessException error) {
             throw new BusinessException(ResponseEnum.MONITOR_UPSTREAM_ERROR, error);
         }
@@ -74,7 +79,7 @@ public class ChainStatisticsService implements ChainStatisticsApplicationService
         }
     }
 
-    private ChainStatisticsResponse assemble(Map<String, List<ChainAggregate>> groups) {
+    private ChainStatisticsResponse assemble(Map<String, List<ChainAggregate>> groups, ExpertDirectory directory) {
         List<ChainAggregate> experts = groups.getOrDefault("expert", Collections.emptyList());
         List<ChainAggregate> interfaces = groups.getOrDefault("interface", Collections.emptyList());
         Set<String> ids = interfaces.stream().map(ChainAggregate::getInterfaceId).collect(Collectors.toSet());
@@ -90,12 +95,12 @@ public class ChainStatisticsService implements ChainStatisticsApplicationService
                 .collect(Collectors.toList());
         return ChainStatisticsResponse.builder().summary(summary).trend(ImmutableList.copyOf(trend))
                 .interfaces(interfaces.stream().map(row -> coverage(row, labels)).collect(ImmutableList.toImmutableList()))
-                .experts(expertRows(experts, perExpert)).build();
+                .experts(expertRows(experts, perExpert, directory)).build();
     }
 
-    private List<Expert> expertRows(List<ChainAggregate> rows, Map<String, List<Coverage>> perExpert) {
+    private List<Expert> expertRows(List<ChainAggregate> rows, Map<String, List<Coverage>> perExpert, ExpertDirectory directory) {
         Set<String> ids = rows.stream().map(ChainAggregate::getGroupKey).filter(id -> !id.isEmpty()).collect(Collectors.toSet());
-        Map<String, NamedId> labels = ids.isEmpty() ? Collections.emptyMap() : names.findExperts(ids);
+        Map<String, NamedId> labels = directory.find(ids);
         ImmutableList.Builder<Expert> result = ImmutableList.builder();
         for (ChainAggregate row : rows) {
             String id = row.getGroupKey();

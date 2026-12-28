@@ -1,19 +1,19 @@
 package com.cmbchina.application.monitor.service;
 
 import com.cmbchina.application.monitor.api.MonitorApplicationService;
-import com.cmbchina.application.monitor.api.dto.MonitorQuery;
+import com.cmbchina.application.monitor.api.dto.ExpertCatalogItem;
 import com.cmbchina.application.monitor.api.dto.MonitorBatchResponse;
 import com.cmbchina.application.monitor.api.dto.MonitorBatchMetricResponse;
-import com.cmbchina.domain.monitor.model.MonitorBatchMetric;
-import com.cmbchina.application.monitor.api.dto.MonitorDistributionResponse;
-import java.math.BigDecimal;
-import java.math.RoundingMode;
-import com.cmbchina.application.monitor.api.dto.MonitorRefresh;
 import com.cmbchina.application.monitor.api.dto.MonitorCoverageResponse;
+import com.cmbchina.application.monitor.api.dto.MonitorDistributionResponse;
 import com.cmbchina.application.monitor.api.dto.MonitorItemResponse;
 import com.cmbchina.application.monitor.api.dto.MonitorMetricsResponse;
 import com.cmbchina.application.monitor.api.dto.MonitorOverviewResponse;
+import com.cmbchina.application.monitor.api.dto.MonitorQuery;
 import com.cmbchina.application.monitor.api.dto.MonitorQueryResponse;
+import com.cmbchina.application.monitor.api.dto.MonitorRefresh;
+import com.cmbchina.domain.monitor.model.ExpertDirectory;
+import com.cmbchina.domain.monitor.model.MonitorBatchMetric;
 import com.cmbchina.domain.monitor.model.MonitorCoverage;
 import com.cmbchina.domain.monitor.model.MonitorFilter;
 import com.cmbchina.domain.monitor.model.MonitorMetric;
@@ -21,13 +21,16 @@ import com.cmbchina.domain.monitor.model.MonitorMetricRow;
 import com.cmbchina.domain.monitor.model.MonitorRange;
 import com.cmbchina.domain.monitor.model.MonitorRefreshCommand;
 import com.cmbchina.domain.monitor.model.MonitorTrace.NamedId;
+import com.cmbchina.domain.monitor.support.ExpertDirectorySupport;
 import com.cmbchina.domain.monitor.support.MonitorDataSupport;
 import com.cmbchina.infrastructure.common.ResponseEnum;
 import com.cmbchina.infrastructure.common.exception.BusinessException;
 import com.google.common.collect.ImmutableSet;
-import com.google.common.collect.Maps;
 import com.google.common.collect.Lists;
+import com.google.common.collect.Maps;
 import com.google.common.collect.Sets;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.Comparator;
@@ -39,6 +42,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Service;
 
 /** 校验监控查询，聚合同一统计桶并补全业务名称。 */
@@ -55,18 +59,31 @@ public class InterfaceMonitorService implements MonitorApplicationService {
     private static final int DEFAULT_REFRESH_HOURS = 2;
     @Autowired
     private MonitorDataSupport data;
+    @Autowired
+    private ExpertDirectorySupport expertDirectory;
+
+    /** 查询全量业务专家，单次请求仅加载一次外部目录。 */
+    @Override
+    public List<ExpertCatalogItem> expertCatalog() {
+        return loadExpertDirectory().getEntries().stream()
+                .map(entry -> ExpertCatalogItem.builder().agentId(entry.getAgentId()).taskId(entry.getTaskId()).expertName(entry.getExpertName())
+                        .visibilityStatus(entry.getVisibilityStatus()).versionNo(entry.getVersionNo()).versionId(entry.getVersionId())
+                        .creatorName(entry.getCreatorName()).creatorId(entry.getCreatorId()).build())
+                .collect(Collectors.toList());
+    }
 
     /** 查询全局总览。 */
     @Override
     public MonitorQueryResponse overview(MonitorQuery request) {
-        return query(request, "total", 0, true, false);
+        ExpertDirectory directory = loadExpertDirectory();
+        return query(request, "total", 0, true, false, directory);
     }
 
     /** 查询接口指标列表。 */
     @Override
     public MonitorQueryResponse interfaces(MonitorQuery request) {
         Comparator<MonitorItemResponse> sort = MonitorListSort.interfaces(request);
-        MonitorQueryResponse result = query(request, "interface", 0, false, false);
+        MonitorQueryResponse result = query(request, "interface", 0, false, false, null);
         result.getItems().sort(sort);
         return result;
     }
@@ -74,8 +91,9 @@ public class InterfaceMonitorService implements MonitorApplicationService {
     /** 查询专家指标列表。 */
     @Override
     public MonitorQueryResponse experts(MonitorQuery request) {
+        ExpertDirectory directory = loadExpertDirectory();
         Comparator<MonitorItemResponse> sort = MonitorListSort.experts(request);
-        MonitorQueryResponse internal = query(request, "expert", 0, false, true);
+        MonitorQueryResponse internal = query(request, "expert", 0, false, true, directory);
         MonitorRange range = MonitorRange.builder().startTime(midnight(request.getStartDate())).endTime(midnight(request.getEndDate().plusDays(1)))
                 .bucketSeconds(MINUTE_SECONDS).build();
         MonitorFilter filters = MonitorFilter.builder().range(range).groupBy("expert").interfaceId("").agentId(orEmpty(request.getAgentId()))
@@ -99,7 +117,7 @@ public class InterfaceMonitorService implements MonitorApplicationService {
                 item.setBatch(batchMetric(metric));
             }
         }
-        Map<String, NamedId> names = loadNames("expert", items);
+        Map<String, NamedId> names = loadNames("expert", items, directory);
         for (MonitorItemResponse item : items.values()) {
             applyIdentity("expert", item, names.get(item.getKey()));
             if (item.getExecution() == null) {
@@ -123,8 +141,9 @@ public class InterfaceMonitorService implements MonitorApplicationService {
         if (request.getInterfaceId() == null || request.getInterfaceId().trim().isEmpty()) {
             throw new BusinessException(ResponseEnum.VALIDATION_ERROR.getCode(), "请选择需要对比的接口", null);
         }
+        ExpertDirectory directory = loadExpertDirectory();
         Comparator<MonitorItemResponse> sort = MonitorListSort.comparison(request);
-        MonitorQueryResponse result = query(request, "expert", 0, false, false);
+        MonitorQueryResponse result = query(request, "expert", 0, false, false, directory);
         result.getItems().sort(sort);
         return result;
     }
@@ -132,7 +151,7 @@ public class InterfaceMonitorService implements MonitorApplicationService {
     /** 查询详情汇总。 */
     @Override
     public MonitorQueryResponse summary(MonitorQuery request) {
-        MonitorQueryResponse response = query(request, "total", 0, false, false);
+        MonitorQueryResponse response = query(request, "total", 0, false, false, null);
         if (request.getInterfaceId() != null && !request.getInterfaceId().isEmpty()) {
             response.setCacheEnabled(data.cacheEnabled(request.getInterfaceId()));
         }
@@ -143,11 +162,12 @@ public class InterfaceMonitorService implements MonitorApplicationService {
     @Override
     public MonitorQueryResponse trend(MonitorQuery request) {
         int bucketSeconds = Objects.equals(request.getStartDate(), request.getEndDate()) ? COVERAGE_BUCKET_SECONDS : DAY_BUCKET_SECONDS;
-        return query(request, "total", bucketSeconds, false, false);
+        return query(request, "total", bucketSeconds, false, false, null);
     }
 
     /** 按入口确定的统计口径读取并组装监控数据。 */
-    private MonitorQueryResponse query(MonitorQuery request, String group, int bucketSeconds, boolean includeOverview, boolean ignoreInterface) {
+    private MonitorQueryResponse query(MonitorQuery request, String group, int bucketSeconds, boolean includeOverview, boolean ignoreInterface,
+            ExpertDirectory directory) {
         validate(request);
         MonitorRange range = MonitorRange.builder().startTime(midnight(request.getStartDate())).endTime(midnight(request.getEndDate().plusDays(1)))
                 .bucketSeconds(bucketSeconds).build();
@@ -156,20 +176,20 @@ public class InterfaceMonitorService implements MonitorApplicationService {
                 .unattributedOnly(request.isUnattributedOnly()).build();
         List<MonitorMetricRow> rows = data.queryStatistics(filters);
         List<MonitorCoverage> coverage = data.queryCoverage(range);
-        MonitorQueryResponse response = assemble(group, bucketSeconds, rows, coverage);
+        MonitorQueryResponse response = assemble(group, bucketSeconds, rows, coverage, directory);
         if (includeOverview) {
             MonitorMetricsResponse total = response.getItems().isEmpty()
                     ? MonitorMetricsResponse.builder().build()
                     : response.getItems().get(0).getExecution();
-            response.setOverview(overview(total, filters));
+            response.setOverview(overview(total, filters, directory));
         }
         return response;
     }
 
     /** 汇总全局统计并生成三个排行榜。 */
-    private MonitorOverviewResponse overview(MonitorMetricsResponse total, MonitorFilter filters) {
-        List<MonitorItemResponse> interfaces = overviewRows(filters, "interface");
-        List<MonitorItemResponse> experts = overviewRows(filters, "expert");
+    private MonitorOverviewResponse overview(MonitorMetricsResponse total, MonitorFilter filters, ExpertDirectory directory) {
+        List<MonitorItemResponse> interfaces = overviewRows(filters, "interface", directory);
+        List<MonitorItemResponse> experts = overviewRows(filters, "expert", directory);
         long completed = total.getSuccessCount() + total.getFailureCount() + total.getCancelledCount();
         List<MonitorDistributionResponse> distribution = Lists.newArrayList(distribution("成功", total.getSuccessCount(), completed),
                 distribution("其他失败", total.getFailureCount() - total.getTimeoutCount(), completed),
@@ -193,7 +213,7 @@ public class InterfaceMonitorService implements MonitorApplicationService {
     }
 
     /** 读取榜单候选行并补充名称。 */
-    private List<MonitorItemResponse> overviewRows(MonitorFilter filters, String group) {
+    private List<MonitorItemResponse> overviewRows(MonitorFilter filters, String group, ExpertDirectory directory) {
         MonitorFilter grouped = MonitorFilter.builder().range(filters.getRange()).groupBy(group).interfaceId(filters.getInterfaceId())
                 .agentId(filters.getAgentId()).unattributedOnly(filters.isUnattributedOnly()).build();
         Map<String, MonitorItemResponse> items = Maps.newLinkedHashMap();
@@ -202,7 +222,7 @@ public class InterfaceMonitorService implements MonitorApplicationService {
                 addMetric(items, row);
             }
         }
-        Map<String, NamedId> names = loadNames(group, items);
+        Map<String, NamedId> names = loadNames(group, items, directory);
         items.values().forEach(item -> applyIdentity(group, item, names.get(item.getKey())));
         return Lists.newArrayList(items.values());
     }
@@ -299,7 +319,8 @@ public class InterfaceMonitorService implements MonitorApplicationService {
     }
 
     /** 将两种口径和覆盖信息组装为页面使用的数据。 */
-    private MonitorQueryResponse assemble(String group, int bucketSeconds, List<MonitorMetricRow> rows, List<MonitorCoverage> coverage) {
+    private MonitorQueryResponse assemble(String group, int bucketSeconds, List<MonitorMetricRow> rows, List<MonitorCoverage> coverage,
+            ExpertDirectory directory) {
         Map<String, MonitorItemResponse> items = Maps.newLinkedHashMap();
         for (MonitorMetricRow row : rows) {
             addMetric(items, row);
@@ -309,7 +330,7 @@ public class InterfaceMonitorService implements MonitorApplicationService {
                 addCoveredBucket(items, bucket);
             }
         }
-        Map<String, NamedId> names = loadNames(group, items);
+        Map<String, NamedId> names = loadNames(group, items, directory);
         for (MonitorItemResponse item : items.values()) {
             applyIdentity(group, item, names.get(item.getKey()));
             if (item.getExecution() == null) {
@@ -378,8 +399,8 @@ public class InterfaceMonitorService implements MonitorApplicationService {
         return MonitorItemResponse.builder().key(key).bucketStart(start).bucketEnd(end).effectiveSeconds(seconds).build();
     }
 
-    /** 通过现有业务库一次补齐当前分组的名称。 */
-    private Map<String, NamedId> loadNames(String group, Map<String, MonitorItemResponse> items) {
+    /** 使用当前请求的专家目录或配置接口表补齐名称。 */
+    private Map<String, NamedId> loadNames(String group, Map<String, MonitorItemResponse> items, ExpertDirectory directory) {
         Set<String> ids = Sets.newHashSet();
         for (MonitorItemResponse item : items.values()) {
             if (!item.getKey().isEmpty()) {
@@ -389,7 +410,18 @@ public class InterfaceMonitorService implements MonitorApplicationService {
         if (ids.isEmpty() || "total".equals(group)) {
             return Maps.newHashMap();
         }
-        return data.names(group, ids);
+        if ("expert".equals(group)) {
+            return directory.find(ids);
+        }
+        return data.interfaceNames(ids);
+    }
+
+    private ExpertDirectory loadExpertDirectory() {
+        try {
+            return expertDirectory.load();
+        } catch (DataAccessException error) {
+            throw new BusinessException(ResponseEnum.MONITOR_UPSTREAM_ERROR, error);
+        }
     }
 
     private void applyIdentity(String group, MonitorItemResponse item, NamedId identity) {

@@ -4,6 +4,39 @@
 
 监控查询及离线重算对库中环境、节点与任务类型、事件阶段、执行结果、失败类型、缓存结果、耗时口径、正文方向与状态、统计行类型等枚举去除首尾空格，按大写值匹配。枚举结果按大写返回。例如 ` hit ` 计入缓存命中，` debug ` 按调试处理。请求参数校验和业务标识的匹配规则不变。已发布的离线指标在重新计算后反映新口径。
 
+## 专家目录与名称来源
+
+技能运行监控不再从 MySQL `operation_task` 查询专家名称、负责人或候选项。每个由前端触发且需要专家信息的后端请求，均实时调用一次且只调用一次业务配置服务 `GET /api/expert-tasks/all`，请求固定携带 HTTP Header `x-user-id: admin`，并在该请求内部复用返回目录完成筛选、名称和负责人映射；不跨请求缓存，不按专家逐条调用。无需专家信息的请求不调用该接口。配置接口名称仍从 `api_interface` 查询。
+
+外部服务地址由 `app.monitor.expert-service-base-url` 配置。UAT 配置为 `https://business-configuration.paasuat.cmbchina.cn`，生产配置为 `https://business-configuration.paas.cmbchina.cn`，分别位于 `application-uat.yml` 和 `application-prod.yml`；也可用 `EXPERT_SERVICE_BASE_URL` 覆盖基础配置。内网接口不可达时，本地验证应将 `EXPERT_SERVICE_BASE_URL` 指向返回同一协议数据的本地 Mock 服务，不直接访问 UAT 或生产域名。
+
+## POST /api/v1/interface-monitor/expert-catalog
+
+页面加载专家检索目录。请求无业务参数，前端发送空对象 `{}`。后端为本次请求调用一次 `GET /api/expert-tasks/all`，按已发布、草稿、待下线、已下线排序后返回；同一状态组内按 `taskId`、`agentId` 升序。状态分组为：`PUBLISHED` 对应已发布，`UNPUBLISHED` 和 `PUBLISHING` 对应草稿，`OFFLINEING` 对应待下线，`INACTIVE` 对应已下线，未知状态置后。
+
+成功响应的 `data` 为数组，字段如下。
+
+| 字段 | JSON 类型 | 必填 / 可空 | 说明 |
+| --- | --- | --- | --- |
+| agentId | string | 必填、非空 | 专家 ID，检索选中后作为筛选值 |
+| taskId | string | 必填、非空 | 专家任务 ID |
+| expertName | string 或 null | 必填、可空 | 专家名称；为空时页面回退显示 agentId |
+| visibilityStatus | string | 必填、非空 | 发布状态，取值及排序见上文 |
+| versionNo | integer 或 null | 必填、可空 | 版本号 |
+| versionId | integer 或 null | 必填、可空 | 版本 ID |
+| creatorName | string 或 null | 必填、可空 | 创建人姓名 |
+| creatorId | string | 必填、非空 | 创建人 ID |
+
+请求示例：`{}`。
+
+成功响应示例：
+
+```json
+{"code":200,"message":"成功","success":true,"data":[{"agentId":"agent-01","taskId":"task-01","expertName":"财富顾问","visibilityStatus":"PUBLISHED","versionNo":3,"versionId":301,"creatorName":"示例人员","creatorId":"user-01"}]}
+```
+
+专家服务地址未配置、网络调用失败、响应为空或必要字段缺失时返回监控数据源错误 `10006`。本接口不接收筛选参数，页面取得全量目录后在本地完成专家下拉检索。
+
 ## 接口执行和上游调用统计
 
 `POST /api/v1/interface-monitor/overview`、`/interfaces`、`/summary` 和 `/trend` 共用以下查询参数。总览和详情汇总按整个区间计算，接口列表按接口分组，趋势单日按 10 分钟分桶、跨日按自然日分桶。参数校验失败返回 `10000`，ClickHouse 查询失败返回 `10006`。
@@ -16,7 +49,7 @@
 | agentId | string | 指定领域专家 |
 | unattributedOnly | boolean | 默认 false，查询未归属调用。与 `agentId` 互斥 |
 
-日期按服务本地日期校验，最早为当天向前推六个自然月。服务通过 MyBatis 和 ClickHouse JDBC 查询 `LQ13_DataGovernance.interface_monitor_offline_daily_all`，按 `stat_date` 过滤分区。接口执行和上游调用的指标及覆盖行均按 `(stat_date, bucket_start, row_kind, interface_id, agent_id, metric_scope)` 全局去重后再汇总。同键指标取已有 `statistics_completed_at` 最新的完整记录，覆盖行只计一次。历史同键指标无时间且内容冲突时返回 `10006`，应使用完整明细重算所选日期。此规则同样适用于总览、列表、排行、趋势、详情和专家执行对比。自定义日期的截止边界为结束日期次日零点。接口、专家名称和负责人按聚合键批量查询同一个 MySQL 库。接口负责人为创建接口配置的人员，按 `api_interface.id` 关联，姓名和 ID 取 `created_by_name`、`created_by_id`。专家按 `operation_task.agent_id` 关联，姓名和 ID 取 `expert_user_name`、`created_by`。同一专家匹配多条任务时，按任务名（空名称置后）、创建人 ID、创建人姓名升序取首条。
+日期按服务本地日期校验，最早为当天向前推六个自然月。服务通过 MyBatis 和 ClickHouse JDBC 查询 `LQ13_DataGovernance.interface_monitor_offline_daily_all`，按 `stat_date` 过滤分区。接口执行和上游调用的指标及覆盖行均按 `(stat_date, bucket_start, row_kind, interface_id, agent_id, metric_scope)` 全局去重后再汇总。同键指标取已有 `statistics_completed_at` 最新的完整记录，覆盖行只计一次。历史同键指标无时间且内容冲突时返回 `10006`，应使用完整明细重算所选日期。此规则同样适用于总览、列表、排行、趋势、详情和专家执行对比。自定义日期的截止边界为结束日期次日零点。接口名称和负责人按聚合键从 MySQL `api_interface` 批量查询；接口负责人姓名和 ID 取 `created_by_name`、`created_by_id`。专家名称和负责人使用本次请求加载的专家目录，姓名和 ID 取 `expertName`、`creatorId`、`creatorName`，无法匹配时名称回退为 agentId。
 
 计数、比率、耗时及吞吐都只汇总已发布覆盖的原始 10 分钟指标桶。按自然日或整个区间聚合时，分子和覆盖秒数使用同一组桶。已发布的空闲桶计入覆盖秒数。
 
@@ -175,7 +208,7 @@ summary 和 points 的每项均返回下表字段，计数为非负 int64。buck
 
 ## POST /api/v1/interface-monitor/experts
 
-专家列表沿用现有成功信封和 `data.items` 结构，新增 `items[].batch`，使用与 `/batch-metrics` 的 `summary` 相同的字段、类型与业务处理周期口径。内部 `execution` / `downstream` 字段保留用于已有内部调用数据，不作为专家列表的展示指标。专家候选取内部执行与批量请求中出现过的专家并集，包含未归属。
+专家列表沿用现有成功信封和 `data.items` 结构，新增 `items[].batch`，使用与 `/batch-metrics` 的 `summary` 相同的字段、类型与业务处理周期口径。内部 `execution` / `downstream` 字段保留用于已有内部调用数据，不作为专家列表的展示指标。列表中的专家名称和负责人使用本次请求加载的专家目录；筛选下拉使用 `/expert-catalog`，不再从统计结果反推候选项。未归属仍由统计数据单独展示。
 
 请求参数 `startDate`、`endDate` 为必填日期字符串，`agentId` 为可选字符串，`unattributedOnly` 为可选布尔值、默认 false，与非空 `agentId` 互斥。`interfaceId` 即使传入也不参与此接口筛选。日期校验、HTTP 200 信封及错误码 10000 / 10006 沿用上文。
 
@@ -403,14 +436,14 @@ summary 和 points 的每项均返回下表字段，计数为非负 int64。buck
 
 ## POST /api/v1/interface-monitor/traces/suggestions
 
-从配置库查询专家或接口下拉项，复用请求链路访问权限。候选项与查询日期和离线统计覆盖无关。
+查询专家或接口候选项，复用请求链路访问权限。候选项与查询日期和离线统计覆盖无关。页面中的专家检索框统一使用 `/expert-catalog` 全量目录并在前端本地检索；本接口的 `kind=expert` 仅保留兼容，每次请求同样只调用一次外部专家列表接口。`kind=interface` 仍从配置接口表查询。
 
 | 请求字段 | 类型 | 要求与匹配口径 |
 | --- | --- | --- |
-| kind | string | 必填，`expert` 查询专家，`interface` 查询接口 |
+| kind | string | 必填，`expert` 查询外部专家目录，`interface` 查询配置接口 |
 | term | string 或 null | 可选，去除首尾空白后最多 256 字符，按名称或 ID 字面子串匹配。空值返回默认候选项 |
 
-成功响应的 `data` 为非空数组，最多 20 项。每项的 `id` 和 `name` 均为非空字符串，配置名称为空时使用 ID。名称对象沿用可空的 `ownerId` 和 `ownerName`，此查询不填充负责人字段。精确 ID 排在前面，其余按名称和 ID 排序。同名的不同 ID 分别返回。无命中时返回空数组。类型或长度无效返回 `10000`，配置库查询失败返回 `10006`。
+成功响应的 `data` 为数组，最多 20 项。每项的 `id` 和 `name` 均为非空字符串，名称为空时使用 ID。名称对象沿用可空的 `ownerId` 和 `ownerName`。专家候选保持专家目录的状态顺序，接口候选按精确 ID、名称和 ID 排序。同名的不同 ID 分别返回。无命中时返回空数组。类型或长度无效返回 `10000`，外部专家服务或配置库查询失败返回 `10006`。
 
 请求示例 `{"kind":"expert","term":"财富"}`。
 
