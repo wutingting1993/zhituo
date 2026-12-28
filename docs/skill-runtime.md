@@ -8,6 +8,8 @@
 [CK 迁移](../database/clickhouse-skill-runtime.sql) 先核对 sap_id 和既有字段，再对所有分片本地及分布式表加列。同步发布读端和 [Flink 投影](../database/flink-skill-runtime.sql)。事件和正文各自绑定一个输出，禁止双写同一工作流。回退时同步恢复原投影和读端。新统计排除没有任务类型的历史数据。按 event_id 稳定分片，同日同 ID 读 FINAL 去重。
 
 ## 身份与归属
+技术链路追踪按 `traceId + batchId` 聚合，在现有查询中根据工作流的 LIST、PLAN 标记派生[链路类型](interface-monitor-api.md#post-apiv1interface-monitortracesquery)，无需新增 CK 列。不同专家共用同一技术链路键时，若同时出现名单和方案，链路显示混合。只有模块或缺少类型时不能推断为方案。此分类不参与下述技能运行统计。
+
 主任务是 trace_id、agent_id。子任务唯一键为 `traceId + agentId + batchId`。同一链路内不同专家的相同批次分别统计。名单与方案分批，模块与方案同批。工号和分行取自入口工作流。每次工作流调用使用独立 attempt_id。模块调用通过 parent_attempt_id 关联直接调用方，按完整 node_id 识别模块类型。方案入口 parent_attempt_id 指向同 trace、专家、工号下的名单入口 attempt_id，允许跨 batch。名单入口 attempt_id 在此范围内须唯一。查询优先从父调用为空的 LIST、终态有报告缓存标志 HIT/MISS 的 PLAN 中选取最后结束的入口，确定结果、调用 ID、父调用和报告命中。缺少入口标志时沿用同类型工作流最后结束的记录。重试消耗保留。过滤后若父任务不在范围，保留方案及其父标识。技术链路仍按 batch 展示，MODULE 仅参与技能指标和详情展示，按实际调用关系关联。
 
 ## 采集约定
