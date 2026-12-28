@@ -12,17 +12,24 @@ import com.google.common.collect.Lists;
 @Setter
 @Builder
 public class ExecutionManagerRow {
+    private String bbkId;
+    private String bbkName;
+    private String orgId;
+    private String orgName;
     private String sapId;
     private String userName;
     private String level;
     @Builder.Default
     private List<ExecutionSkillOption> skills = Lists.newArrayList();
     private long taskCount;
-    private long scheduledTaskCount;
-    private long executedTaskCount;
-    private long pendingTaskCount;
-    private long failedTaskCount;
     private long recommendedCustomerCount;
+    private long viewCustomerCount;
+    private long insightCustomerCount;
+    private long callCustomerCount;
+    private long viewClickCount;
+    private long insightClickCount;
+    private long callClickCount;
+    private long contactCustomerCount;
     private BigDecimal viewRate;
     private BigDecimal insightRate;
     private BigDecimal callRate;

@@ -7,12 +7,19 @@
 运行接口调用监控时，直接使用下方[本机接口监控环境启动](#本机接口监控环境启动)步骤。项目编译目标为 Java 8，当前监控 JDBC 驱动在 Java 8 运行时会报 `URLDecoder.decode` 方法缺失。
 
 ```bash
-export JAVA_HOME=/Users/natasha/data/code/api-config/.local-run/jdk8/zulu8.98.0.107-ca-jdk8.0.512-macosx_aarch64/Contents/Home
-export PATH="$JAVA_HOME/bin:$PATH"
+source "$HOME/.local/share/zhituo-toolchain/env.zsh"
+java -version
+mvn -version
 mvn -Dmaven.repo.local=.tool-cache/m2 spring-boot:run
 ```
 
 默认端口 8080。数据库连接使用 MYSQL_HOST、MYSQL_PORT、MYSQL_DATABASE、MYSQL_USER、MYSQL_PASSWORD 环境变量，默认数据库名 zhituo。数据库尚未自动创建，不执行任何业务建表或写入。
+
+本机没有数据库或 ClickHouse 时可启用报表内存模拟数据，按请求日期区间和筛选条件确定性生成，不访问数据库，默认关闭：
+
+```bash
+mvn -Dmaven.repo.local=.tool-cache/m2 spring-boot:run -Dspring-boot.run.arguments="--app.report.mock-enabled=true"
+```
 
 ### 本机接口监控环境启动
 

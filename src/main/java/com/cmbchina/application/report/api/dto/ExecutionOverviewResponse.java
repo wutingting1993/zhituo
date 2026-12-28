@@ -12,6 +12,8 @@ import java.math.BigDecimal;
 public class ExecutionOverviewResponse {
     @JsonUnwrapped
     private ExecutionMetricsResponse metrics;
+    private long actionCustomerCount;
+    private BigDecimal actionContactRate;
     private long managerCount;
     private BigDecimal customersPerTask;
     private Long averageTaskCount;

@@ -307,7 +307,7 @@ CREATE TABLE `swe_marketplace_skills` (
   KEY `idx_creator_id` (`creator_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='市场技能表';
 
-CREATE TABLE `rm_jkh_user_info` (
+CREATE TABLE `jkh_user_inf` (
   `first_bbk_id` varchar(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL COMMENT '一级分行号',
   `first_bbk_nm` varchar(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL COMMENT '一级分行名称',
   `org_id` varchar(32) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL COMMENT '机构编码',
