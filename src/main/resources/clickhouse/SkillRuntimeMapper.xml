@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.cmbchina.infrastructure.monitor.dao.mapper.SkillRuntimeMapper">
+    <select id="matches" resultType="boolean">
+        SELECT match(#{sample}, #{expression})
+    </select>
     <sql id="period">
         <include refid="com.cmbchina.infrastructure.monitor.dao.mapper.ChainStatisticsMapper.period"/>
         AND notEmpty(trimBoth(agent_id))
@@ -11,14 +14,18 @@
     <!-- 每次模块执行有独立的 attempt_id，同一模块的多次调用分别计数。 -->
     <sql id="calls">
         WITH upper(trimBoth(toString(event_phase))) AS workflow_phase,
-            upper(trimBoth(toString(failure_kind))) AS failure_type
+            trimBoth(ifNull(toString(failure_kind),'')) AS failure_type
         SELECT trace_id, agent_id, sap_id, batch_id, attempt_id, node_id, upper(trimBoth(task_type)) AS typ,
             argMax(nullIf(node_name,''),workflow_phase='FINISH') AS title, any(bbk_id) AS branch,
             any(parent_attempt_id) AS parent_id,
             min(started_at) AS began, maxIf(toNullable(occurred_at), workflow_phase='FINISH') AS stopped,
             argMaxIf(upper(trimBoth(toString(outcome))), tuple(occurred_at,event_id), workflow_phase='FINISH') AS result,
             argMaxIf(upper(trimBoth(toString(cache_result))), tuple(occurred_at,event_id), workflow_phase='FINISH') AS cache_state,
-            argMaxIf(if(empty(failure_type), ifNull(error_code,''), failure_type),
+            argMaxIf(
+                <choose>
+                    <when test="runtimeView == 'SUMMARY'">if(empty(failure_type), '未分类', failure_type),</when>
+                    <otherwise>if(empty(failure_type), ifNull(error_code,''), upper(failure_type)),</otherwise>
+                </choose>
                 tuple(occurred_at,event_id), workflow_phase='FINISH') AS failure,
             sumIf(ifNull(tokens,0),workflow_phase='START') AS tin,
             sumIf(ifNull(tokens,0),workflow_phase='FINISH') AS tout,

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.cmbchina.infrastructure.monitor.dao.mapper.ErrorTypeMapper">
+    <select id="list" resultType="com.cmbchina.domain.monitor.model.ErrorType">
+        SELECT id, name, expression, priority, enabled FROM monitor_error_type
+        ORDER BY priority, id
+    </select>
+    <insert id="insert">
+        INSERT INTO monitor_error_type (id, name, expression, priority, enabled)
+        VALUES (#{id}, #{name}, #{expression}, #{priority}, #{enabled})
+    </insert>
+    <update id="update">
+        UPDATE monitor_error_type SET name = #{name}, expression = #{expression}, priority = #{priority}, enabled = #{enabled}
+        WHERE id = #{id}
+    </update>
+    <delete id="delete">
+        DELETE FROM monitor_error_type WHERE id = #{id}
+    </delete>
+</mapper>

@@ -583,7 +583,49 @@ data 中的 `batch` 结构同列表项，专家及终态遵循相同选择规则
 
 为已有快照表增加 URL 和头部时，先在相关 ClickHouse 节点执行 [HTTP 元数据迁移](../database/clickhouse-monitor-payload-http-metadata.sql)，再更新 Flink Kafka 源表的三个可空 `STRING` 字段 `requestUrl`、`requestHeaders`、`responseHeaders`，以及下游同名下划线列和写入映射。两个头部字段是 JSON 对象文本，保留名称和多个原始值。旧消息对应字段为空。完成映射后发布引擎、报表后端和前端。
 
+## 技能运行监控 · 错误类型配置
+
+上线前在报表 MySQL 库执行[建表脚本](../database/mysql-monitor-error-type.sql)。下列接口均为 POST，路径前缀为 `/api/v1/interface-monitor/error-types`，JSON 请求。HTTP 200，响应均含必填 `code`（整数）、`message`（字符串）、`success`（布尔）及可空 `data`。校验失败示例 `{"code":10000,"message":"正则表达式无效，请检查 RE2 语法","success":false,"data":null}`。数据库不可用返回 10006。
+
+| 路径后缀 | 请求 | 成功 data |
+|---|---|---|
+| /list | 空对象 | 非空数组，含停用规则，按优先级、ID 升序，未配置时为 [] |
+| /save | 下表配置字段 | 非空字符串 ID。保存前校验正则，停用规则同样校验 |
+| /delete | 仅 id，必填非空 | null，删除不改变历史分类 |
+| /check | expression 必填，sample 可选 | 非空布尔值，true 表示命中。无样例时仅校验语法，成功返回 false。不保存样例 |
+
+| 字段 | 类型 | 约束 |
+|---|---|---|
+| id | string | 16 位小写十六进制。新增省略或 null，编辑和删除必填。列表项必返非空 |
+| name | string | 必填，1–64 字符，去首尾空白后非空且唯一，不能为“未分类” |
+| expression | string | 必填，非空白，最多 512 字符，RE2 正则，不带分隔符 |
+| priority | integer | 必填，1–2147483647，数值越小优先级越高 |
+| enabled | boolean | 必填，true 表示启用，供入库前分类使用 |
+| sample | string | 仅 /check，允许 null，最多 4096 字符 |
+
+列表项包含 id、name、expression、priority、enabled，均非空。参数不合法、名称冲突、编辑或删除不存在的记录返回 10000。
+
+```text
+POST /api/v1/interface-monitor/error-types/save
+{"name":"请求超时","expression":"(?i)timeout|超时","priority":1,"enabled":true}
+{"code":200,"message":"成功","success":true,"data":"32c5ce271084ed87"}
+
+POST /api/v1/interface-monitor/error-types/list
+{}
+{"code":200,"message":"成功","success":true,"data":[{"id":"32c5ce271084ed87","name":"请求超时","expression":"(?i)timeout|超时","priority":1,"enabled":true}]}
+
+POST /api/v1/interface-monitor/error-types/check
+{"expression":"(?i)timeout|超时","sample":"请求超时"}
+{"code":200,"message":"成功","success":true,"data":true}
+
+POST /api/v1/interface-monitor/error-types/delete
+{"id":"32c5ce271084ed87"}
+{"code":200,"message":"成功","success":true,"data":null}
+```
+
 ## POST /api/v1/interface-monitor/skill-runtime
+
+「结果分布」仅对 FAILURE 分组。入库前将分类名称写入最终入口工作流 FINISH 的 `failure_kind`，汇总时去除首尾空白并保留大小写，缺失或空白统一归入“未分类”。非空历史值（包括 BUSINESS）原样分组。汇总不读取规则、不匹配错误信息、不回退到错误码。规则变更不影响已入库任务。
 
 所有视图按批次内最早的 LIST 或 PLAN 工作流开始时间筛选任务。为补齐终态，后端读取发生时间早于 `endTime` 加 `app.monitor.trace-finish-window-minutes` 分钟的事件（默认延长 10 分钟）。查询跨度不影响延长时长。
 
@@ -615,7 +657,7 @@ JSON 请求，遵循本文件通用响应信封。业务口径见[技能运行�
 | category、label | string 可空 | SUMMARY 的分类和值。TOTAL 总计、TYPE 任务类型、STATUS 最终结果（FAILURE 按 reason 拆为多行，其余逐状态统计，占比以当前筛选的 TOTAL.requests 为分母）、TREND_LIST 和 TREND_PLAN 的小时起点。MODULE 和 DETAIL 的 category 为完整 node_id，label 为埋点 node_name。同次执行优先使用 FINISH 的非空名称，其次取 START，汇总时按完整编码分组并取组内一个非空名称 |
 | traceId、agentId、agentName | string 可空 | 主任务及明细的链路、专家编号和存量名称，缺少名称时回退编号 |
 | sapId、batchId、bbkId、bbkName | string 可空 | 工号、子任务批次及入口实际机构编号、名称，二级机构不替换为父行 |
-| taskType、status、reason | string 可空 | 任务类型（统一返回大写）、最终结果、失败分类或错误码。SUMMARY 中仅 STATUS 的 FAILURE 行按最终入口 failure_kind 分组，空值回退到 error_code，两者皆空则 reason 为空串，前端显示未记录原因 |
+| taskType、status、reason | string 可空 | 任务类型（统一返回大写）、最终结果、失败分类或错误码。SUMMARY 中仅 STATUS 的 FAILURE 行按错误类型分组，reason 为入库的 failure_kind 或“未分类”。任务明细仍取 failure_kind，缺失时取 error_code |
 | attempt、parent | string 可空 | 子任务入口调用或模块本次独立工作流调用，方案的 parent 对应名单入口调用 |
 | started、ended | string 可空 | 上海时间，毫秒精度。主任务为时间跨度，子任务为整批最早开始和最晚结束，模块为自身起止时间 |
 | chains、managers、branches | int64 必返 | SUMMARY 的 TOTAL 返回去重主任务数 chains。MAIN 返回工号数 managers 和分行数 branches（缺失分行归为一组），各维度唯一时返回 sapId 或 bbkId、bbkName，多值时该维度留空。其余视角计数为 0 |
@@ -635,7 +677,7 @@ JSON 请求，遵循本文件通用响应信封。业务口径见[技能运行�
 {"code":200,"message":"成功","success":true,"data":[{"traceId":"T01","agentId":"AG01","agentName":"资产分析","sapId":"S01","batchId":"B02","bbkId":"110","bbkName":"北京分行","attempt":"A02","parent":"A01","taskType":"PLAN","status":"SUCCESS","started":"2026-12-17 09:00:00.000","ended":"2026-12-17 09:00:00.150","chains":0,"managers":0,"branches":0,"requests":0,"lists":0,"plans":0,"hits":1,"modules":0,"moduleHits":0,"inputTokens":0,"outputTokens":0,"tokenSamples":0,"samples":0,"elapsedMs":150}]}
 ```
 
-请求 `{"view":"SUMMARY","page":1,"startTime":"2026-12-17 00:00:00.000","endTime":"2026-12-18 00:00:00.000"}` 时，失败分组响应片段示例为 `[{"category":"STATUS","label":"FAILURE","reason":"TIMEOUT","requests":2},{"category":"STATUS","label":"FAILURE","reason":"","requests":1}]`。这两行合计 3 个失败子任务，不另返回失败总计行。
+请求 `{"view":"SUMMARY","page":1,"startTime":"2026-12-17 00:00:00.000","endTime":"2026-12-18 00:00:00.000"}` 时，失败分组响应片段示例为 `[{"category":"STATUS","label":"FAILURE","reason":"请求超时","requests":2},{"category":"STATUS","label":"FAILURE","reason":"未分类","requests":1}]`。这两行合计 3 个失败子任务，不另返回失败总计行。
 
 校验失败为 10000，监控数据源不可用为 10006，其他异常沿用通用错误码。无模拟数据回退。
 

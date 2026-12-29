@@ -21,7 +21,7 @@
 
 ## 2. 识别埋点类型
 
-查询时对环境、节点类型、任务类型、事件阶段、执行结果、失败类型和缓存结果等枚举先去除首尾空格，再按大写值匹配、去重和统计。例如 ` hit ` 计为 `HIT`，` finish ` 计为 `FINISH`。该规则不改变子任务键、调用 ID、模块编码和错误码的匹配规则。
+查询时对环境、节点类型、任务类型、事件阶段、执行结果、失败类型（结果分布的已入库分类名称除外）和缓存结果等枚举先去除首尾空格，再按大写值匹配、去重和统计。例如 ` hit ` 计为 `HIT`，` finish ` 计为 `FINISH`。该规则不改变子任务键、调用 ID、模块编码和错误码的匹配规则。
 
 ### 正式与调试
 
@@ -84,7 +84,7 @@
 | `started_at` | 实际开始 | 同一次执行的开始 |
 | `tokens` | 输入 Token | 输出 Token |
 | `elapsed_millis` | 空 | 节点自身耗时 |
-| `outcome`、`failure_kind`、`error_code` | 未填 | 结果及适用的失败信息 |
+| `outcome`、`failure_kind`、`error_code`、`error_message` | 未填 | 结果及适用的失败信息 |
 | `cache_result` | 空 | 末节点 outputData.cacheHit 为 `true` 写 HIT，为 `false` 写 MISS，缺失、NULL 和其他值写空字符串 |
 
 事件表按事件 ID 稳定分片，查询使用 FINAL 去重。业务重试和重复投递须分开处理。
@@ -104,7 +104,7 @@
 
 公司脚本通过 `api_workflow.workflow_type` 识别业务类型，没有独立的 `isEntry` 字段。如果多个 PLAN 调用均明确返回 cacheHit，它们都会成为入口候选。查询优先选择父调用为空的 LIST、终态带报告缓存标记 HIT/MISS 的 PLAN。多个候选取最后结束的调用，缺失标志时回退到最后结束的同类工作流。入口标记不完整时，异步内部调用可能被误选，联调时需核对。
 
-结果按 SUCCESS、FAILURE、EMPTY、SKIPPED、CANCELLED 统计，每个子任务只计一次。失败原因优先用 `failure_kind`，其次用 `error_code`，均缺失时展示“未记录原因”。
+结果按 SUCCESS、FAILURE、EMPTY、SKIPPED、CANCELLED 统计，每个子任务只计一次。「结果分布」仅对 FAILURE 分组。入库前将分类名称写入最终入口工作流 FINISH 的 `failure_kind`，汇总时去除首尾空白并保留大小写，缺失或空白统一归入“未分类”。非空历史值（包括 BUSINESS）原样分组。汇总不读取规则、不匹配错误信息、不回退到错误码。规则变更不影响已入库任务。任务明细仍优先用 `failure_kind`，其次用 `error_code`。
 
 ### Token 与缓存
 
