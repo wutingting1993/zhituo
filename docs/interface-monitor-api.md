@@ -635,17 +635,18 @@ JSON 请求，遵循本文件通用响应信封。业务口径见[技能运行�
 |---|---|---|
 | startTime、endTime | string 必填非空 | yyyy-MM-dd HH:mm:ss.SSS，开始早于结束，最近六个自然月内，结束最晚明日零点 |
 | view | string 必填 | SUMMARY 汇总、SLOW 先按 taskType 筛选，再按有效耗时降序返回最多 8 个子任务、MODULE 按编码汇总全部模块（请求量降序，同量按编码升序）、MAIN 主任务、TASK 单条、ROUND 主任务下的子任务（指定 taskType 时按开始时间升序，否则按工号和轮次排列）、DETAIL 方案模块 |
-| page | integer 必填 | 从 1 开始。MAIN、TASK、ROUND、DETAIL 每页展示 20 条，返回至多 21 条，第 21 条只表示有下一页。其他视角传 1 |
+| page | integer 必填 | 从 1 开始。MAIN、TASK、ROUND、DETAIL 按页返回。其他视角传 1 |
+| pageSize | integer 可选，不可为 null | 默认 10，仅允许 10、20、50、100，非法值返回 10000。分页视角最多返回 pageSize 条，其他视角不分页。MAIN、TASK 总行数分别取相同筛选下 SUMMARY 的 TOTAL.chains、TOTAL.requests |
 | agentId、traceId | string 可空 | 精确匹配专家、链路，ROUND 和 DETAIL 必填非空 |
 | sapId、batchId | string 可空 | 精确匹配工号和批次，DETAIL 必填非空 |
 | bbkId | string 可空 | 省略或 null 不限制分行。一级编号匹配本行及直属下级，二级编号只匹配自身。按编号精确匹配，未匹配返回空数组 |
-| taskType | string 可空 | LIST 或 PLAN，值不区分大小写。慢子任务的“名单”（初筛+精筛）和“方案”（个人方案）分别传 LIST、PLAN，独立查询各自的前 8 条 |
+| taskType | string 可空 | LIST 或 PLAN，值不区分大小写。慢任务的“初筛+精筛”和“个人报告”分别传 LIST、PLAN，独立查询各自的前 8 条 |
 | status | string 可空 | SUCCESS、FAILURE、EMPTY、SKIPPED、CANCELLED，按入口最终结果过滤 |
 
 请求示例
 
 ```json
-{"view":"TASK","page":1,"startTime":"2026-12-17 00:00:00.000","endTime":"2026-12-18 00:00:00.000","bbkId":"110","taskType":"pLaN"}
+{"view":"TASK","page":1,"pageSize":10,"startTime":"2026-12-17 00:00:00.000","endTime":"2026-12-18 00:00:00.000","bbkId":"110","taskType":"pLaN"}
 ```
 
 例如上述北京分行查询也会返回北京城市副中心分行（`bbkId="111"`）和河北雄安分行（`bbkId="112"`）的任务。
@@ -667,7 +668,7 @@ JSON 请求，遵循本文件通用响应信封。业务口径见[技能运行�
 | samples、p90Ms、p95Ms | int64 必返、两个 double 可空 | 有效耗时样本数，SUMMARY、MAIN、MODULE 返回 P90 和 P95 毫秒，无样本时分位数为空 |
 | elapsedMs | double 可空 | TASK、ROUND、SLOW 返回子任务耗时（毫秒），DETAIL 返回模块自身耗时（毫秒），缺失时为空 |
 
-按 `traceId + agentId + batchId` 唯一归属子任务。工号、分行和最终结果优先取自入口工作流（名单无父调用，方案终态有报告缓存标志），缺少入口标志时取最后结束的同类型工作流。名单和方案使用不同批次，方案与其模块共用批次。查询窗口内整批工作流、模块、服务、批量 HTTP 请求、接口执行及下游请求均参与计时，非工作流可缺少 task_type 和工号。缺少 agentId 的事件一律排除，不从工作流或查询参数补齐。started 取最早开始，ended 取最晚 FINISH，elapsedMs = ended − started，并行时间只计算一次。没有结束时间时耗时为空。慢子任务排名、子任务耗时分位数及趋势使用同一口径。模块明细仍取模块自身时间。
+按 `traceId + agentId + batchId` 唯一归属子任务。工号、分行和最终结果优先取自入口工作流（名单无父调用，方案终态有报告缓存标志），缺少入口标志时取最后结束的同类型工作流。名单和方案使用不同批次，方案与其模块共用批次。查询窗口内整批工作流、模块、服务、批量 HTTP 请求、接口执行及下游请求均参与计时，非工作流可缺少 task_type 和工号。缺少 agentId 的事件一律排除，不从工作流或查询参数补齐。started 取最早开始，ended 取最晚 FINISH，elapsedMs = ended − started，并行时间只计算一次。没有结束时间时耗时为空。慢任务排名、子任务耗时分位数及趋势使用同一口径。模块明细仍取模块自身时间。
 
 例如方案工作流从 09:00:00 到 09:00:20，模块从 09:00:02 到 09:00:18，三个字段均匹配的异步服务到 09:00:23 结束，批量 HTTP 请求到 09:00:25 结束。另有同链路同批次但专家不同或缺失的请求到 09:00:30 结束，仍只计方案耗时 25000 毫秒，模块明细为 16000 毫秒。
 

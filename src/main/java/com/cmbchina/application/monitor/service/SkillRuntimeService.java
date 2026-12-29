@@ -16,6 +16,7 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.time.format.ResolverStyle;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -69,6 +70,9 @@ public class SkillRuntimeService implements SkillRuntimeApplicationService {
     }
 
     private void validateScope(SkillRuntimeRequest request) {
+        if (!Arrays.asList(10, 20, 50, 100).contains(request.getPageSize())) {
+            throw new BusinessException(ResponseEnum.VALIDATION_ERROR.getCode(), "每页条数仅支持 10、20、50、100", null);
+        }
         boolean detail = "DETAIL".equals(request.getView());
         if ((detail || "ROUND".equals(request.getView()))
                 && (!StringUtils.hasText(request.getAgentId()) || !StringUtils.hasText(request.getTraceId()))) {
@@ -83,7 +87,7 @@ public class SkillRuntimeService implements SkillRuntimeApplicationService {
         return RuntimeFilter.builder().startTime(request.getStartTime()).endTime(request.getEndTime()).view(request.getView())
                 .eventsUntil(TIME.format(end.plusMinutes(finishWindowMinutes))).agentId(request.getAgentId()).traceId(request.getTraceId())
                 .batchId(request.getBatchId()).sapId(request.getSapId()).bbkIds(BbkUtil.branchIds(request.getBbkId())).taskType(request.getTaskType())
-                .status(request.getStatus()).offset((request.getPage() - 1L) * 20).build();
+                .status(request.getStatus()).pageSize(request.getPageSize()).offset((request.getPage() - 1L) * request.getPageSize()).build();
     }
 
     private SkillRuntimeRow row(RuntimeAggregate item, NamedId name) {

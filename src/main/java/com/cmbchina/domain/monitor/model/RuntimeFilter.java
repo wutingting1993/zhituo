@@ -21,4 +21,5 @@ public class RuntimeFilter {
     private String taskType;
     private String status;
     private long offset;
+    private int pageSize;
 }

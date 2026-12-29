@@ -30,4 +30,6 @@ public class SkillRuntimeRequest {
     @NotNull
     @Min(1)
     private Integer page;
+    @NotNull
+    private Integer pageSize = 10;
 }

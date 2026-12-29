@@ -131,7 +131,7 @@
                     </if>
                 FROM (<include refid="tasks"/>) ARRAY JOIN records AS rec
                 GROUP BY rec.1
-                <if test="runtimeView == 'DETAIL'">,trace_id,agent_id,sap_id,batch_id,rec.3 ORDER BY started,attempt,category LIMIT #{offset},21</if>
+                <if test="runtimeView == 'DETAIL'">,trace_id,agent_id,sap_id,batch_id,rec.3 ORDER BY started,attempt,category LIMIT #{offset},#{pageSize}</if>
                 <if test="runtimeView == 'MODULE'">ORDER BY modules DESC,category</if>
             </when>
             <when test="runtimeView == 'MAIN'">
@@ -140,7 +140,7 @@
                     toString(min(req)) AS started,toString(max(done)) AS ended,
                     <include refid="metrics"/>
                 FROM (<include refid="tasks"/>) AS tasks GROUP BY trace_id,agent_id
-                ORDER BY started DESC,trace_id,agent_id LIMIT #{offset},21
+                ORDER BY started DESC,trace_id,agent_id LIMIT #{offset},#{pageSize}
             </when>
             <otherwise>
                 SELECT trace_id,agent_id,sap_id,batch_id,branch_id AS bbk_id,kind AS task_type,
@@ -156,7 +156,7 @@
                     <otherwise>ORDER BY req DESC</otherwise>
                 </choose>
                 ,trace_id,agent_id,sap_id,batch_id
-                <choose><when test="runtimeView == 'SLOW'">LIMIT 8</when><otherwise>LIMIT #{offset},21</otherwise></choose>
+                <choose><when test="runtimeView == 'SLOW'">LIMIT 8</when><otherwise>LIMIT #{offset},#{pageSize}</otherwise></choose>
             </otherwise>
         </choose>
     </select>
