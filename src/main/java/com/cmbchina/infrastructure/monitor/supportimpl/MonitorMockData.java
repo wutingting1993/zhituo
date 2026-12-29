@@ -101,15 +101,13 @@ public class MonitorMockData implements MonitorDataSupport {
         return null;
     }
 
-    /** 模拟标识只映射本地样例名称，无需在业务库写入虚拟专家。 */
+    /** 模拟配置接口名称。 */
     @Override
-    public Map<String, NamedId> names(String group, Set<String> ids) {
+    public Map<String, NamedId> interfaceNames(Set<String> ids) {
         Map<String, NamedId> names = Maps.newHashMap();
         for (Traffic traffic : TRAFFIC) {
-            if (INTERFACE.equals(group)) {
+            if (ids.contains(traffic.interfaceId)) {
                 names.put(traffic.interfaceId, new NamedId(traffic.interfaceId, traffic.interfaceName));
-            } else if (EXPERT.equals(group) && !traffic.agentId.isEmpty()) {
-                names.put(traffic.agentId, new NamedId(traffic.agentId, traffic.agentName));
             }
         }
         return names;

@@ -12,7 +12,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/** 读取阶段事件，以及配置库中的专家和接口名称。 */
+/** 读取阶段事件，以及配置库中的接口名称。 */
 public interface MonitorTraceSupport {
     long countStarts(Query query);
 
@@ -30,13 +30,9 @@ public interface MonitorTraceSupport {
 
     List<Payload> findPayloads(PayloadQuery query);
 
-    List<String> findExpertIds(String term);
-
     List<String> findInterfaceIds(String term);
 
-    List<NamedId> findSuggestions(String kind, String term);
-
-    Map<String, NamedId> findExperts(Set<String> ids);
+    List<NamedId> findInterfaceSuggestions(String term);
 
     Map<String, NamedId> findInterfaces(Set<String> ids);
 

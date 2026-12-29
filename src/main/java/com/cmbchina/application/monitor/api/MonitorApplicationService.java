@@ -2,11 +2,16 @@ package com.cmbchina.application.monitor.api;
 
 import com.cmbchina.application.monitor.api.dto.MonitorQuery;
 import com.cmbchina.application.monitor.api.dto.MonitorBatchResponse;
+import com.cmbchina.application.monitor.api.dto.ExpertCatalogItem;
 import com.cmbchina.application.monitor.api.dto.MonitorRefresh;
 import com.cmbchina.application.monitor.api.dto.MonitorQueryResponse;
+import java.util.List;
 
 /** 配置接口监控的用例入口。 */
 public interface MonitorApplicationService {
+
+    /** 查询全部业务专家，供页面检索下拉复用。 */
+    List<ExpertCatalogItem> expertCatalog();
 
     /** 查询全局总览。 */
     MonitorQueryResponse overview(MonitorQuery request);

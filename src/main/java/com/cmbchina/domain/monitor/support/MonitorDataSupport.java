@@ -26,8 +26,8 @@ public interface MonitorDataSupport {
     /** 调用离线统计更新接口。 */
     void refresh(MonitorRefreshCommand request);
 
-    /** 查询当前维度的名称。 */
-    Map<String, NamedId> names(String group, Set<String> ids);
+    /** 查询配置接口名称。 */
+    Map<String, NamedId> interfaceNames(Set<String> ids);
 
     /** 查询接口当前已发布版本的缓存开关，未关联配置时返回空。 */
     Boolean cacheEnabled(String interfaceId);

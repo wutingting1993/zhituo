@@ -23,4 +23,5 @@ app:
     clickhouse-jdbc-url: ${CLICKHOUSE_JDBC_URL:}
     clickhouse-user: ${CLICKHOUSE_USER:default}
     clickhouse-password: ${CLICKHOUSE_PASSWORD:}
+    expert-service-base-url: ${EXPERT_SERVICE_BASE_URL:}
     trace-finish-window-minutes: ${TRACE_FINISH_WINDOW_MINUTES:10}

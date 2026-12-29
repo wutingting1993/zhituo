@@ -3,10 +3,11 @@ package com.cmbchina.application.monitor.service;
 import com.cmbchina.application.monitor.api.SkillRuntimeApplicationService;
 import com.cmbchina.application.monitor.api.dto.SkillRuntimeRequest;
 import com.cmbchina.application.monitor.api.dto.SkillRuntimeRow;
+import com.cmbchina.domain.monitor.model.ExpertDirectory;
 import com.cmbchina.domain.monitor.model.RuntimeAggregate;
 import com.cmbchina.domain.monitor.model.RuntimeFilter;
 import com.cmbchina.domain.monitor.model.MonitorTrace.NamedId;
-import com.cmbchina.domain.monitor.support.MonitorTraceSupport;
+import com.cmbchina.domain.monitor.support.ExpertDirectorySupport;
 import com.cmbchina.domain.monitor.support.SkillRuntimeSupport;
 import com.cmbchina.infrastructure.common.ResponseEnum;
 import com.cmbchina.infrastructure.common.exception.BusinessException;
@@ -15,10 +16,10 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.time.format.ResolverStyle;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.Collections;
 import java.util.stream.Collectors;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -32,8 +33,8 @@ public class SkillRuntimeService implements SkillRuntimeApplicationService {
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm:ss.SSS").withResolverStyle(ResolverStyle.STRICT);
     @Autowired(required = false)
     private SkillRuntimeSupport support;
-    @Autowired(required = false)
-    private MonitorTraceSupport names;
+    @Autowired
+    private ExpertDirectorySupport expertDirectory;
     @Value("${app.monitor.trace-finish-window-minutes}")
     private long finishWindowMinutes;
 
@@ -45,9 +46,10 @@ public class SkillRuntimeService implements SkillRuntimeApplicationService {
             throw new BusinessException(ResponseEnum.MONITOR_UPSTREAM_ERROR);
         }
         try {
-            List<RuntimeAggregate> rows = support.query(filter(request, end));
+            ExpertDirectory directory = expertDirectory.load();
+            List<RuntimeAggregate> rows = support.query(filter(request, end, directory));
             Set<String> ids = rows.stream().map(RuntimeAggregate::getAgentId).filter(id -> id != null && !id.isEmpty()).collect(Collectors.toSet());
-            Map<String, NamedId> labels = ids.isEmpty() ? Collections.emptyMap() : names.findExperts(ids);
+            Map<String, NamedId> labels = directory.find(ids);
             return rows.stream().map(item -> row(item, labels.get(item.getAgentId()))).collect(Collectors.toList());
         } catch (DataAccessException error) {
             throw new BusinessException(ResponseEnum.MONITOR_UPSTREAM_ERROR, error);
@@ -68,6 +70,9 @@ public class SkillRuntimeService implements SkillRuntimeApplicationService {
     }
 
     private void validateScope(SkillRuntimeRequest request) {
+        if (!Arrays.asList(10, 20, 50, 100).contains(request.getPageSize())) {
+            throw new BusinessException(ResponseEnum.VALIDATION_ERROR.getCode(), "每页条数仅支持 10、20、50、100", null);
+        }
         boolean detail = "DETAIL".equals(request.getView());
         if ((detail || "ROUND".equals(request.getView()))
                 && (!StringUtils.hasText(request.getAgentId()) || !StringUtils.hasText(request.getTraceId()))) {
@@ -78,11 +83,12 @@ public class SkillRuntimeService implements SkillRuntimeApplicationService {
         }
     }
 
-    private RuntimeFilter filter(SkillRuntimeRequest request, LocalDateTime end) {
+    private RuntimeFilter filter(SkillRuntimeRequest request, LocalDateTime end, ExpertDirectory directory) {
         return RuntimeFilter.builder().startTime(request.getStartTime()).endTime(request.getEndTime()).view(request.getView())
-                .eventsUntil(TIME.format(end.plusMinutes(finishWindowMinutes))).agentId(request.getAgentId()).traceId(request.getTraceId())
-                .batchId(request.getBatchId()).sapId(request.getSapId()).bbkId(request.getBbkId()).taskType(request.getTaskType())
-                .status(request.getStatus()).offset((request.getPage() - 1L) * 20).build();
+                .catalogIds(directory.getNames().keySet()).eventsUntil(TIME.format(end.plusMinutes(finishWindowMinutes)))
+                .agentId(request.getAgentId()).traceId(request.getTraceId()).batchId(request.getBatchId()).sapId(request.getSapId())
+                .bbkIds(BbkUtil.branchIds(request.getBbkId())).taskType(request.getTaskType()).status(request.getStatus())
+                .pageSize(request.getPageSize()).offset((request.getPage() - 1L) * request.getPageSize()).build();
     }
 
     private SkillRuntimeRow row(RuntimeAggregate item, NamedId name) {
@@ -93,6 +99,8 @@ public class SkillRuntimeService implements SkillRuntimeApplicationService {
                 .ended(item.getEnded()).reason(item.getReason()).chains(item.getChains()).managers(item.getManagers()).branches(item.getBranches())
                 .requests(item.getRequests()).lists(item.getLists()).plans(item.getPlans()).hits(item.getHits()).modules(item.getModules())
                 .moduleHits(item.getModuleHits()).inputTokens(item.getInputTokens()).outputTokens(item.getOutputTokens()).samples(item.getSamples())
-                .tokenSamples(item.getTokenSamples()).elapsedMs(item.getElapsedMs()).p90Ms(item.getP90Ms()).p95Ms(item.getP95Ms()).build();
+                .tokenSamples(item.getTokenSamples()).tokenCoveredRuns(item.getTokenCoveredRuns()).avgMs(item.getAvgMs())
+                .elapsedMs(item.getElapsedMs()).p90Ms(item.getP90Ms()).p95Ms(item.getP95Ms()).listP90Ms(item.getListP90Ms())
+                .listP95Ms(item.getListP95Ms()).planP90Ms(item.getPlanP90Ms()).planP95Ms(item.getPlanP95Ms()).build();
     }
 }

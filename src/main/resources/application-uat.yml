@@ -1,0 +1,3 @@
+app:
+  monitor:
+    expert-service-base-url: https://business-configuration.paasuat.cmbchina.cn

@@ -31,7 +31,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Component;
 
-/** 读取 ClickHouse 离线统计，并从合并后的业务库补齐名称。 */
+/** 读取 ClickHouse 离线统计，并从合并后的业务库补齐接口名称。 */
 @Component
 @ConditionalOnProperty(name = "app.monitor.mock-enabled", havingValue = "false", matchIfMissing = true)
 public class MonitorDataSupportImpl implements MonitorDataSupport {
@@ -178,9 +178,9 @@ public class MonitorDataSupportImpl implements MonitorDataSupport {
         return nameMapper.findCacheEnabled(interfaceId);
     }
 
-    /** 从当前数据源批量读取名称。 */
+    /** 从当前数据源批量读取配置接口名称。 */
     @Override
-    public Map<String, NamedId> names(String group, Set<String> ids) {
-        return nameMapper.findNames("interface".equals(group), ids);
+    public Map<String, NamedId> interfaceNames(Set<String> ids) {
+        return nameMapper.findInterfaceNames(ids);
     }
 }

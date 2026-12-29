@@ -35,7 +35,13 @@ public class SkillRuntimeRow {
     private long outputTokens;
     private long samples;
     private long tokenSamples;
+    private Long tokenCoveredRuns;
     private Double elapsedMs;
+    private Double avgMs;
     private Double p90Ms;
     private Double p95Ms;
+    private Double listP90Ms;
+    private Double listP95Ms;
+    private Double planP90Ms;
+    private Double planP95Ms;
 }

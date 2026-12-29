@@ -1,9 +1,21 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.cmbchina.infrastructure.monitor.dao.mapper.SkillRuntimeMapper">
+    <select id="matches" resultType="boolean">
+        SELECT match(#{sample}, #{expression})
+    </select>
     <sql id="period">
         <include refid="com.cmbchina.infrastructure.monitor.dao.mapper.ChainStatisticsMapper.period"/>
         AND notEmpty(trimBoth(agent_id))
+        <if test="runtimeView == 'SLOW'">
+            <choose>
+                <when test="catalogIds.isEmpty()">AND 0</when>
+                <otherwise>
+                    AND agent_id IN
+                    <foreach collection="catalogIds" item="catalogId" open="(" separator="," close=")">#{catalogId}</foreach>
+                </otherwise>
+            </choose>
+        </if>
         <if test="agentId != null">AND agent_id=#{agentId}</if>
         <if test="traceId != null">AND trace_id=#{traceId}</if>
         <if test="batchId != null">AND batch_id=#{batchId}</if>
@@ -11,14 +23,18 @@
     <!-- 每次模块执行有独立的 attempt_id，同一模块的多次调用分别计数。 -->
     <sql id="calls">
         WITH upper(trimBoth(toString(event_phase))) AS workflow_phase,
-            upper(trimBoth(toString(failure_kind))) AS failure_type
+            trimBoth(ifNull(toString(failure_kind),'')) AS failure_type
         SELECT trace_id, agent_id, sap_id, batch_id, attempt_id, node_id, upper(trimBoth(task_type)) AS typ,
             argMax(nullIf(node_name,''),workflow_phase='FINISH') AS title, any(bbk_id) AS branch,
             any(parent_attempt_id) AS parent_id,
             min(started_at) AS began, maxIf(toNullable(occurred_at), workflow_phase='FINISH') AS stopped,
             argMaxIf(upper(trimBoth(toString(outcome))), tuple(occurred_at,event_id), workflow_phase='FINISH') AS result,
             argMaxIf(upper(trimBoth(toString(cache_result))), tuple(occurred_at,event_id), workflow_phase='FINISH') AS cache_state,
-            argMaxIf(if(empty(failure_type), ifNull(error_code,''), failure_type),
+            argMaxIf(
+                <choose>
+                    <when test="runtimeView == 'SUMMARY'">if(empty(failure_type), '未分类', failure_type),</when>
+                    <otherwise>if(empty(failure_type), ifNull(error_code,''), upper(failure_type)),</otherwise>
+                </choose>
                 tuple(occurred_at,event_id), workflow_phase='FINISH') AS failure,
             sumIf(ifNull(tokens,0),workflow_phase='START') AS tin,
             sumIf(ifNull(tokens,0),workflow_phase='FINISH') AS tout,
@@ -55,6 +71,10 @@
         SELECT trace_id, agent_id, manager AS sap_id, batch_id, kind, branch_id, entry_id, parent_id_final, final_status,
             error_type, req, done, report_hit, mod_count, mod_hits, consumed_in, consumed_out, covered,
             toUnixTimestamp64Milli(done) - toUnixTimestamp64Milli(req) AS ms
+            <if test="runtimeView == 'SUMMARY'">
+                ,max(covered) OVER (PARTITION BY trace_id,agent_id,manager,
+                    if(kind='LIST',entry_id,parent_id_final)) AS run_coverage
+            </if>
             <if test="runtimeView == 'MODULE' or runtimeView == 'DETAIL'">, records</if>
         FROM (
             <!-- 方案入口有跨批父调用，只有入口 PLAN 的终态携带报告缓存标记。 -->
@@ -83,7 +103,10 @@
             HAVING max(has_debug)=0 AND countIf(root)>0 AND minIf(began,root) >= toDateTime64(#{startTime},3,'Asia/Shanghai')
                 AND minIf(began,root) &lt; toDateTime64(#{endTime},3,'Asia/Shanghai')
                 <if test="sapId != null">AND manager=#{sapId}</if>
-                <if test="bbkId != null">AND branch_id=#{bbkId}</if>
+                <if test="!bbkIds.isEmpty()">
+                    AND branch_id IN
+                    <foreach collection="bbkIds" item="branchId" open="(" separator="," close=")">#{branchId}</foreach>
+                </if>
                 <if test="taskType != null">AND kind=upper(trimBoth(#{taskType}))</if>
                 <if test="status != null">AND final_status=upper(trimBoth(#{status}))</if>
         )
@@ -91,15 +114,18 @@
     <sql id="metrics">
         count() AS requests, countIf(kind='LIST') AS lists, countIf(kind='PLAN') AS plans,
         sum(report_hit) AS hits, sum(mod_count) AS modules, sum(mod_hits) AS module_hits,
-        sum(consumed_in) AS input_tokens, sum(consumed_out) AS output_tokens, countIf(covered>0) AS token_samples,
-        count(ms) AS samples, if(count(ms)>0,toFloat64(quantileTDigest(0.90)(ms)),NULL) AS p90_ms,
-        if(count(ms)>0,toFloat64(quantileTDigest(0.95)(ms)),NULL) AS p95_ms
+        sum(consumed_in) AS input_tokens, sum(consumed_out) AS output_tokens, countIf(covered>0) AS token_samples
     </sql>
     <select id="query" resultType="com.cmbchina.domain.monitor.model.RuntimeAggregate">
         <bind name="runtimeView" value="view.trim().toUpperCase(@java.util.Locale@ROOT)"/>
         <choose>
             <when test="runtimeView == 'SUMMARY'">
-                SELECT dim.1 AS category, dim.2 AS label, dim.3 AS reason, uniqExactIf(tuple(trace_id,agent_id),dim.1='TOTAL') AS chains, <include refid="metrics"/>
+                SELECT dim.1 AS category, dim.2 AS label, dim.3 AS reason, uniqExactIf(tuple(trace_id,agent_id),dim.1='TOTAL') AS chains,
+                    if(dim.1='TOTAL',countIf(kind='LIST' AND run_coverage>0),NULL) AS token_covered_runs,
+                    count(ms) AS samples,
+                    if(count(ms)>0,toFloat64(quantileTDigest(0.90)(ms)),NULL) AS p90_ms,
+                    if(count(ms)>0,toFloat64(quantileTDigest(0.95)(ms)),NULL) AS p95_ms,
+                    <include refid="metrics"/>
                 FROM (<include refid="tasks"/>)
                 ARRAY JOIN [('TOTAL','',''),('TYPE',kind,''),
                     ('STATUS',final_status,if(final_status='FAILURE',error_type,'')),
@@ -107,10 +133,16 @@
                 GROUP BY dim ORDER BY category,label
             </when>
             <when test="runtimeView == 'MODULE' or runtimeView == 'DETAIL'">
+                <if test="runtimeView == 'MODULE'">
+                    WITH argMaxIf(tuple(t.trace_id,t.batch_id),
+                        tuple(toUnixTimestamp64Milli(rec.5) - toUnixTimestamp64Milli(rec.4),rec.4,t.trace_id,t.batch_id),
+                        rec.5 &gt;= rec.4) AS slowest
+                </if>
                 SELECT rec.1 AS category, any(rec.2) AS label, count() AS modules, sum(rec.6) AS module_hits,
                     sum(rec.7) AS input_tokens,sum(rec.8) AS output_tokens, countIf(rec.9>0) AS token_samples,
                     count(rec.5) AS samples
                     <if test="runtimeView == 'MODULE'">
+                    ,agent_id,nullIf(slowest.1,'') AS trace_id,nullIf(slowest.2,'') AS batch_id
                     ,if(count(rec.5)>0,toFloat64(quantileTDigest(0.90)(toUnixTimestamp64Milli(rec.5) - toUnixTimestamp64Milli(rec.4))),NULL) AS p90_ms
                     ,if(count(rec.5)>0,toFloat64(quantileTDigest(0.95)(toUnixTimestamp64Milli(rec.5) - toUnixTimestamp64Milli(rec.4))),NULL) AS p95_ms
                     </if>
@@ -119,34 +151,63 @@
                     ,trace_id,agent_id,sap_id,batch_id,rec.3 AS attempt, toString(min(rec.4)) AS started,
                     toString(max(rec.5)) AS ended, any(rec.10) AS status
                     </if>
-                FROM (<include refid="tasks"/>) ARRAY JOIN records AS rec
+                FROM (<include refid="tasks"/>) AS t ARRAY JOIN records AS rec
                 GROUP BY rec.1
-                <if test="runtimeView == 'DETAIL'">,trace_id,agent_id,sap_id,batch_id,rec.3 ORDER BY started,attempt,category LIMIT #{offset},21</if>
-                <if test="runtimeView == 'MODULE'">ORDER BY modules DESC,category</if>
+                <if test="runtimeView == 'DETAIL'">,trace_id,agent_id,sap_id,batch_id,rec.3 ORDER BY started,attempt,category LIMIT #{offset},#{pageSize}</if>
+                <if test="runtimeView == 'MODULE'">,agent_id ORDER BY modules DESC,agent_id,category</if>
             </when>
             <when test="runtimeView == 'MAIN'">
                 SELECT trace_id,agent_id,uniqExact(tasks.sap_id) AS managers,uniqExact(ifNull(branch_id,'')) AS branches,
                     if(managers=1,any(tasks.sap_id),NULL) AS sap_id,if(branches=1,any(branch_id),NULL) AS bbk_id,
                     toString(min(req)) AS started,toString(max(done)) AS ended,
+                    if(countIf(kind='LIST' AND isNotNull(ms))>0,
+                        toFloat64(quantileTDigestIf(0.90)(assumeNotNull(ms),kind='LIST' AND isNotNull(ms))),NULL) AS list_p90_ms,
+                    if(countIf(kind='LIST' AND isNotNull(ms))>0,
+                        toFloat64(quantileTDigestIf(0.95)(assumeNotNull(ms),kind='LIST' AND isNotNull(ms))),NULL) AS list_p95_ms,
+                    if(countIf(kind='PLAN' AND isNotNull(ms))>0,
+                        toFloat64(quantileTDigestIf(0.90)(assumeNotNull(ms),kind='PLAN' AND isNotNull(ms))),NULL) AS plan_p90_ms,
+                    if(countIf(kind='PLAN' AND isNotNull(ms))>0,
+                        toFloat64(quantileTDigestIf(0.95)(assumeNotNull(ms),kind='PLAN' AND isNotNull(ms))),NULL) AS plan_p95_ms,
                     <include refid="metrics"/>
                 FROM (<include refid="tasks"/>) AS tasks GROUP BY trace_id,agent_id
-                ORDER BY started DESC,trace_id,agent_id LIMIT #{offset},21
+                ORDER BY started DESC,trace_id,agent_id LIMIT #{offset},#{pageSize}
             </when>
             <otherwise>
+                <if test="runtimeView == 'SLOW'">
+                    SELECT trace_id,agent_id,sap_id,batch_id,bbk_id,task_type,status,reason,attempt,parent,
+                        started,ended,elapsed_ms,hits,modules,module_hits,input_tokens,output_tokens,token_samples,
+                        requests,avg_ms,p95_ms
+                    FROM (
+                        SELECT trace_id,agent_id,sap_id,batch_id,bbk_id,task_type,status,reason,attempt,parent,
+                            started,ended,elapsed_ms,hits,modules,module_hits,input_tokens,output_tokens,token_samples,
+                            requests,avg_ms,p95_ms,dense_rank() OVER (ORDER BY peak DESC,agent_id) AS expert_rank
+                        FROM (
+                </if>
                 SELECT trace_id,agent_id,sap_id,batch_id,branch_id AS bbk_id,kind AS task_type,
                     final_status AS status,error_type AS reason,entry_id AS attempt,parent_id_final AS parent,
                     toString(req) AS started,toString(done) AS ended,toFloat64(ms) AS elapsed_ms,
                     report_hit AS hits,mod_count AS modules,mod_hits AS module_hits,
                     consumed_in AS input_tokens, consumed_out AS output_tokens, covered>0 AS token_samples
+                <if test="runtimeView == 'SLOW'">
+                    ,max(ms) OVER expert AS peak,count() OVER expert AS requests,
+                    avg(ms) OVER expert AS avg_ms,quantileTDigest(0.95)(ms) OVER expert AS p95_ms
+                </if>
                 FROM (<include refid="tasks"/>)
                 <choose>
                     <when test="runtimeView == 'ROUND' and taskType != null">ORDER BY req</when>
                     <when test="runtimeView == 'ROUND'">ORDER BY sap_id,if(kind='LIST',entry_id,parent_id_final),kind,req</when>
-                    <when test="runtimeView == 'SLOW'">WHERE ms IS NOT NULL ORDER BY ms DESC</when>
+                    <when test="runtimeView == 'SLOW'">WHERE ms IS NOT NULL WINDOW expert AS (PARTITION BY agent_id) ORDER BY ms DESC</when>
                     <otherwise>ORDER BY req DESC</otherwise>
                 </choose>
                 ,trace_id,agent_id,sap_id,batch_id
-                <choose><when test="runtimeView == 'SLOW'">LIMIT 8</when><otherwise>LIMIT #{offset},21</otherwise></choose>
+                <choose>
+                    <when test="runtimeView == 'SLOW'">
+                        LIMIT 5 BY agent_id
+                        ) AS ranked
+                    ) WHERE expert_rank &lt;= 8 ORDER BY expert_rank,elapsed_ms DESC,trace_id,sap_id,batch_id
+                    </when>
+                    <otherwise>LIMIT #{offset},#{pageSize}</otherwise>
+                </choose>
             </otherwise>
         </choose>
     </select>

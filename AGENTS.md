@@ -74,6 +74,33 @@ Strong success criteria let you loop independently. Weak criteria ("make it work
 - ❌ 禁止主动扩展功能、自动追加配套代码（如自动补测试、自动加权限、自动写docker/CI脚本、自动新增其他页面/接口），除非我单独说明。
 - ❌ 禁止无限制连续工具自循环。
 
+## 本地报表后端启动
+
+每次本地启动或重启报表后端时，必须同时保证专家目录 Mock 已启动。先检查 `GET http://127.0.0.1:18082/api/expert-tasks/all`，已有可用 Mock 则复用，否则在独立终端运行下方命令。按 [README 本机启动步骤](README.md#本机接口监控环境启动) 启动后端前，在后端终端执行 `export EXPERT_SERVICE_BASE_URL=http://127.0.0.1:18082`。启动后用空 JSON 对象请求 `POST /zhituo/api/v1/interface-monitor/expert-catalog`，确认业务码为 200 且目录非空。Mock 仅限本地使用。
+
+```bash
+python3 - <<'PY'
+import json
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+class Catalog(BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path != "/api/expert-tasks/all":
+            self.send_error(404)
+            return
+        body = json.dumps({"experts": [
+            {"agentId": agent, "expertName": name, "visibilityStatus": "PUBLISHED"}
+            for agent, name in [("local-expert-1", "本地财富顾问"), ("local-expert-2", "本地规划专家"), ("agent-01", "财富顾问")]
+        ]}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(body)
+
+HTTPServer(("127.0.0.1", 18082), Catalog).serve_forever()
+PY
+```
+
 ## 专项规范（按需读取）
 
 修改前按任务范围读取，范围扩大时补读：
