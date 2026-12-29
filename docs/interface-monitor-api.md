@@ -379,7 +379,7 @@ summary 和 points 的每项均返回下表字段，计数为非负 int64。buck
 | duration | integer | MINUTES 必填 1–1440，HOURS 必填 1–24，缺失、null 或非法返回 10000。其他模式忽略 |
 | startTime、endTime | string | CUSTOM 必填且非空，快捷模式可省略或为 null，`yyyy-MM-dd HH:mm:ss.SSS`，北京时间，左闭右开，开始时间必须早于结束时间，普通模式跨度最多 24 小时。chainMode 为 true 时与链路统计共用最近六个月的日期窗口，结束最晚为明日零点。超出返回 `10000` |
 | traceId、batchId | string | 可选，精确匹配 |
-| bbkIds | string[] | 可选，分行名称或分行编号数组，最多 45 项；名称按内置一级分行映射转换为编号，多值之间为或关系 |
+| bbkIds | string[] | 可选，分行名称或分行编号数组，最多 45 项；名称按机构映射转换为编号，一级分行包含自身及直属下级，二级机构仅匹配自身，多值取并集 |
 | sapId | string | 可选，客户经理 SAP ID，精确匹配 |
 | errorMessage | string | 可选，按已采集的错误信息字面子串匹配，忽略英文大小写 |
 | expert、interface | string | 可选，精确匹配 ID 或包含当前配置名称。配置缺失时可直接查询历史 ID |
@@ -400,6 +400,8 @@ summary 和 points 的每项均返回下表字段，计数为非负 int64。buck
 
 批量耗时按同一 `traceId + batchId` 从链路入口开始统计，截止到入口时间加配置的终态窗口（不含截止时刻）。仅累计上述接口引擎批量入口中 `latency_scope=HTTP` 且耗时非空的 FINISH。同一 `attempt_id` 按发生时间、事件 ID 取首个有效值，无调用标识的历史终态逐条累加。并行调用仍累加。
 
+例如传入 `{"chainMode":true,"startTime":"2026-12-29 10:09:00.000","endTime":"2026-12-29 10:15:00.000","bbkIds":["755"]}`，匹配的惠州分行记录返回 `"start":{"bbkId":"752","bbkName":"惠州分行"}`（节选）。
+
 组合查询示例 `{"chainMode":true,"startTime":"2026-12-15 16:54:00.000","endTime":"2026-12-15 16:56:00.000","minBatchElapsedSeconds":4,"minElapsedSeconds":12}`。响应项片段为 `{"batchElapsedMillis":4850,"timeRange":{"startedAt":"2026-12-15 16:54:57.000","endedAt":"2026-12-15 16:55:09.000","elapsedMillis":12000}}`。批量耗时下限改为 5 时该项不再匹配。
 
 查询至少 12 秒的链路示例 `{"chainMode":true,"startTime":"2026-12-15 16:54:00.000","endTime":"2026-12-15 16:56:00.000","minElapsedSeconds":12}`。响应结构不变，命中项片段为 `{"timeRange":{"startedAt":"2026-12-15 16:54:57.000","endedAt":"2026-12-15 16:55:09.000","elapsedMillis":12000}}`。下限改为 13 时该项不再匹配。
@@ -414,7 +416,7 @@ summary 和 points 的每项均返回下表字段，计数为非负 int64。buck
 
 成功响应的 data 含数组 `items`、筛选后的整数总条数 `total` 及实际返回的整数页码 `pageNumber`，三者均非空。每项为批次对象，含 `start`、可空的 `finish`、可空的 `timeRange`、可空的 `expert`、去重的 `interfaces` 和 `cacheStatuses` 数组，以及可空的字符串 `matchedEventId` 和 `errorMessage`。`expert` 和 `interfaces[]` 名称对象的 `id`、`name` 均为字符串，缺少配置名称时 `name` 使用 ID。可空字符串 `ownerName`、`ownerId` 的取值同统计列表，例如 `{"id":"local-expert-1","name":"财富顾问","ownerName":"示例人员","ownerId":"local-user-1"}`。无终态时 finish 为 null，历史采集口径的 finish.elapsedMillis 为 null。`cacheStatuses` 最多返回一个汇总状态和一个读取异常标记，未查询缓存时返回空数组。例如，一个接口命中且另一个读取异常时返回 `["ALL_HIT","READ_ERROR"]`。
 
-`start.bbkId` 为原始分行编号，`start.bbkName` 为内置映射得到的中文分行名，`start.sapId` 为客户经理 SAP ID；三者均可为空，详情 `events[]` 同样返回这三个字段。
+`start.bbkId` 为原始分行编号，`start.bbkName` 为实际机构的中文名称（二级机构保留自身名称），`start.sapId` 为客户经理 SAP ID；三者均可为空，详情 `events[]` 同样返回这三个字段。
 
 链路模式的 `start.dataType` 为必返非空字符串。读取窗口内同一 `traceId + batchId` 任一事件的 `source` 为 `DEBUG` 时整条链路返回 `DEBUG`，其余返回 `PROD`。PROD 和空值均代表正式。批量 HTTP 事件无该字段，只有 HTTP 事件的链路按正式处理。筛选在计数和分页前执行。请求示例 `{"chainMode":true,"timeMode":"HOURS","duration":1,"dataType":"PROD"}`，响应项片段 `{"start":{"dataType":"PROD","bbkId":"110","bbkName":"北京分行","sapId":"S01"},"expert":{"id":"A01","name":"资产分析"}}`。
 
@@ -594,15 +596,17 @@ JSON 请求，遵循本文件通用响应信封。业务口径见[技能运行�
 | page | integer 必填 | 从 1 开始。MAIN、TASK、ROUND、DETAIL 每页展示 20 条，返回至多 21 条，第 21 条只表示有下一页。其他视角传 1 |
 | agentId、traceId | string 可空 | 精确匹配专家、链路，ROUND 和 DETAIL 必填非空 |
 | sapId、batchId | string 可空 | 精确匹配工号和批次，DETAIL 必填非空 |
-| bbkId | string 可空 | 一级分行编号 |
+| bbkId | string 可空 | 省略或 null 不限制分行。一级编号匹配本行及直属下级，二级编号只匹配自身。按编号精确匹配，未匹配返回空数组 |
 | taskType | string 可空 | LIST 或 PLAN，值不区分大小写。慢子任务的“名单”（初筛+精筛）和“方案”（个人方案）分别传 LIST、PLAN，独立查询各自的前 8 条 |
 | status | string 可空 | SUCCESS、FAILURE、EMPTY、SKIPPED、CANCELLED，按入口最终结果过滤 |
 
 请求示例
 
 ```json
-{"view":"TASK","page":1,"startTime":"2026-12-17 00:00:00.000","endTime":"2026-12-18 00:00:00.000","taskType":"pLaN"}
+{"view":"TASK","page":1,"startTime":"2026-12-17 00:00:00.000","endTime":"2026-12-18 00:00:00.000","bbkId":"110","taskType":"pLaN"}
 ```
+
+例如上述北京分行查询也会返回北京城市副中心分行（`bbkId="111"`）和河北雄安分行（`bbkId="112"`）的任务。
 
 成功时 data 为非空类型数组，无记录返回 []。每个元素如下。未使用的字符串、浮点字段允许为空或省略，未使用的计数为 0。
 
@@ -610,7 +614,7 @@ JSON 请求，遵循本文件通用响应信封。业务口径见[技能运行�
 |---|---|---|
 | category、label | string 可空 | SUMMARY 的分类和值。TOTAL 总计、TYPE 任务类型、STATUS 最终结果（FAILURE 按 reason 拆为多行，其余逐状态统计，占比以当前筛选的 TOTAL.requests 为分母）、TREND_LIST 和 TREND_PLAN 的小时起点。MODULE 和 DETAIL 的 category 为完整 node_id，label 为埋点 node_name。同次执行优先使用 FINISH 的非空名称，其次取 START，汇总时按完整编码分组并取组内一个非空名称 |
 | traceId、agentId、agentName | string 可空 | 主任务及明细的链路、专家编号和存量名称，缺少名称时回退编号 |
-| sapId、batchId、bbkId、bbkName | string 可空 | 工号、子任务批次及入口分行编号、名称 |
+| sapId、batchId、bbkId、bbkName | string 可空 | 工号、子任务批次及入口实际机构编号、名称，二级机构不替换为父行 |
 | taskType、status、reason | string 可空 | 任务类型（统一返回大写）、最终结果、失败分类或错误码。SUMMARY 中仅 STATUS 的 FAILURE 行按最终入口 failure_kind 分组，空值回退到 error_code，两者皆空则 reason 为空串，前端显示未记录原因 |
 | attempt、parent | string 可空 | 子任务入口调用或模块本次独立工作流调用，方案的 parent 对应名单入口调用 |
 | started、ended | string 可空 | 上海时间，毫秒精度。主任务为时间跨度，子任务为整批最早开始和最晚结束，模块为自身起止时间 |

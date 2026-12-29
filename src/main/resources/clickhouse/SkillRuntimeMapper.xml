@@ -83,7 +83,10 @@
             HAVING max(has_debug)=0 AND countIf(root)>0 AND minIf(began,root) >= toDateTime64(#{startTime},3,'Asia/Shanghai')
                 AND minIf(began,root) &lt; toDateTime64(#{endTime},3,'Asia/Shanghai')
                 <if test="sapId != null">AND manager=#{sapId}</if>
-                <if test="bbkId != null">AND branch_id=#{bbkId}</if>
+                <if test="!bbkIds.isEmpty()">
+                    AND branch_id IN
+                    <foreach collection="bbkIds" item="branchId" open="(" separator="," close=")">#{branchId}</foreach>
+                </if>
                 <if test="taskType != null">AND kind=upper(trimBoth(#{taskType}))</if>
                 <if test="status != null">AND final_status=upper(trimBoth(#{status}))</if>
         )

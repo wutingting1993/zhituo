@@ -82,7 +82,7 @@ public class SkillRuntimeService implements SkillRuntimeApplicationService {
     private RuntimeFilter filter(SkillRuntimeRequest request, LocalDateTime end) {
         return RuntimeFilter.builder().startTime(request.getStartTime()).endTime(request.getEndTime()).view(request.getView())
                 .eventsUntil(TIME.format(end.plusMinutes(finishWindowMinutes))).agentId(request.getAgentId()).traceId(request.getTraceId())
-                .batchId(request.getBatchId()).sapId(request.getSapId()).bbkId(request.getBbkId()).taskType(request.getTaskType())
+                .batchId(request.getBatchId()).sapId(request.getSapId()).bbkIds(BbkUtil.branchIds(request.getBbkId())).taskType(request.getTaskType())
                 .status(request.getStatus()).offset((request.getPage() - 1L) * 20).build();
     }
 

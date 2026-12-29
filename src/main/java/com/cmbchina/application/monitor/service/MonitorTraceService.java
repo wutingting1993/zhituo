@@ -454,7 +454,7 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
             String normalized = term(value);
             if (normalized != null) {
                 String id = BbkUtil.getBbkId(normalized);
-                ids.add(id.isEmpty() ? normalized : id);
+                ids.addAll(BbkUtil.branchIds(id.isEmpty() ? normalized : id));
             }
         }
         return ids.isEmpty() ? null : new ArrayList<>(ids);
