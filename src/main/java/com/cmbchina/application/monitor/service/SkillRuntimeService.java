@@ -100,6 +100,7 @@ public class SkillRuntimeService implements SkillRuntimeApplicationService {
                 .requests(item.getRequests()).lists(item.getLists()).plans(item.getPlans()).hits(item.getHits()).modules(item.getModules())
                 .moduleHits(item.getModuleHits()).inputTokens(item.getInputTokens()).outputTokens(item.getOutputTokens()).samples(item.getSamples())
                 .tokenSamples(item.getTokenSamples()).tokenCoveredRuns(item.getTokenCoveredRuns()).avgMs(item.getAvgMs())
-                .elapsedMs(item.getElapsedMs()).p90Ms(item.getP90Ms()).p95Ms(item.getP95Ms()).build();
+                .elapsedMs(item.getElapsedMs()).p90Ms(item.getP90Ms()).p95Ms(item.getP95Ms()).listP90Ms(item.getListP90Ms())
+                .listP95Ms(item.getListP95Ms()).planP90Ms(item.getPlanP90Ms()).planP95Ms(item.getPlanP95Ms()).build();
     }
 }

@@ -114,9 +114,7 @@
     <sql id="metrics">
         count() AS requests, countIf(kind='LIST') AS lists, countIf(kind='PLAN') AS plans,
         sum(report_hit) AS hits, sum(mod_count) AS modules, sum(mod_hits) AS module_hits,
-        sum(consumed_in) AS input_tokens, sum(consumed_out) AS output_tokens, countIf(covered>0) AS token_samples,
-        count(ms) AS samples, if(count(ms)>0,toFloat64(quantileTDigest(0.90)(ms)),NULL) AS p90_ms,
-        if(count(ms)>0,toFloat64(quantileTDigest(0.95)(ms)),NULL) AS p95_ms
+        sum(consumed_in) AS input_tokens, sum(consumed_out) AS output_tokens, countIf(covered>0) AS token_samples
     </sql>
     <select id="query" resultType="com.cmbchina.domain.monitor.model.RuntimeAggregate">
         <bind name="runtimeView" value="view.trim().toUpperCase(@java.util.Locale@ROOT)"/>
@@ -124,6 +122,9 @@
             <when test="runtimeView == 'SUMMARY'">
                 SELECT dim.1 AS category, dim.2 AS label, dim.3 AS reason, uniqExactIf(tuple(trace_id,agent_id),dim.1='TOTAL') AS chains,
                     if(dim.1='TOTAL',countIf(kind='LIST' AND run_coverage>0),NULL) AS token_covered_runs,
+                    count(ms) AS samples,
+                    if(count(ms)>0,toFloat64(quantileTDigest(0.90)(ms)),NULL) AS p90_ms,
+                    if(count(ms)>0,toFloat64(quantileTDigest(0.95)(ms)),NULL) AS p95_ms,
                     <include refid="metrics"/>
                 FROM (<include refid="tasks"/>)
                 ARRAY JOIN [('TOTAL','',''),('TYPE',kind,''),
@@ -159,6 +160,14 @@
                 SELECT trace_id,agent_id,uniqExact(tasks.sap_id) AS managers,uniqExact(ifNull(branch_id,'')) AS branches,
                     if(managers=1,any(tasks.sap_id),NULL) AS sap_id,if(branches=1,any(branch_id),NULL) AS bbk_id,
                     toString(min(req)) AS started,toString(max(done)) AS ended,
+                    if(countIf(kind='LIST' AND isNotNull(ms))>0,
+                        toFloat64(quantileTDigestIf(0.90)(assumeNotNull(ms),kind='LIST' AND isNotNull(ms))),NULL) AS list_p90_ms,
+                    if(countIf(kind='LIST' AND isNotNull(ms))>0,
+                        toFloat64(quantileTDigestIf(0.95)(assumeNotNull(ms),kind='LIST' AND isNotNull(ms))),NULL) AS list_p95_ms,
+                    if(countIf(kind='PLAN' AND isNotNull(ms))>0,
+                        toFloat64(quantileTDigestIf(0.90)(assumeNotNull(ms),kind='PLAN' AND isNotNull(ms))),NULL) AS plan_p90_ms,
+                    if(countIf(kind='PLAN' AND isNotNull(ms))>0,
+                        toFloat64(quantileTDigestIf(0.95)(assumeNotNull(ms),kind='PLAN' AND isNotNull(ms))),NULL) AS plan_p95_ms,
                     <include refid="metrics"/>
                 FROM (<include refid="tasks"/>) AS tasks GROUP BY trace_id,agent_id
                 ORDER BY started DESC,trace_id,agent_id LIMIT #{offset},#{pageSize}
