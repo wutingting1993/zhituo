@@ -1,5 +1,6 @@
 package com.cmbchina.domain.monitor.model;
 
+import com.fasterxml.jackson.annotation.JsonFormat;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -31,7 +32,8 @@ public final class MonitorTrace {
         private String keyword;
         private List<String> statuses;
         private String dataType;
-        private String chainType;
+        @JsonFormat(with = JsonFormat.Feature.ACCEPT_SINGLE_VALUE_AS_ARRAY)
+        private List<String> chainType;
         private BigDecimal minElapsedSeconds;
         private BigDecimal minBatchElapsedSeconds;
         private List<String> cacheStatuses;

@@ -35,7 +35,7 @@
 
 - 技能运行只统计正式子任务。查询时按 `upper(trimBoth(ifNull(source, '')))` 识别环境。`PROD` 和空串按正式处理，`DEBUG` 按调试处理。读取窗口内，同一 `traceId + agentId + batchId` 的任一节点标记 DEBUG，整个子任务从请求量、结果、耗时、Token、缓存、趋势、排行和明细中排除。不能只删除调试节点后保留该子任务。其他专家和其他批次独立判断。
 - 技术链路沿用 `traceId + batchId` 分组。任一节点为 DEBUG，整条链路返回 DEBUG，其余返回 PROD。批量 HTTP 事件表没有 source 字段，不能覆盖其他节点的调试标志。仅有 HTTP 事件时按正式处理。
-- 技术链路的 `chainType` 独立于环境和执行结果。在同一分组的读取窗口内，按 WORKFLOW 的 `task_type` 判断 LIST 和 PLAN 是否存在。仅有其一时返回对应类型，两者都有为 MIXED，两者都没有为 UNKNOWN。MODULE、服务和 HTTP 等节点不决定类型。按类型筛选须在链路聚合后进行，不改变技能子任务的三字段唯一键。
+- 技术链路的 `chainType` 独立于环境和执行结果。在同一分组的读取窗口内，按 WORKFLOW 的 `task_type` 判断 LIST 和 PLAN 是否存在。仅有其一时返回对应类型，两者都有为 MIXED，两者都没有为 UNKNOWN。MODULE、服务和 HTTP 等节点不决定类型。按类型筛选须在链路聚合后进行，多选匹配任一选中类型，未选时不限类型。LIST 和 PLAN 同时选中不自动包含 MIXED。筛选不改变技能子任务的三字段唯一键。
 
 例如，同一技能子任务的 PLAN 为 PROD，服务为空，模块为 DEBUG，该子任务整体排除。若模块也为空，则按正式统计。
 

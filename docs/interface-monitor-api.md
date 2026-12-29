@@ -359,7 +359,7 @@ summary 和 points 的每项均返回下表字段，计数为非负 int64。buck
 
 链路模式下 `data.items[].start.chainType` 为必返非空字符串。对同一 `traceId + batchId` 读取窗口内的 WORKFLOW 事件，将 `task_type` 去除首尾空格并转大写。只出现 LIST 返回 `LIST`（名单），只出现 PLAN 返回 `PLAN`（方案），两者都出现返回 `MIXED`（混合），两者都未出现返回 `UNKNOWN`（未识别）。MODULE 和非工作流不提供分类依据。未收到工作流完成日志时可暂为 UNKNOWN，重新查询时按已入库事件判定。默认批量模式不返回该字段。
 
-方案筛选请求示例 `{"chainMode":true,"chainType":"PLAN","startTime":"2026-12-17 14:00:00.000","endTime":"2026-12-17 15:00:00.000","pageNumber":1,"pageSize":10}`。响应项片段 `{"start":{"traceId":"T1","batchId":"B1","occurredAt":"2026-12-17 14:03:00.000","kind":"SERVICE","chainType":"PLAN","rootStatus":"SUCCESS"}}`。
+名单或方案筛选请求示例 `{"chainMode":true,"chainType":["LIST","PLAN"],"startTime":"2026-12-17 14:00:00.000","endTime":"2026-12-17 15:00:00.000","pageNumber":1,"pageSize":10}`。响应项片段 `{"start":{"traceId":"T1","batchId":"B1","occurredAt":"2026-12-17 14:03:00.000","kind":"SERVICE","chainType":"PLAN","rootStatus":"SUCCESS"}}`。
 
 | 汇总字段 | JSON 类型 | 口径 |
 | --- | --- | --- |
@@ -386,7 +386,7 @@ summary 和 points 的每项均返回下表字段，计数为非负 int64。buck
 | expertId、interfaceId | string | 可选，精确匹配专家 ID、接口 ID。有非空 ID 时优先使用 ID，同项的手输条件不参与匹配 |
 | workflowId | string | 可选，仅 chainMode 为 true 时参与筛选，精确匹配链路内 WORKFLOW 事件的 nodeId，排除模块；其他模式忽略 |
 | dataType | string 或 null | 仅链路模式支持，省略或 null 查全部，PROD 为正式，DEBUG 为调试。非法值或非链路模式传非空值返回 10000 |
-| chainType | string 或 null | 可选，省略、null 或去除首尾空白后为空时查全部。仅 `chainMode=true` 可指定单个大写值 LIST、PLAN、UNKNOWN 或 MIXED。聚合后筛选，同时用于总数和分页。非法值或非链路模式传非空值返回 10000 |
+| chainType | string[]、string 或 null | 可选，兼容单个字符串。各项去除首尾空白，忽略 null、空白项并去重。省略、null 或无有效选项时查全部。仅 `chainMode=true` 可指定 LIST、PLAN、UNKNOWN、MIXED，聚合后匹配任一选中类型，同时用于总数和分页。选择 LIST 和 PLAN 不包含 MIXED。非法值或非链路模式传非空条件返回 10000 |
 | minElapsedSeconds | integer 或 null | 可选，仅 `chainMode=true` 时可设。总耗时下限为非负整数秒。省略或 null 不限制耗时。非链路模式传非空值、负数、小数或换算为毫秒后超出 int64 范围时返回 10000 |
 | minBatchElapsedSeconds | integer 或 null | 可选，仅 `chainMode=true` 时可设。批量耗时下限为非负整数秒。省略或 null 不限制批量耗时。非链路模式传非空值、负数、小数或换算为毫秒后超出 int64 范围时返回 10000 |
 | unattributedOnly | boolean | 可选，默认 false。为 true 时仅查询未归属链路（专家 ID 为空），与 `expert`、`expertId` 互斥；冲突返回 10000 |

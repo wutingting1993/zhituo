@@ -362,11 +362,15 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
         if (type != null && (!query.isChainMode() || (!"PROD".equals(type) && !"DEBUG".equals(type)))) {
             throw invalid("链路数据类型仅支持 PROD 或 DEBUG");
         }
-        String chainType = term(query.getChainType());
-        if (chainType != null && (!query.isChainMode() || !CHAIN_TYPES.contains(chainType))) {
-            throw invalid("链路类型仅限链路模式，支持 LIST、PLAN、MIXED 或 UNKNOWN");
+        if (query.getChainType() == null) {
+            return;
         }
-        query.setChainType(chainType);
+        List<String> types = query.getChainType().stream().map(this::term).filter(Objects::nonNull).distinct().collect(Collectors.toList());
+        if (!types.isEmpty() && !query.isChainMode()) {
+            throw invalid("链路类型仅限链路模式");
+        }
+        validateSelections(types, CHAIN_TYPES, "链路类型支持 LIST、PLAN、MIXED 或 UNKNOWN");
+        query.setChainType(types);
     }
 
     private Long minElapsedMillis(boolean chainMode, BigDecimal seconds, String label) {
