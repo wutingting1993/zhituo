@@ -634,13 +634,13 @@ JSON 请求，遵循本文件通用响应信封。业务口径见[技能运行�
 | 请求字段 | 类型和可空性 | 校验及语义 |
 |---|---|---|
 | startTime、endTime | string 必填非空 | yyyy-MM-dd HH:mm:ss.SSS，开始早于结束，最近六个自然月内，结束最晚明日零点 |
-| view | string 必填 | SUMMARY 汇总、SLOW 先按 taskType 筛选，再按有效耗时降序返回最多 8 个子任务、MODULE 按方案和完整模块编码汇总（执行次数降序，同量按 agentId、category 升序）、MAIN 主任务、TASK 单条、ROUND 主任务下的子任务（指定 taskType 时按开始时间升序，否则按工号和轮次排列）、DETAIL 方案模块 |
+| view | string 必填 | SUMMARY 汇总、SLOW 专家耗时排行（最多 8 位，每位最多 5 条）、MODULE 按方案和完整模块编码汇总（执行次数降序，同量按 agentId、category 升序）、MAIN 主任务、TASK 单条、ROUND 主任务下的子任务（指定 taskType 时按开始时间升序，否则按工号和轮次排列）、DETAIL 方案模块 |
 | page | integer 必填 | 从 1 开始。MAIN、TASK、ROUND、DETAIL 按页返回。其他视角传 1 |
 | pageSize | integer 可选，不可为 null | 默认 10，仅允许 10、20、50、100，非法值返回 10000。分页视角最多返回 pageSize 条，其他视角不分页。MAIN、TASK 总行数分别取相同筛选下 SUMMARY 的 TOTAL.chains、TOTAL.requests |
 | agentId、traceId | string 可空 | 精确匹配专家、链路，ROUND 和 DETAIL 必填非空 |
 | sapId、batchId | string 可空 | 精确匹配工号和批次，DETAIL 必填非空 |
 | bbkId | string 可空 | 省略或 null 不限制分行。一级编号匹配本行及直属下级，二级编号只匹配自身。按编号精确匹配，未匹配返回空数组 |
-| taskType | string 可空 | LIST 或 PLAN，值不区分大小写。慢任务的“初筛+精筛”和“个人报告”分别传 LIST、PLAN，独立查询各自的前 8 条 |
+| taskType | string 可空 | LIST 或 PLAN，值不区分大小写。专家耗时排行的“初筛+精筛”和“个人报告”分别传 LIST、PLAN，独立查询各自的前 8 位专家，省略时合并排名 |
 | status | string 可空 | SUCCESS、FAILURE、EMPTY、SKIPPED、CANCELLED，按入口最终结果过滤 |
 
 请求示例
@@ -664,11 +664,30 @@ JSON 请求，遵循本文件通用响应信封。业务口径见[技能运行�
 | chains、managers、branches | int64 必返 | SUMMARY 的 TOTAL 返回去重主任务数 chains。MAIN 返回工号数 managers 和分行数 branches（缺失分行归为一组），各维度唯一时返回 sapId 或 bbkId、bbkName，多值时该维度留空。其余视角计数为 0 |
 | requests、lists、plans、hits | int64 必返 | 聚合任务总数、名单数、方案数、报告命中数。单条 hits 为 0 或 1 |
 | modules、moduleHits | int64 必返 | 模块数及其命中数 |
+| tokenCoveredRuns | int64 可空 | SUMMARY 的 TOTAL 行必返，其他行为空或省略。筛选后名单自身或任一关联个人报告采集到 Token（含零）即覆盖一次。同一 traceId、agentId、sapId 内按报告 parentAttemptId 匹配名单入口 attemptId，每份名单最多计一次。覆盖分母为 lists，零分母展示横线。tokenSamples 仍按原样本口径统计 |
 | inputTokens、outputTokens、tokenSamples | int64 必返 | 输入量、输出量、有统计的样本数。单条样本为 0 或 1，模块视角按模块计 |
 | samples、p90Ms、p95Ms | int64 必返、两个 double 可空 | 有效耗时样本数，SUMMARY、MAIN、MODULE 返回 P90 和 P95 毫秒，无样本时分位数为空 |
+| avgMs | double 可空 | SLOW 每条必返专家平均耗时（毫秒），其他视角为空或省略 |
 | elapsedMs | double 可空 | TASK、ROUND、SLOW 返回子任务耗时（毫秒），DETAIL 返回模块自身耗时（毫秒），缺失时为空 |
 
-按 `traceId + agentId + batchId` 唯一归属子任务。工号、分行和最终结果优先取自入口工作流（名单无父调用，方案终态有报告缓存标志），缺少入口标志时取最后结束的同类型工作流。名单和方案使用不同批次，方案与其模块共用批次。查询窗口内整批工作流、模块、服务、批量 HTTP 请求、接口执行及下游请求均参与计时，非工作流可缺少 task_type 和工号。缺少 agentId 的事件一律排除，不从工作流或查询参数补齐。started 取最早开始，ended 取最晚 FINISH，elapsedMs = ended − started，并行时间只计算一次。没有结束时间时耗时为空。慢任务排名、子任务耗时分位数及趋势使用同一口径。模块明细仍取模块自身时间。
+按 `traceId + agentId + batchId` 唯一归属子任务。工号、分行和最终结果优先取自入口工作流（名单无父调用，方案终态有报告缓存标志），缺少入口标志时取最后结束的同类型工作流。名单和方案使用不同批次，方案与其模块共用批次。查询窗口内整批工作流、模块、服务、批量 HTTP 请求、接口执行及下游请求均参与计时，非工作流可缺少 task_type 和工号。缺少 agentId 的事件一律排除，不从工作流或查询参数补齐。started 取最早开始，ended 取最晚 FINISH，elapsedMs = ended − started，并行时间只计算一次。没有结束时间时耗时为空。专家耗时排行、子任务耗时分位数及趋势使用同一口径。模块明细仍取模块自身时间。
+
+专家耗时排行仅统计专家目录中能匹配 agentId 且整批耗时非空的正式子任务。名单和方案分别按专家单次最长耗时降序取前 8 位，同耗时按 agentId 升序。每位专家按耗时降序展示前 5 次执行，执行次数、平均耗时和 P95 按该专家筛选后的全部有效样本计算。SLOW 返回按专家连续排列的明细数组，每组首条 elapsedMs 即最长耗时，组内同耗时按 traceId、sapId、batchId 升序。每条重复返回专家的 requests（int64）、avgMs 和 p95Ms（double，毫秒），均非空。无匹配专家返回空数组，校验及错误码沿用本接口约定。
+
+SLOW 请求示例
+
+```json
+{"view":"SLOW","page":1,"taskType":"PLAN","startTime":"2026-12-17 00:00:00.000","endTime":"2026-12-18 00:00:00.000"}
+```
+
+响应 data 节选
+
+```json
+[
+  {"agentId":"AG01","agentName":"财富顾问","traceId":"T01","batchId":"B02","taskType":"PLAN","elapsedMs":25000,"requests":2,"avgMs":20000,"p95Ms":25000},
+  {"agentId":"AG01","agentName":"财富顾问","traceId":"T02","batchId":"B03","taskType":"PLAN","elapsedMs":15000,"requests":2,"avgMs":20000,"p95Ms":25000}
+]
+```
 
 例如方案工作流从 09:00:00 到 09:00:20，模块从 09:00:02 到 09:00:18，三个字段均匹配的异步服务到 09:00:23 结束，批量 HTTP 请求到 09:00:25 结束。另有同链路同批次但专家不同或缺失的请求到 09:00:30 结束，仍只计方案耗时 25000 毫秒，模块明细为 16000 毫秒。
 
@@ -677,6 +696,8 @@ JSON 请求，遵循本文件通用响应信封。业务口径见[技能运行�
 ```json
 {"code":200,"message":"成功","success":true,"data":[{"traceId":"T01","agentId":"AG01","agentName":"资产分析","sapId":"S01","batchId":"B02","bbkId":"110","bbkName":"北京分行","attempt":"A02","parent":"A01","taskType":"PLAN","status":"SUCCESS","started":"2026-12-17 09:00:00.000","ended":"2026-12-17 09:00:00.150","chains":0,"managers":0,"branches":0,"requests":0,"lists":0,"plans":0,"hits":1,"modules":0,"moduleHits":0,"inputTokens":0,"outputTokens":0,"tokenSamples":0,"samples":0,"elapsedMs":150}]}
 ```
+
+请求 `{"view":"SUMMARY","page":1,"startTime":"2026-12-17 00:00:00.000","endTime":"2026-12-18 00:00:00.000"}` 时，若两份名单均未采集 Token，仅第一份名单下的两份报告采集了 Token，data 总计行节选为 `{"category":"TOTAL","requests":4,"lists":2,"plans":2,"tokenSamples":2,"tokenCoveredRuns":1}`，展示“覆盖 1/2 次运行”。校验及错误码不变。
 
 同一接口请求 `{"view":"MODULE","page":1,"startTime":"2026-12-17 00:00:00.000","endTime":"2026-12-18 00:00:00.000"}` 时，data 中的分组字段示例为 `{"agentId":"AG01","agentName":"资产分析","category":"wf_PROFILE","label":"客户画像","traceId":"T01","batchId":"B02","modules":4,"moduleHits":2}`。页面显示“资产分析.客户画像”，在已返回的分组中检索方案或模块的名称、编码。点击名称按 traceId 和 batchId 打开链路，定位首个匹配完整模块编码的节点。取模块结束减开始的最大非负毫秒数，同耗时依次按开始时间、traceId、batchId 降序取首条。请求参数和错误码不变。
 

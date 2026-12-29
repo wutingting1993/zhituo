@@ -47,7 +47,7 @@ public class SkillRuntimeService implements SkillRuntimeApplicationService {
         }
         try {
             ExpertDirectory directory = expertDirectory.load();
-            List<RuntimeAggregate> rows = support.query(filter(request, end));
+            List<RuntimeAggregate> rows = support.query(filter(request, end, directory));
             Set<String> ids = rows.stream().map(RuntimeAggregate::getAgentId).filter(id -> id != null && !id.isEmpty()).collect(Collectors.toSet());
             Map<String, NamedId> labels = directory.find(ids);
             return rows.stream().map(item -> row(item, labels.get(item.getAgentId()))).collect(Collectors.toList());
@@ -83,11 +83,12 @@ public class SkillRuntimeService implements SkillRuntimeApplicationService {
         }
     }
 
-    private RuntimeFilter filter(SkillRuntimeRequest request, LocalDateTime end) {
+    private RuntimeFilter filter(SkillRuntimeRequest request, LocalDateTime end, ExpertDirectory directory) {
         return RuntimeFilter.builder().startTime(request.getStartTime()).endTime(request.getEndTime()).view(request.getView())
-                .eventsUntil(TIME.format(end.plusMinutes(finishWindowMinutes))).agentId(request.getAgentId()).traceId(request.getTraceId())
-                .batchId(request.getBatchId()).sapId(request.getSapId()).bbkIds(BbkUtil.branchIds(request.getBbkId())).taskType(request.getTaskType())
-                .status(request.getStatus()).pageSize(request.getPageSize()).offset((request.getPage() - 1L) * request.getPageSize()).build();
+                .catalogIds(directory.getNames().keySet()).eventsUntil(TIME.format(end.plusMinutes(finishWindowMinutes)))
+                .agentId(request.getAgentId()).traceId(request.getTraceId()).batchId(request.getBatchId()).sapId(request.getSapId())
+                .bbkIds(BbkUtil.branchIds(request.getBbkId())).taskType(request.getTaskType()).status(request.getStatus())
+                .pageSize(request.getPageSize()).offset((request.getPage() - 1L) * request.getPageSize()).build();
     }
 
     private SkillRuntimeRow row(RuntimeAggregate item, NamedId name) {
@@ -98,6 +99,7 @@ public class SkillRuntimeService implements SkillRuntimeApplicationService {
                 .ended(item.getEnded()).reason(item.getReason()).chains(item.getChains()).managers(item.getManagers()).branches(item.getBranches())
                 .requests(item.getRequests()).lists(item.getLists()).plans(item.getPlans()).hits(item.getHits()).modules(item.getModules())
                 .moduleHits(item.getModuleHits()).inputTokens(item.getInputTokens()).outputTokens(item.getOutputTokens()).samples(item.getSamples())
-                .tokenSamples(item.getTokenSamples()).elapsedMs(item.getElapsedMs()).p90Ms(item.getP90Ms()).p95Ms(item.getP95Ms()).build();
+                .tokenSamples(item.getTokenSamples()).tokenCoveredRuns(item.getTokenCoveredRuns()).avgMs(item.getAvgMs())
+                .elapsedMs(item.getElapsedMs()).p90Ms(item.getP90Ms()).p95Ms(item.getP95Ms()).build();
     }
 }
