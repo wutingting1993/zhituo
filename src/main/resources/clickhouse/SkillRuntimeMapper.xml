@@ -117,10 +117,16 @@
                 GROUP BY dim ORDER BY category,label
             </when>
             <when test="runtimeView == 'MODULE' or runtimeView == 'DETAIL'">
+                <if test="runtimeView == 'MODULE'">
+                    WITH argMaxIf(tuple(t.trace_id,t.batch_id),
+                        tuple(toUnixTimestamp64Milli(rec.5) - toUnixTimestamp64Milli(rec.4),rec.4,t.trace_id,t.batch_id),
+                        rec.5 &gt;= rec.4) AS slowest
+                </if>
                 SELECT rec.1 AS category, any(rec.2) AS label, count() AS modules, sum(rec.6) AS module_hits,
                     sum(rec.7) AS input_tokens,sum(rec.8) AS output_tokens, countIf(rec.9>0) AS token_samples,
                     count(rec.5) AS samples
                     <if test="runtimeView == 'MODULE'">
+                    ,agent_id,nullIf(slowest.1,'') AS trace_id,nullIf(slowest.2,'') AS batch_id
                     ,if(count(rec.5)>0,toFloat64(quantileTDigest(0.90)(toUnixTimestamp64Milli(rec.5) - toUnixTimestamp64Milli(rec.4))),NULL) AS p90_ms
                     ,if(count(rec.5)>0,toFloat64(quantileTDigest(0.95)(toUnixTimestamp64Milli(rec.5) - toUnixTimestamp64Milli(rec.4))),NULL) AS p95_ms
                     </if>
@@ -129,10 +135,10 @@
                     ,trace_id,agent_id,sap_id,batch_id,rec.3 AS attempt, toString(min(rec.4)) AS started,
                     toString(max(rec.5)) AS ended, any(rec.10) AS status
                     </if>
-                FROM (<include refid="tasks"/>) ARRAY JOIN records AS rec
+                FROM (<include refid="tasks"/>) AS t ARRAY JOIN records AS rec
                 GROUP BY rec.1
                 <if test="runtimeView == 'DETAIL'">,trace_id,agent_id,sap_id,batch_id,rec.3 ORDER BY started,attempt,category LIMIT #{offset},#{pageSize}</if>
-                <if test="runtimeView == 'MODULE'">ORDER BY modules DESC,category</if>
+                <if test="runtimeView == 'MODULE'">,agent_id ORDER BY modules DESC,agent_id,category</if>
             </when>
             <when test="runtimeView == 'MAIN'">
                 SELECT trace_id,agent_id,uniqExact(tasks.sap_id) AS managers,uniqExact(ifNull(branch_id,'')) AS branches,

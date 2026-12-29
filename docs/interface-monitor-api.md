@@ -634,7 +634,7 @@ JSON 请求，遵循本文件通用响应信封。业务口径见[技能运行�
 | 请求字段 | 类型和可空性 | 校验及语义 |
 |---|---|---|
 | startTime、endTime | string 必填非空 | yyyy-MM-dd HH:mm:ss.SSS，开始早于结束，最近六个自然月内，结束最晚明日零点 |
-| view | string 必填 | SUMMARY 汇总、SLOW 先按 taskType 筛选，再按有效耗时降序返回最多 8 个子任务、MODULE 按编码汇总全部模块（请求量降序，同量按编码升序）、MAIN 主任务、TASK 单条、ROUND 主任务下的子任务（指定 taskType 时按开始时间升序，否则按工号和轮次排列）、DETAIL 方案模块 |
+| view | string 必填 | SUMMARY 汇总、SLOW 先按 taskType 筛选，再按有效耗时降序返回最多 8 个子任务、MODULE 按方案和完整模块编码汇总（执行次数降序，同量按 agentId、category 升序）、MAIN 主任务、TASK 单条、ROUND 主任务下的子任务（指定 taskType 时按开始时间升序，否则按工号和轮次排列）、DETAIL 方案模块 |
 | page | integer 必填 | 从 1 开始。MAIN、TASK、ROUND、DETAIL 按页返回。其他视角传 1 |
 | pageSize | integer 可选，不可为 null | 默认 10，仅允许 10、20、50、100，非法值返回 10000。分页视角最多返回 pageSize 条，其他视角不分页。MAIN、TASK 总行数分别取相同筛选下 SUMMARY 的 TOTAL.chains、TOTAL.requests |
 | agentId、traceId | string 可空 | 精确匹配专家、链路，ROUND 和 DETAIL 必填非空 |
@@ -655,8 +655,8 @@ JSON 请求，遵循本文件通用响应信封。业务口径见[技能运行�
 
 | 响应字段 | 类型 | 含义 |
 |---|---|---|
-| category、label | string 可空 | SUMMARY 的分类和值。TOTAL 总计、TYPE 任务类型、STATUS 最终结果（FAILURE 按 reason 拆为多行，其余逐状态统计，占比以当前筛选的 TOTAL.requests 为分母）、TREND_LIST 和 TREND_PLAN 的小时起点。MODULE 和 DETAIL 的 category 为完整 node_id，label 为埋点 node_name。同次执行优先使用 FINISH 的非空名称，其次取 START，汇总时按完整编码分组并取组内一个非空名称 |
-| traceId、agentId、agentName | string 可空 | 主任务及明细的链路、专家编号和存量名称，缺少名称时回退编号 |
+| category、label | string 可空 | SUMMARY 的分类和值。TOTAL 总计、TYPE 任务类型、STATUS 最终结果（FAILURE 按 reason 拆为多行，其余逐状态统计，占比以当前筛选的 TOTAL.requests 为分母）、TREND_LIST 和 TREND_PLAN 的小时起点。MODULE 和 DETAIL 的 category 为完整 node_id，label 为埋点 node_name。同次执行优先使用 FINISH 的非空名称，其次取 START，MODULE 按 agentId 和完整编码分组并取组内一个非空模块名称 |
+| traceId、agentId、agentName | string 可空 | 主任务及明细的链路、专家编号和存量名称，缺少名称时回退编号。MODULE 的 agentId、agentName 必返，分别为方案编号和专家目录名称（未匹配时返回编号）。MODULE 的 traceId、batchId 指向当前分组内单次执行最慢的模块所在链路，无有效耗时则两者均为空 |
 | sapId、batchId、bbkId、bbkName | string 可空 | 工号、子任务批次及入口实际机构编号、名称，二级机构不替换为父行 |
 | taskType、status、reason | string 可空 | 任务类型（统一返回大写）、最终结果、失败分类或错误码。SUMMARY 中仅 STATUS 的 FAILURE 行按错误类型分组，reason 为入库的 failure_kind 或“未分类”。任务明细仍取 failure_kind，缺失时取 error_code |
 | attempt、parent | string 可空 | 子任务入口调用或模块本次独立工作流调用，方案的 parent 对应名单入口调用 |
@@ -677,6 +677,8 @@ JSON 请求，遵循本文件通用响应信封。业务口径见[技能运行�
 ```json
 {"code":200,"message":"成功","success":true,"data":[{"traceId":"T01","agentId":"AG01","agentName":"资产分析","sapId":"S01","batchId":"B02","bbkId":"110","bbkName":"北京分行","attempt":"A02","parent":"A01","taskType":"PLAN","status":"SUCCESS","started":"2026-12-17 09:00:00.000","ended":"2026-12-17 09:00:00.150","chains":0,"managers":0,"branches":0,"requests":0,"lists":0,"plans":0,"hits":1,"modules":0,"moduleHits":0,"inputTokens":0,"outputTokens":0,"tokenSamples":0,"samples":0,"elapsedMs":150}]}
 ```
+
+同一接口请求 `{"view":"MODULE","page":1,"startTime":"2026-12-17 00:00:00.000","endTime":"2026-12-18 00:00:00.000"}` 时，data 中的分组字段示例为 `{"agentId":"AG01","agentName":"资产分析","category":"wf_PROFILE","label":"客户画像","traceId":"T01","batchId":"B02","modules":4,"moduleHits":2}`。页面显示“资产分析.客户画像”，在已返回的分组中检索方案或模块的名称、编码。点击名称按 traceId 和 batchId 打开链路，定位首个匹配完整模块编码的节点。取模块结束减开始的最大非负毫秒数，同耗时依次按开始时间、traceId、batchId 降序取首条。请求参数和错误码不变。
 
 请求 `{"view":"SUMMARY","page":1,"startTime":"2026-12-17 00:00:00.000","endTime":"2026-12-18 00:00:00.000"}` 时，失败分组响应片段示例为 `[{"category":"STATUS","label":"FAILURE","reason":"请求超时","requests":2},{"category":"STATUS","label":"FAILURE","reason":"未分类","requests":1}]`。这两行合计 3 个失败子任务，不另返回失败总计行。
 
