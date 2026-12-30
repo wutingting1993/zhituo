@@ -71,6 +71,7 @@
         SELECT trace_id, agent_id, manager AS sap_id, batch_id, kind, branch_id, entry_id, parent_id_final, final_status,
             error_type, req, done, report_hit, mod_count, mod_hits, consumed_in, consumed_out, covered,
             toUnixTimestamp64Milli(done) - toUnixTimestamp64Milli(req) AS ms
+            <if test="runtimeView == 'MAIN'">, module_total_ms</if>
             <if test="runtimeView == 'SUMMARY'">
                 ,max(covered) OVER (PARTITION BY trace_id,agent_id,manager,
                     if(kind='LIST',entry_id,parent_id_final)) AS run_coverage
@@ -82,6 +83,9 @@
                 (typ='LIST' AND empty(ifNull(parent_id,''))) OR
                     (typ='PLAN' AND cache_state IN ('HIT','MISS')) AS is_entry,
                 typ='MODULE' AS part, cache_state='HIT' AS hit,
+                <if test="runtimeView == 'MAIN'">
+                part AND isNotNull(stopped) AND stopped >= began AS valid_module,
+                </if>
                 tuple(is_entry,ifNull(stopped,began),attempt_id) AS ordering
             SELECT trace_id, agent_id, batch_id,
                 argMaxIf(sap_id,ordering,root) AS manager,
@@ -95,6 +99,12 @@
                 if(kind='LIST', sumIf(tin,NOT part),sumIf(tin,part)) AS consumed_in,
                 if(kind='LIST', sumIf(tout,NOT part),sumIf(tout,part)) AS consumed_out,
                 if(kind='LIST',sumIf(coverage,NOT part),sumIf(coverage,part)) AS covered
+                <if test="runtimeView == 'MAIN'">
+                <!-- 每份报告只计算有模块运行的时间，重叠去重、空档排除。 -->
+                ,if(kind='PLAN' AND NOT report_hit AND countIf(valid_module)>0,
+                    intervalLengthSumIf(toUnixTimestamp64Milli(began),toUnixTimestamp64Milli(assumeNotNull(stopped)),valid_module),
+                    NULL) AS module_total_ms
+                </if>
                 <if test="runtimeView == 'MODULE' or runtimeView == 'DETAIL'">
                 ,groupArrayIf(tuple(node_id,title,attempt_id,began,stopped,hit,tin,tout,coverage,result),part) AS records
                 </if>
@@ -168,6 +178,8 @@
                         toFloat64(quantileTDigestIf(0.90)(assumeNotNull(ms),kind='PLAN' AND isNotNull(ms))),NULL) AS plan_p90_ms,
                     if(countIf(kind='PLAN' AND isNotNull(ms))>0,
                         toFloat64(quantileTDigestIf(0.95)(assumeNotNull(ms),kind='PLAN' AND isNotNull(ms))),NULL) AS plan_p95_ms,
+                    if(count(module_total_ms)>0,toFloat64(quantileTDigest(0.90)(module_total_ms)),NULL) AS module_total_p90_ms,
+                    if(count(module_total_ms)>0,toFloat64(quantileTDigest(0.95)(module_total_ms)),NULL) AS module_total_p95_ms,
                     <include refid="metrics"/>
                 FROM (<include refid="tasks"/>) AS tasks GROUP BY trace_id,agent_id
                 ORDER BY started DESC,trace_id,agent_id LIMIT #{offset},#{pageSize}

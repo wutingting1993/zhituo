@@ -667,7 +667,8 @@ JSON 请求，遵循本文件通用响应信封。业务口径见[技能运行�
 | tokenCoveredRuns | int64 可空 | SUMMARY 的 TOTAL 行必返，其他行为空或省略。筛选后名单自身或任一关联个人报告采集到 Token（含零）即覆盖一次。同一 traceId、agentId、sapId 内按报告 parentAttemptId 匹配名单入口 attemptId，每份名单最多计一次。覆盖分母为 lists，零分母展示横线。tokenSamples 仍按原样本口径统计 |
 | inputTokens、outputTokens、tokenSamples | int64 必返 | 输入量、输出量、有统计的样本数。单条样本为 0 或 1，模块视角按模块计 |
 | samples、p90Ms、p95Ms | int64 必返、两个 double 可空 | 有效耗时样本数，SUMMARY、MODULE 返回 P90 和 P95 毫秒，无样本时分位数为空。MAIN 不计算跨类型分位数，samples 为 0，p90Ms、p95Ms 为空或省略 |
-| listP90Ms、listP95Ms、planP90Ms、planP95Ms | double 可空，可省略 | 仅 MAIN 按 traceId + agentId 分组，在当前筛选内按 LIST（初筛+精筛）、PLAN（个人报告）分别计算有效整批耗时的 P90 和 P95，单位毫秒。某类型无有效样本时对应字段为空或省略 |
+| listP90Ms、listP95Ms、planP90Ms、planP95Ms | double 可空，可省略 | 仅 MAIN 按 traceId + agentId 分组，在当前筛选内按 LIST（初筛+精筛）、PLAN（个人报告）分别计算有效整批耗时的 P90 和 P95，单位毫秒。某类型无有效样本时对应字段为空或省略。保留 listP90Ms、listP95Ms 供旧版调用方使用 |
+| moduleTotalP90Ms、moduleTotalP95Ms | double 可空，可省略 | 仅 MAIN。按 traceId + agentId 分组，计算筛选内每份 PLAN 报告模块总耗时的 P90、P95，单位毫秒。每份报告按完整子任务键合并所有有效 MODULE 起止区间，重叠只计一次，空档不计。缺起止时间或结束早于开始的区间剔除，零时长有效。整份命中或无有效区间的报告不计样本，无样本时为空或省略 |
 | avgMs | double 可空 | SLOW 每条必返专家平均耗时（毫秒），其他视角为空或省略 |
 | elapsedMs | double 可空 | TASK、ROUND、SLOW 返回子任务耗时（毫秒），DETAIL 返回模块自身耗时（毫秒），缺失时为空 |
 
@@ -700,9 +701,9 @@ SLOW 请求示例
 
 请求 `{"view":"SUMMARY","page":1,"startTime":"2026-12-17 00:00:00.000","endTime":"2026-12-18 00:00:00.000"}` 时，若两份名单均未采集 Token，仅第一份名单下的两份报告采集了 Token，data 总计行节选为 `{"category":"TOTAL","requests":4,"lists":2,"plans":2,"tokenSamples":2,"tokenCoveredRuns":1}`，展示“覆盖 1/2 次运行”。校验及错误码不变。
 
-请求 `{"view":"MAIN","page":1,"startTime":"2026-12-17 00:00:00.000","endTime":"2026-12-18 00:00:00.000"}` 的 data 行示例片段为 `{"traceId":"T01","agentId":"AG01","listP90Ms":800,"listP95Ms":800,"planP90Ms":4200,"planP95Ms":5100}`。请求参数、校验及错误码不变。
+请求 `{"view":"MAIN","page":1,"startTime":"2026-12-17 00:00:00.000","endTime":"2026-12-18 00:00:00.000"}` 的 data 行示例片段为 `{"traceId":"T01","agentId":"AG01","listP90Ms":800,"listP95Ms":800,"planP90Ms":4200,"planP95Ms":5100,"moduleTotalP90Ms":3100,"moduleTotalP95Ms":3950}`。调用追踪先展示个人报告，再展示模块总耗时。请求参数、校验及错误码不变。
 
-同一接口请求 `{"view":"MODULE","page":1,"startTime":"2026-12-17 00:00:00.000","endTime":"2026-12-18 00:00:00.000"}` 时，data 中的分组字段示例为 `{"agentId":"AG01","agentName":"资产分析","category":"wf_PROFILE","label":"客户画像","traceId":"T01","batchId":"B02","modules":4,"moduleHits":2}`。页面显示“资产分析.客户画像”，在已返回的分组中检索方案或模块的名称、编码。点击名称按 traceId 和 batchId 打开链路，定位首个匹配完整模块编码的节点。取模块结束减开始的最大非负毫秒数，同耗时依次按开始时间、traceId、batchId 降序取首条。请求参数和错误码不变。
+同一接口请求 `{"view":"MODULE","page":1,"startTime":"2026-12-17 00:00:00.000","endTime":"2026-12-18 00:00:00.000"}` 时，data 中的分组字段示例为 `{"agentId":"AG01","agentName":"资产分析","category":"wf_PROFILE","label":"客户画像","traceId":"T01","batchId":"B02","modules":4,"moduleHits":2}`。页面显示“资产分析.客户画像”，在已返回的分组中检索方案或模块的名称、编码。点击名称按 traceId 和 batchId 查询最慢样本所在链路，再按完整子任务键和完整模块编码定位。多次执行时由用户选择具体调用，MODULE 汇总不提供最慢调用 ID。取模块结束减开始的最大非负毫秒数，同耗时依次按开始时间、traceId、batchId 降序取首条。请求参数和错误码不变。
 
 请求 `{"view":"SUMMARY","page":1,"startTime":"2026-12-17 00:00:00.000","endTime":"2026-12-18 00:00:00.000"}` 时，失败分组响应片段示例为 `[{"category":"STATUS","label":"FAILURE","reason":"请求超时","requests":2},{"category":"STATUS","label":"FAILURE","reason":"未分类","requests":1}]`。这两行合计 3 个失败子任务，不另返回失败总计行。
 
