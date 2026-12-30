@@ -1,0 +1,142 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.cmbchina.infrastructure.monitor.dao.mapper.RuntimeRefreshMapper">
+    <sql id="changed">
+        SELECT batch_id FROM LQ13_DataGovernance.interface_monitor_${source}_v2
+        WHERE occurred_date BETWEEN toDate(l)-1 AND toDate(r)
+            AND occurred_at >= l - INTERVAL 24 HOUR AND occurred_at &lt; r
+            AND ingested_at >= l AND ingested_at &lt; r
+            AND notEmpty(trimBoth(batch_id)) AND batch_id > #{cursor}
+    </sql>
+    <select id="changes" resultType="string">
+        WITH toDateTime64(#{fromTime},3,'Asia/Shanghai') AS l, toDateTime64(#{untilTime},3,'Asia/Shanghai') AS r
+        SELECT DISTINCT batch_id FROM (
+            <include refid="changed"><property name="source" value="event"/></include>
+            UNION ALL
+            <include refid="changed"><property name="source" value="batch_event"/></include>
+        ) ORDER BY batch_id LIMIT #{pageSize} SETTINGS max_threads=3,max_memory_usage=2147483648
+    </select>
+    <sql id="range">
+        ${day} BETWEEN toDate(substring(#{fromTime},1,10))-2 AND toDate(substring(#{untilTime},1,10))+1
+        AND batch_id IN <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+    </sql>
+    <sql id="batchPeriod">
+        <include refid="com.cmbchina.infrastructure.monitor.dao.mapper.RuntimeRefreshMapper.range"><property name="day" value="occurred_date"/></include>
+        AND notEmpty(trimBoth(ifNull(trace_id,'')))
+    </sql>
+    <sql id="stored">
+        <include refid="range"><property name="day" value="anchor_day"/></include>
+    </sql>
+    <sql id="oldAnchor">
+        SELECT batch_id,anchor_day AS d,1 AS stored,version AS prior FROM LQ13_DataGovernance.interface_monitor_${detail}_detail
+        WHERE <include refid="stored"/>
+    </sql>
+    <select id="anchors" resultType="com.cmbchina.infrastructure.monitor.dao.po.RuntimeAnchor">
+        SELECT batch_id,toString(if(countIf(stored)>0,minIf(d,stored),min(d))) AS anchor_day,
+            uniqExactIf(d,stored) AS dates,countIf(NOT stored) AS events
+        FROM (
+            SELECT batch_id,occurred_date AS d,0 AS stored,toUInt64(0) AS prior FROM LQ13_DataGovernance.interface_monitor_event_v2
+            WHERE <include refid="range"><property name="day" value="occurred_date"/></include>
+            UNION ALL
+            SELECT batch_id,occurred_date AS d,0 AS stored,toUInt64(0) AS prior FROM LQ13_DataGovernance.interface_monitor_batch_event_v2
+            WHERE <include refid="range"><property name="day" value="occurred_date"/></include>
+            UNION ALL <include refid="oldAnchor"><property name="detail" value="skill_task"/></include>
+            UNION ALL <include refid="oldAnchor"><property name="detail" value="skill_module"/></include>
+            UNION ALL <include refid="oldAnchor"><property name="detail" value="chain"/></include>
+        ) GROUP BY batch_id HAVING throwIf(max(prior)>=#{version})=0 SETTINGS max_threads=3,max_memory_usage=2147483648
+    </select>
+    <sql id="anchor">
+        toDate(transform(batch_id,
+            <foreach collection="anchors" item="a" open="[" separator="," close="]">#{a.batchId}</foreach>,
+            <foreach collection="anchors" item="a" open="[" separator="," close="]">#{a.anchorDay}</foreach>,''))
+    </sql>
+    <sql id="limits">
+        SETTINGS max_threads=3,max_memory_usage=2147483648,optimize_move_to_prewhere=0
+    </sql>
+    <insert id="tasks">
+        <bind name="runtimeView" value="'REFRESH'"/>
+        INSERT INTO LQ13_DataGovernance.interface_monitor_skill_task_detail
+        SELECT <include refid="anchor"/>,batch_id,trace_id,agent_id,manager,branch_id,kind,nullIf(entry_id,''),
+            nullIf(parent_id_final,''),workflow_start,req,done,toUnixTimestamp64Milli(done)-toUnixTimestamp64Milli(req),
+            module_total_ms,nullIf(final_status,''),nullIf(error_type,''),nullIf(error_code,''),report_hit,mod_count,
+            mod_hits,consumed_in,consumed_out,covered>0,1,toUInt64(#{version})
+        FROM (<include refid="com.cmbchina.infrastructure.monitor.dao.mapper.SkillRuntimeMapper.groupTasks"/>)
+        <include refid="limits"/>
+    </insert>
+    <insert id="modules">
+        <bind name="runtimeView" value="'REFRESH'"/>
+        INSERT INTO LQ13_DataGovernance.interface_monitor_skill_module_detail
+        SELECT <include refid="anchor"/>,batch_id,trace_id,agent_id,attempt_id,node_id,title,began,stopped,
+            if(stopped>=began,toUnixTimestamp64Milli(stopped)-toUnixTimestamp64Milli(began),NULL),
+            nullIf(result,''),cache_state='HIT',tin,tout,coverage>0,1,toUInt64(#{version})
+        FROM (<include refid="com.cmbchina.infrastructure.monitor.dao.mapper.SkillRuntimeMapper.calls"/>)
+        WHERE typ='MODULE' AND (trace_id,agent_id,batch_id) IN (
+            SELECT trace_id,agent_id,batch_id FROM LQ13_DataGovernance.interface_monitor_skill_task_detail FINAL
+            WHERE <include refid="stored"/> AND version=#{version} AND is_valid=1 AND task_type='PLAN'
+        )
+        <include refid="limits"/>
+    </insert>
+    <insert id="chains">
+        <bind name="filterBatchElapsed" value="false"/>
+        INSERT INTO LQ13_DataGovernance.interface_monitor_chain_detail
+        SELECT <include refid="anchor"/>,batch_id,trace_id,agent_id,root_sap_id,root_bbk_id,root_event_id,
+            root_attempt_id,root_kind,root_start,root_end,root_finish_id,root_status,root_error_message,
+            elapsed_ms,chain_type,data_type,interface_ids,1,toUInt64(#{version})
+        FROM (
+            <include refid="com.cmbchina.infrastructure.monitor.dao.mapper.ChainStatisticsMapper.chainRows">
+                <property name="suffix" value="_v2"/>
+                <property name="rangeFragment" value="com.cmbchina.infrastructure.monitor.dao.mapper.RuntimeRefreshMapper.batchPeriod"/>
+                <property name="online" value="false"/>
+            </include>
+        )
+        <include refid="limits"/>
+    </insert>
+    <!-- 本页新版本先同步写入。FINAL 后仍落在旧版本的有效键才需要失效。 -->
+    <sql id="expire">
+        INSERT INTO LQ13_DataGovernance.interface_monitor_${detail}_detail (${keys},is_valid,version)
+        SELECT ${keys},0,toUInt64(#{version}) FROM LQ13_DataGovernance.interface_monitor_${detail}_detail FINAL
+        WHERE <include refid="stored"/> AND is_valid=1 AND version &lt; #{version}
+        <include refid="limits"/>
+    </sql>
+    <insert id="expireTasks">
+        <include refid="expire">
+            <property name="detail" value="skill_task"/>
+            <property name="keys" value="anchor_day,batch_id,trace_id,agent_id"/>
+        </include>
+    </insert>
+    <insert id="expireModules">
+        <include refid="expire">
+            <property name="detail" value="skill_module"/>
+            <property name="keys" value="anchor_day,batch_id,trace_id,agent_id,attempt_id"/>
+        </include>
+    </insert>
+    <insert id="expireChains">
+        <include refid="expire">
+            <property name="detail" value="chain"/>
+            <property name="keys" value="anchor_day,batch_id,trace_id"/>
+        </include>
+    </insert>
+    <!-- 校验同一固定副本上是否仍有旧有效键，并逐份核对报告的模块数。 -->
+    <select id="inconsistent" resultType="long">
+        SELECT count() FROM (
+            SELECT batch_id,trace_id,agent_id,sum(expected) AS expected_count,sum(actual) AS actual_count,
+                min(row_version) AS min_version
+            FROM (
+                SELECT batch_id,trace_id,agent_id,if(task_type='PLAN',module_count,0) AS expected,
+                    toUInt64(0) AS actual,version AS row_version
+                FROM LQ13_DataGovernance.interface_monitor_skill_task_detail FINAL
+                WHERE <include refid="stored"/> AND is_valid=1
+                UNION ALL
+                SELECT batch_id,trace_id,agent_id,toUInt64(0),toUInt64(1),version
+                FROM LQ13_DataGovernance.interface_monitor_skill_module_detail FINAL
+                WHERE <include refid="stored"/> AND is_valid=1
+                UNION ALL
+                SELECT batch_id,trace_id,agent_id,toUInt64(0),toUInt64(0),version
+                FROM LQ13_DataGovernance.interface_monitor_chain_detail FINAL
+                WHERE <include refid="stored"/> AND is_valid=1
+            ) GROUP BY batch_id,trace_id,agent_id
+            HAVING expected_count!=actual_count OR min_version!=#{version}
+        )
+        <include refid="limits"/>
+    </select>
+</mapper>

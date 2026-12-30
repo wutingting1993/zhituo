@@ -11,6 +11,37 @@
 
     <!-- 所有带 batch_id 和 trace_id 的事件均可形成链路，最早事件作为链路入口。 -->
     <sql id="chains">
+        <choose>
+            <when test="${detailChains}">
+                SELECT trace_id,batch_id,agent_id,root_start,root_event_id,root_attempt_id,root_kind,
+                    root_bbk_id,root_sap_id,data_type,chain_type,root_end,root_finish_id,root_error_message,
+                    root_status,elapsed_ms,interface_ids,anchor_day
+                FROM LQ13_DataGovernance.interface_monitor_chain_detail_all FINAL
+                WHERE is_valid=1 AND root_start >= toDateTime64(#{startTime},3,'Asia/Shanghai')
+                    AND root_start &lt; toDateTime64(#{endTime},3,'Asia/Shanghai')
+            </when>
+            <otherwise>
+                <include refid="com.cmbchina.infrastructure.monitor.dao.mapper.ChainStatisticsMapper.chainRows">
+                    <property name="suffix" value="${chainSuffix}"/>
+                    <property name="rangeFragment" value="com.cmbchina.infrastructure.monitor.dao.mapper.ChainStatisticsMapper.onlinePeriod"/>
+                    <property name="online" value="true"/>
+                </include>
+            </otherwise>
+        </choose>
+    </sql>
+    <sql id="onlinePeriod">
+        <choose>
+            <when test="${completeChains}">
+                notEmpty(trimBoth(ifNull(trace_id,''))) AND notEmpty(trimBoth(batch_id))
+                <if test="_parameter instanceof com.cmbchina.domain.monitor.model.MonitorTrace$Query">
+                    <if test="batchId != null">AND batch_id=#{batchId}</if>
+                    <if test="traceId != null">AND trace_id=#{traceId}</if>
+                </if>
+            </when>
+            <otherwise><include refid="com.cmbchina.infrastructure.monitor.dao.mapper.ChainStatisticsMapper.period"/></otherwise>
+        </choose>
+    </sql>
+    <sql id="chainRows">
         SELECT trace_id, batch_id, attributed_agent AS agent_id, entry.1 AS root_start,
             entry.2 AS root_event_id, entry.3 AS root_attempt_id, entry.4 AS root_kind,
             root_bbk_id, root_sap_id, data_type,
@@ -57,8 +88,8 @@
                     upper(trimBoth(ifNull(toString(outcome), ''))) AS result, upper(trimBoth(ifNull(source, ''))) = 'DEBUG' AS is_debug,
                     trimBoth(ifNull(bbk_id, '')) AS bbk, trimBoth(ifNull(sap_id, '')) AS sap
                     <if test="filterBatchElapsed">, NULL AS batch_millis</if>
-                FROM LQ13_DataGovernance.interface_monitor_event_all FINAL
-                WHERE <include refid="com.cmbchina.infrastructure.monitor.dao.mapper.ChainStatisticsMapper.period"/>
+                FROM LQ13_DataGovernance.interface_monitor_event${suffix} FINAL
+                WHERE <include refid="${rangeFragment}"/>
                     AND scope != 'MODULE'
                 UNION ALL
                 SELECT assumeNotNull(trace_id) AS trace_key, batch_id, event_id, occurred_at, occurred_at AS start_at,
@@ -70,13 +101,15 @@
                         , if(entrypoint IN <include refid="com.cmbchina.infrastructure.monitor.dao.mapper.MonitorTraceMapper.engineBatchPaths"/>,
                             <include refid="com.cmbchina.infrastructure.monitor.dao.mapper.MonitorTraceMapper.batchCallMillis"/>, NULL)
                     </if>
-                FROM LQ13_DataGovernance.interface_monitor_batch_event_all FINAL
-                WHERE <include refid="com.cmbchina.infrastructure.monitor.dao.mapper.ChainStatisticsMapper.period"/>
+                FROM LQ13_DataGovernance.interface_monitor_batch_event${suffix} FINAL
+                WHERE <include refid="${rangeFragment}"/>
             )
             GROUP BY trace_key, batch_id
             HAVING countIf(kind != 'MODULE') &gt; 0
+                <if test="${online}">
                 AND entry.1 &gt;= toDateTime64(#{startTime}, 3, 'Asia/Shanghai')
                 AND entry.1 &lt; toDateTime64(#{endTime}, 3, 'Asia/Shanghai')
+                </if>
                 <if test="filterBatchElapsed">
                     <!-- 与列表汇总一致：同一调用取首个有效耗时，无调用标识的历史终态逐条累加。 -->
                     AND notEmpty(batch_calls)
@@ -116,5 +149,6 @@
         )
         GROUP BY dimension
         ORDER BY category, total DESC, group_key, interface_id
+        <if test="${detailChains}">SETTINGS optimize_move_to_prewhere=0</if>
     </select>
 </mapper>

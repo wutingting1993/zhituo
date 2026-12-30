@@ -25,3 +25,6 @@ app:
     clickhouse-password: ${CLICKHOUSE_PASSWORD:}
     expert-service-base-url: ${EXPERT_SERVICE_BASE_URL:}
     trace-finish-window-minutes: ${TRACE_FINISH_WINDOW_MINUTES:10}
+    runtime-source: ${RUNTIME_SOURCE:legacy}
+    runtime-refresh-enabled: ${RUNTIME_REFRESH_ENABLED:false}
+    runtime-shard: ${RUNTIME_SHARD:}

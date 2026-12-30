@@ -6,10 +6,25 @@
         AND occurred_at &gt;= toDateTime64(#{startTime}, 3, 'Asia/Shanghai')
         AND occurred_at &lt; toDateTime64(#{eventsUntil}, 3, 'Asia/Shanghai')
     </sql>
+    <sql id="chainSearch">
+        <choose>
+            <when test="${completeChains} and chainMode">
+                notEmpty(trimBoth(ifNull(trace_id,''))) AND notEmpty(trimBoth(batch_id))
+                <if test="batchId != null">AND batch_id=#{batchId}</if>
+                <if test="traceId != null">AND trace_id=#{traceId}</if>
+            </when>
+            <otherwise><include refid="searchPeriod"/></otherwise>
+        </choose>
+    </sql>
     <sql id="detailPeriod">
+        <choose>
+            <when test="${completeChains} and chainTraceId != null">trace_id=#{chainTraceId}</when>
+            <otherwise>
         occurred_date BETWEEN toDate(substring(#{from}, 1, 10)) AND toDate(substring(#{to}, 1, 10))
         AND occurred_at &gt;= toDateTime64(#{from}, 3, 'Asia/Shanghai')
         AND occurred_at &lt; toDateTime64(#{to}, 3, 'Asia/Shanghai')
+            </otherwise>
+        </choose>
         AND batch_id IN <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
     </sql>
     <sql id="errorMatch">
@@ -21,8 +36,9 @@
         </if>
     </sql>
     <sql id="cacheSearchEvents">
-        FROM LQ13_DataGovernance.interface_monitor_event_all FINAL
-        WHERE <include refid="searchPeriod"/>
+        FROM <choose><when test="${completeChains} and chainMode">LQ13_DataGovernance.interface_monitor_event_v2_all</when>
+                <otherwise>LQ13_DataGovernance.interface_monitor_event_all</otherwise></choose> FINAL
+        WHERE <include refid="chainSearch"/>
             AND upper(trimBoth(toString(metric_scope))) = 'EXECUTION' AND upper(trimBoth(toString(event_phase))) = 'FINISH'
             AND upper(trimBoth(toString(cache_result))) IN ('HIT', 'MISS', 'READ_ERROR')
         <if test="batchId != null">AND batch_id = #{batchId}</if>
@@ -73,12 +89,12 @@
                 <bind name="cacheFilters" value="cacheStatuses.{#this.trim().toUpperCase(@java.util.Locale@ROOT)}"/>
                 <trim prefix="AND (" suffix=")" prefixOverrides="OR">
                     <if test="cacheFilters.size() &gt; 1 or !cacheFilters.contains('NOT_QUERIED')">
-                        OR batch_id GLOBAL IN
+                        OR <choose><when test="${completeChains} and chainMode">(trace_id,batch_id)</when><otherwise>batch_id</otherwise></choose> GLOBAL IN
                         (
                             WITH upper(trimBoth(toString(cache_result))) AS cache_state
-                            SELECT batch_id
+                            SELECT <if test="${completeChains} and chainMode">trace_id,</if> batch_id
                             <include refid="cacheSearchEvents"/>
-                            GROUP BY batch_id
+                            GROUP BY <if test="${completeChains} and chainMode">trace_id,</if> batch_id
                             HAVING arrayExists(status -&gt; status IN
                                 <foreach collection="cacheFilters" item="status" open="(" separator="," close=")">#{status}</foreach>,
                                 [multiIf(countIf(cache_state = 'HIT') &gt; 0 AND countIf(cache_state = 'MISS') &gt; 0, 'PARTIAL_HIT',
@@ -87,9 +103,9 @@
                         )
                     </if>
                     <if test="cacheFilters.contains('NOT_QUERIED')">
-                        OR batch_id GLOBAL NOT IN
+                        OR <choose><when test="${completeChains} and chainMode">(trace_id,batch_id)</when><otherwise>batch_id</otherwise></choose> GLOBAL NOT IN
                         (
-                            SELECT batch_id
+                            SELECT <if test="${completeChains} and chainMode">trace_id,</if> batch_id
                             <include refid="cacheSearchEvents"/>
                         )
                     </if>
@@ -163,7 +179,7 @@
         </where>
     </sql>
     <sql id="filteredChains">
-        <bind name="filterBatchElapsed" value="minBatchElapsedMillis != null"/>
+        <bind name="filterBatchElapsed" value="!${completeChains} and minBatchElapsedMillis != null"/>
         FROM (<include refid="com.cmbchina.infrastructure.monitor.dao.mapper.ChainStatisticsMapper.chains"/>) AS roots
         <where>
             <if test="batchId != null">AND batch_id = #{batchId}</if>
@@ -186,12 +202,24 @@
             <if test="interfaceIds != null">
                 AND hasAny(interface_ids, <foreach collection="interfaceIds" item="id" open="[" separator="," close="]">#{id}</foreach>)
             </if>
+            <if test="${completeChains} and minBatchElapsedMillis != null">
+                AND (trace_id,batch_id) GLOBAL IN (
+                    SELECT trace_id,batch_id FROM (
+                        SELECT trace_id,batch_id,ifNull(attempt_id,'') AS call_id,
+                            if(call_id='',sum(elapsed_millis),argMin(elapsed_millis,tuple(occurred_at,event_id))) AS duration
+                        FROM LQ13_DataGovernance.interface_monitor_batch_event_v2_all FINAL
+                        WHERE <include refid="chainSearch"/> AND entrypoint IN <include refid="engineBatchPaths"/>
+                            AND isNotNull(<include refid="batchCallMillis"/>)
+                        GROUP BY trace_id,batch_id,call_id
+                    ) GROUP BY trace_id,batch_id HAVING sum(duration)>=#{minBatchElapsedMillis}
+                )
+            </if>
             <if test="workflowId != null">
                 AND (trace_id, batch_id) GLOBAL IN
                 (
                     SELECT trace_id, batch_id
-                    FROM LQ13_DataGovernance.interface_monitor_event_all FINAL
-                    WHERE <include refid="searchPeriod"/>
+                    FROM LQ13_DataGovernance.interface_monitor_event${chainSuffix} FINAL
+                    WHERE <include refid="chainSearch"/>
                         AND upper(trimBoth(toString(metric_scope))) = 'WORKFLOW' AND upper(trimBoth(task_type)) != 'MODULE' AND node_id = #{workflowId}
                 )
             </if>
@@ -200,12 +228,12 @@
             </if>
             <if test="errorMessage != null">
                 AND ((trace_id, batch_id) GLOBAL IN
-                    (SELECT trace_id, batch_id FROM LQ13_DataGovernance.interface_monitor_event_all FINAL
-                     WHERE <include refid="searchPeriod"/> <include refid="interfaceMatch"/> <include refid="errorMatch"/>
+                    (SELECT trace_id, batch_id FROM LQ13_DataGovernance.interface_monitor_event${chainSuffix} FINAL
+                     WHERE <include refid="chainSearch"/> <include refid="interfaceMatch"/> <include refid="errorMatch"/>
                      <if test="interfaceIds == null">
                          UNION ALL
-                         SELECT trace_id, batch_id FROM LQ13_DataGovernance.interface_monitor_batch_event_all FINAL
-                         WHERE <include refid="searchPeriod"/> <include refid="errorMatch"/>
+                         SELECT trace_id, batch_id FROM LQ13_DataGovernance.interface_monitor_batch_event${chainSuffix} FINAL
+                         WHERE <include refid="chainSearch"/> <include refid="errorMatch"/>
                      </if>))
             </if>
             <if test="keyword != null"><include refid="payloadMatch"/></if>
@@ -218,6 +246,7 @@
             <when test="chainMode"><include refid="filteredChains"/></when>
             <otherwise><include refid="filteredStarts"/></otherwise>
         </choose>
+        <if test="${detailChains} and chainMode">SETTINGS optimize_move_to_prewhere=0</if>
     </select>
     <select id="findStarts" resultType="com.cmbchina.domain.monitor.model.MonitorTrace$Event">
         <choose>
@@ -227,6 +256,7 @@
                        root_bbk_id AS bbk_id, root_sap_id AS sap_id, data_type, chain_type,
                        'START' AS phase, root_status, toString(root_end) AS root_end_text, root_finish_id,
                        root_error_message, elapsed_ms AS root_elapsed
+                       <if test="${detailChains}">,toString(anchor_day) AS anchor_day</if>
                 <include refid="filteredChains"/>
                 ORDER BY root_start DESC, batch_id DESC, trace_id DESC
             </when>
@@ -240,13 +270,21 @@
             </otherwise>
         </choose>
         LIMIT #{pageSize} OFFSET #{offset}
+        <if test="${detailChains} and chainMode">SETTINGS optimize_move_to_prewhere=0</if>
     </select>
     <sql id="pageWindows">
         <foreach collection="windows" item="w" open="(" separator=" OR " close=")">
             (batch_id = #{w.batchId} AND trace_id = #{w.traceId}
+             <choose>
+                 <when test="${detailChains} and w.anchorDay != null">
+                     AND occurred_date BETWEEN toDate(#{w.anchorDay})-1 AND toDate(#{w.anchorDay})+1
+                 </when>
+                 <when test="!${completeChains}">
              AND occurred_date BETWEEN toDate(substring(#{w.engineFrom}, 1, 10)) AND toDate(substring(#{w.to}, 1, 10))
              AND occurred_at &gt;= toDateTime64(#{w.engineFrom}, 3, 'Asia/Shanghai')
-             AND occurred_at &lt; toDateTime64(#{w.to}, 3, 'Asia/Shanghai'))
+             AND occurred_at &lt; toDateTime64(#{w.to}, 3, 'Asia/Shanghai')
+                 </when>
+             </choose>)
         </foreach>
     </sql>
     <!-- 只汇总当前页。带标识的调用按 attempt 去重，历史记录优先按 FINISH 计数。 -->
@@ -276,14 +314,14 @@
                 SELECT batch_id, trace_id, event_id, occurred_at, 'HTTP' AS kind, upper(trimBoth(toString(event_phase))) AS phase,
                     ifNull(attempt_id, '') AS call_key, '' AS api, '' AS cache, ifNull(error_message, '') AS message,
                     <include refid="batchCallMillis"/> AS millis
-                FROM LQ13_DataGovernance.interface_monitor_batch_event_all FINAL
+                FROM LQ13_DataGovernance.interface_monitor_batch_event${chainSuffix} FINAL
                 WHERE <include refid="pageWindows"/> AND <include refid="engineBatchCall"/>
                 UNION ALL
                 WITH upper(trimBoth(toString(metric_scope))) AS scope, upper(trimBoth(toString(event_phase))) AS event_stage
                 SELECT batch_id, trace_id, event_id, occurred_at, scope, event_stage, '', ifNull(interface_id, ''),
                     if(scope = 'EXECUTION' AND event_stage = 'FINISH', ifNull(upper(trimBoth(toString(cache_result))), ''), ''),
                     ifNull(error_message, ''), NULL
-                FROM LQ13_DataGovernance.interface_monitor_event_all FINAL
+                FROM LQ13_DataGovernance.interface_monitor_event${chainSuffix} FINAL
                 WHERE <include refid="pageWindows"/> AND scope IN ('EXECUTION','DOWNSTREAM','UPSTREAM')
             )
             GROUP BY batch_id, trace_id, call_key
@@ -291,9 +329,11 @@
     </select>
     <sql id="batchCallWindow">
         batch_id = #{batchId} AND trace_id = #{traceId}
+        <if test="!${completeChains}">
         AND occurred_date BETWEEN toDate(substring(#{engineFrom}, 1, 10)) AND toDate(substring(#{to}, 1, 10))
         AND occurred_at &gt;= toDateTime64(#{engineFrom}, 3, 'Asia/Shanghai')
         AND occurred_at &lt; toDateTime64(#{to}, 3, 'Asia/Shanghai')
+        </if>
     </sql>
     <select id="findBatchCallEvents" resultType="com.cmbchina.domain.monitor.model.MonitorTrace$Event">
         SELECT event_id, toString(events.occurred_at) AS occurred_at, kind, phase, attempt_id, parent_attempt_id,
@@ -302,12 +342,12 @@
             SELECT event_id, occurred_at, 'HTTP' AS kind, upper(trimBoth(toString(event_phase))) AS phase, attempt_id, NULL AS parent_attempt_id,
                 NULL AS interface_id, NULL AS execution_id, NULL AS started_at, upper(trimBoth(toString(outcome))) AS outcome,
                 if(upper(trimBoth(toString(latency_scope))) = 'HTTP', elapsed_millis, NULL) AS elapsed_millis
-            FROM LQ13_DataGovernance.interface_monitor_batch_event_all FINAL
+            FROM LQ13_DataGovernance.interface_monitor_batch_event${chainSuffix} FINAL
             WHERE <include refid="batchCallWindow"/> AND <include refid="engineBatchCall"/>
             UNION ALL
             SELECT event_id, occurred_at, 'EXECUTION', upper(trimBoth(toString(event_phase))), NULL, parent_attempt_id, interface_id, execution_id,
                 toString(started_at), NULL, NULL
-            FROM LQ13_DataGovernance.interface_monitor_event_all FINAL
+            FROM LQ13_DataGovernance.interface_monitor_event${chainSuffix} FINAL
             WHERE <include refid="batchCallWindow"/> AND upper(trimBoth(toString(metric_scope))) = 'EXECUTION' AND notEmpty(ifNull(interface_id,''))
         ) AS events ORDER BY events.occurred_at, event_id
     </select>
@@ -327,7 +367,8 @@
                 if(upper(trimBoth(toString(latency_scope))) = 'HTTP', elapsed_millis, NULL) AS elapsed_millis, http_status,
                 interface_id, NULL AS execution_id,
                 attempt_id, NULL AS cache_result, error_code, error_message, rule_id, query_index, parent_attempt_id
-            FROM LQ13_DataGovernance.interface_monitor_batch_event_all FINAL
+            FROM <choose><when test="${completeChains} and chainTraceId != null">LQ13_DataGovernance.interface_monitor_batch_event_v2_all</when>
+                <otherwise>LQ13_DataGovernance.interface_monitor_batch_event_all</otherwise></choose> FINAL
             WHERE <include refid="detailPeriod"/>
             AND <choose>
                 <when test="includeRuleFailures"><include refid="batchTimelineEvent"/></when>
@@ -340,7 +381,8 @@
                 upper(trimBoth(toString(event_phase))), upper(trimBoth(toString(outcome))), NULL, NULL, elapsed_millis, http_status,
                 interface_id, execution_id, if(scope = 'EXECUTION', nullIf(execution_id, ''), attempt_id),
                 upper(trimBoth(toString(cache_result))), error_code, error_message, NULL, NULL, parent_attempt_id
-            FROM LQ13_DataGovernance.interface_monitor_event_all FINAL
+            FROM <choose><when test="${completeChains} and chainTraceId != null">LQ13_DataGovernance.interface_monitor_event_v2_all</when>
+                <otherwise>LQ13_DataGovernance.interface_monitor_event_all</otherwise></choose> FINAL
             WHERE <include refid="detailPeriod"/>
                 AND scope IN ('EXECUTION', 'DOWNSTREAM', 'UPSTREAM')
         ) AS events
@@ -356,12 +398,14 @@
             upper(trimBoth(external_events.task_type)) AS task_type,
             attempt_id, parent_attempt_id, node_id, node_name, toString(external_events.started_at) AS started_at,
             toString(toDate(external_events.started_at, 'Asia/Shanghai')) AS snapshot_date, error_code, error_message
-        FROM LQ13_DataGovernance.interface_monitor_event_all AS external_events FINAL
-        WHERE occurred_date BETWEEN toDate(substring(#{from}, 1, 10)) AND toDate(substring(#{to}, 1, 10))
+        FROM <choose><when test="${completeChains} and chainMode">LQ13_DataGovernance.interface_monitor_event_v2_all</when>
+                <otherwise>LQ13_DataGovernance.interface_monitor_event_all</otherwise></choose> AS external_events FINAL
+        WHERE batch_id = #{batchId} AND trace_id = #{traceId}
+            <if test="!${completeChains} or !chainMode">
+            AND occurred_date BETWEEN toDate(substring(#{from}, 1, 10)) AND toDate(substring(#{to}, 1, 10))
             AND external_events.occurred_at &gt;= toDateTime64(#{from}, 3, 'Asia/Shanghai')
             AND external_events.occurred_at &lt; toDateTime64(#{to}, 3, 'Asia/Shanghai')
-            AND batch_id = #{batchId}
-            AND trace_id = #{traceId}
+            </if>
             AND scope IN ('WORKFLOW', 'SERVICE')
     </select>
     <sql id="timelineEnginePeriods">

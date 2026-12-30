@@ -22,10 +22,10 @@ public interface MonitorTraceMapper {
     List<Event> findBatchCallEvents(TimelineWindow window);
 
     List<Event> findEvents(@Param("ids") Set<String> batchIds, @Param("from") String from, @Param("to") String to,
-            @Param("includeRuleFailures") boolean includeRuleFailures);
+            @Param("includeRuleFailures") boolean includeRuleFailures, @Param("chainTraceId") String chainTraceId);
 
     List<Event> findExternalEvents(@Param("batchId") String batchId, @Param("traceId") String traceId, @Param("from") String from,
-            @Param("to") String to);
+            @Param("to") String to, @Param("chainMode") boolean chainMode);
 
     List<TimeRange> findTimeRanges(@Param("windows") List<TimelineWindow> windows);
 

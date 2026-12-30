@@ -63,8 +63,8 @@ public class MonitorTraceSupportImpl implements MonitorTraceSupport {
     }
 
     @Override
-    public List<Event> findEvents(Set<String> ids, String from, String to, boolean includeRuleFailures) {
-        List<Event> events = traceMapper.findEvents(ids, from, to, includeRuleFailures);
+    public List<Event> findEvents(Set<String> ids, String from, String to, boolean includeRuleFailures, String chainTraceId) {
+        List<Event> events = traceMapper.findEvents(ids, from, to, includeRuleFailures, chainTraceId);
         if (!includeRuleFailures) {
             return events;
         }
@@ -108,8 +108,8 @@ public class MonitorTraceSupportImpl implements MonitorTraceSupport {
     }
 
     @Override
-    public List<Event> findExternalEvents(String batchId, String traceId, String from, String to) {
-        return traceMapper.findExternalEvents(batchId, traceId, from, to);
+    public List<Event> findExternalEvents(String batchId, String traceId, String from, String to, boolean chainMode) {
+        return traceMapper.findExternalEvents(batchId, traceId, from, to, chainMode);
     }
 
     @Override

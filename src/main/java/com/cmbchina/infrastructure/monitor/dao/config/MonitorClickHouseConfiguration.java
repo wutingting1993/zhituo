@@ -2,10 +2,12 @@ package com.cmbchina.infrastructure.monitor.dao.config;
 
 import com.cmbchina.infrastructure.monitor.dao.mapper.ChainStatisticsMapper;
 import com.cmbchina.infrastructure.monitor.dao.mapper.SkillRuntimeMapper;
+import com.cmbchina.infrastructure.monitor.dao.mapper.RuntimeRefreshMapper;
 import com.cmbchina.infrastructure.monitor.dao.mapper.MonitorStatisticsMapper;
 import com.cmbchina.infrastructure.monitor.dao.mapper.MonitorTraceMapper;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.Properties;
 import org.apache.ibatis.builder.xml.XMLMapperBuilder;
 import org.apache.ibatis.mapping.Environment;
 import org.apache.ibatis.session.SqlSessionFactoryBuilder;
@@ -24,6 +26,9 @@ import org.springframework.scheduling.annotation.EnableAsync;
 @EnableAsync
 @ConditionalOnProperty(name = "app.monitor.mock-enabled", havingValue = "false", matchIfMissing = true)
 public class MonitorClickHouseConfiguration {
+    @Value("${app.monitor.runtime-source:legacy}")
+    private String runtimeSource;
+
     @Bean
     public MonitorClickHouseSession monitorClickHouseSession(@Value("${app.monitor.clickhouse-jdbc-url:}") String url,
             @Value("${app.monitor.clickhouse-user:default}") String user, @Value("${app.monitor.clickhouse-password:}") String password)
@@ -34,10 +39,17 @@ public class MonitorClickHouseConfiguration {
         Environment environment = new Environment("monitorClickHouse", new SpringManagedTransactionFactory(), dataSource);
         org.apache.ibatis.session.Configuration configuration = new org.apache.ibatis.session.Configuration(environment);
         configuration.setMapUnderscoreToCamelCase(true);
+        Properties variables = new Properties();
+        boolean complete = "raw".equals(runtimeSource) || "detail".equals(runtimeSource);
+        variables.setProperty("completeChains", Boolean.toString(complete));
+        variables.setProperty("detailChains", Boolean.toString("detail".equals(runtimeSource)));
+        variables.setProperty("chainSuffix", complete ? "_v2_all" : "_all");
+        configuration.setVariables(variables);
         parseMapper(configuration, "clickhouse/MonitorStatisticsMapper.xml");
         parseMapper(configuration, "clickhouse/ChainStatisticsMapper.xml");
         parseMapper(configuration, "clickhouse/SkillRuntimeMapper.xml");
         parseMapper(configuration, "clickhouse/MonitorTraceMapper.xml");
+        parseMapper(configuration, "clickhouse/RuntimeRefreshMapper.xml");
         return new MonitorClickHouseSession(new SqlSessionTemplate(new SqlSessionFactoryBuilder().build(configuration)));
     }
 
@@ -51,6 +63,11 @@ public class MonitorClickHouseConfiguration {
     @Bean
     public MonitorStatisticsMapper monitorStatisticsMapper(MonitorClickHouseSession session) {
         return session.template.getMapper(MonitorStatisticsMapper.class);
+    }
+
+    @Bean
+    public RuntimeRefreshMapper runtimeRefreshMapper(MonitorClickHouseSession session) {
+        return session.template.getMapper(RuntimeRefreshMapper.class);
     }
 
     @Bean

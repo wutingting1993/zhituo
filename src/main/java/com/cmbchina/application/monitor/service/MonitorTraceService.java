@@ -101,7 +101,7 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
                 return new Page(chainPage(page, query, experts), total, pageNumber);
             }
             Set<String> ids = page.stream().map(Event::getBatchId).collect(Collectors.toSet());
-            List<Event> events = support.findEvents(ids, page.get(page.size() - 1).getOccurredAt(), query.getEventsUntil(), false);
+            List<Event> events = support.findEvents(ids, page.get(page.size() - 1).getOccurredAt(), query.getEventsUntil(), false, null);
             Map<String, List<Event>> byBatch = events.stream().collect(Collectors.groupingBy(Event::getBatchId));
             Map<String, NamedId> interfaces = interfaces(events);
             List<Batch> result = page.stream().map(start -> summarize(start, byBatch.getOrDefault(start.getBatchId(), Collections.emptyList()),
@@ -164,14 +164,14 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
         if (batchId == null) {
             throw invalid("批次 ID 必填");
         }
-        validateRoot(locator);
+        String chainTraceId = validateRoot(locator);
         try {
             ExpertDirectory directory = expertDirectory.load();
             if (support == null) {
                 return new Detail(null, Collections.emptyList());
             }
             List<Event> events = support.findEvents(Collections.singleton(batchId), TIME.format(start),
-                    TIME.format(start.plusMinutes(finishWindowMinutes)), true);
+                    TIME.format(start.plusMinutes(finishWindowMinutes)), true, chainTraceId);
             events.forEach(this::decorate);
             Event entry = locator.isChainMode() ? findRoot(locator, start, batchId) : findEntry(events, start, term(locator.getAttemptId()));
             if (entry == null) {
@@ -200,7 +200,7 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
                     ? batch
                     : batch.toBuilder().timeRange(support.findTimeRanges(Collections.singletonList(window)).stream().findFirst().orElse(null))
                             .build();
-            List<Event> timeline = detailTimeline(window, events);
+            List<Event> timeline = detailTimeline(window, events, locator.isChainMode());
             timeline.forEach(this::decorate);
             return new Detail(withRange, timeline);
         } catch (DataAccessException error) {
@@ -217,10 +217,12 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
                 .orElse(null);
     }
 
-    private void validateRoot(Cursor locator) {
-        if (locator.isChainMode() && term(locator.getTraceId()) == null) {
+    private String validateRoot(Cursor locator) {
+        String traceId = locator.isChainMode() ? term(locator.getTraceId()) : null;
+        if (locator.isChainMode() && traceId == null) {
             throw invalid("链路详情需要跟踪 ID");
         }
+        return traceId;
     }
 
     private Event findRoot(Cursor locator, LocalDateTime start, String batchId) {
@@ -256,7 +258,7 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
     private TimelineWindow timelineWindow(Event entry) {
         LocalDateTime anchor = parse(entry.getOccurredAt());
         return TimelineWindow.builder().batchId(entry.getBatchId()).traceId(hasValue(entry.getTraceId()) ? entry.getTraceId() : null)
-                .engineFrom(entry.getOccurredAt()).externalFrom(TIME.format(anchor.minusDays(EXTERNAL_LOOKBACK_DAYS)))
+                .anchorDay(entry.getAnchorDay()).engineFrom(entry.getOccurredAt()).externalFrom(TIME.format(anchor.minusDays(EXTERNAL_LOOKBACK_DAYS)))
                 .to(TIME.format(anchor.plusMinutes(finishWindowMinutes))).build();
     }
 
@@ -268,12 +270,12 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
                 .collect(Collectors.toList());
     }
 
-    private List<Event> detailTimeline(TimelineWindow window, List<Event> events) {
+    private List<Event> detailTimeline(TimelineWindow window, List<Event> events, boolean chainMode) {
         if (window.getTraceId() == null) {
             return events;
         }
         List<Event> timeline = new ArrayList<>(events);
-        timeline.addAll(support.findExternalEvents(window.getBatchId(), window.getTraceId(), window.getExternalFrom(), window.getTo()));
+        timeline.addAll(support.findExternalEvents(window.getBatchId(), window.getTraceId(), window.getExternalFrom(), window.getTo(), chainMode));
         timeline.sort(Comparator.comparing(Event::getOccurredAt).thenComparing(Event::getEventId));
         return timeline;
     }
