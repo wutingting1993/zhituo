@@ -42,4 +42,6 @@ public class RuntimeAggregate {
     private Double listP95Ms;
     private Double planP90Ms;
     private Double planP95Ms;
+    private Double moduleTotalP90Ms;
+    private Double moduleTotalP95Ms;
 }
