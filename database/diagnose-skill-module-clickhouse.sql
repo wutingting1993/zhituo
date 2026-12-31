@@ -19,7 +19,7 @@ SELECT task_type, hex(task_type) AS type_hex, source, hex(ifNull(source, '')) AS
         AND notEmpty(ifNull(trace_id, '')) AND notEmpty(batch_id) AND notEmpty(trimBoth(agent_id))
         AND notEmpty(ifNull(sap_id, '')) AND notEmpty(ifNull(attempt_id, ''))
         AND notEmpty(ifNull(node_id, ''))) AS module_ok_events
-FROM LQ13_DataGovernance.interface_monitor_event_all FINAL
+FROM LQ13_DataGovernance.interface_monitor_event_all_v2 FINAL
 WHERE occurred_date BETWEEN toDate(toDateTime64('2026-12-25 00:00:00.000', 3, 'Asia/Shanghai'))
         AND toDate(addMinutes(toDateTime64('2026-12-26 00:00:00.000', 3, 'Asia/Shanghai'), 10))
     AND occurred_at >= toDateTime64('2026-12-25 00:00:00.000', 3, 'Asia/Shanghai')
@@ -68,7 +68,7 @@ FROM
                 metric_scope = 'WORKFLOW' AND typ = 'MODULE' AS is_module,
                 metric_scope = 'WORKFLOW' AND typ IN ('LIST', 'PLAN') AS is_root,
                 env IN ('PROD', '') AND notEmpty(ifNull(sap_id, '')) AND notEmpty(ifNull(attempt_id, '')) AS eligible
-            FROM LQ13_DataGovernance.interface_monitor_event_all FINAL
+            FROM LQ13_DataGovernance.interface_monitor_event_all_v2 FINAL
             WHERE occurred_date BETWEEN toDate(toDateTime64('2026-12-25 00:00:00.000', 3, 'Asia/Shanghai'))
                     AND toDate(addMinutes(toDateTime64('2026-12-26 00:00:00.000', 3, 'Asia/Shanghai'), 10))
                 AND occurred_at >= toDateTime64('2026-12-25 00:00:00.000', 3, 'Asia/Shanghai')
@@ -91,7 +91,7 @@ SELECT trace_id, hex(trace_id) AS trace_hex, occurred_at, started_at, metric_sco
     source, hex(ifNull(source, '')) AS source_hex, agent_id, hex(agent_id) AS agent_hex,
     batch_id, hex(batch_id) AS batch_hex, notEmpty(ifNull(sap_id, '')) AS has_sap,
     attempt_id, parent_attempt_id, node_id, cache_result, outcome
-FROM LQ13_DataGovernance.interface_monitor_event_all FINAL
+FROM LQ13_DataGovernance.interface_monitor_event_all_v2 FINAL
 WHERE occurred_date BETWEEN toDate(toDateTime64('2026-12-25 00:00:00.000', 3, 'Asia/Shanghai'))
         AND toDate(addMinutes(toDateTime64('2026-12-26 00:00:00.000', 3, 'Asia/Shanghai'), 10))
     AND occurred_at >= toDateTime64('2026-12-25 00:00:00.000', 3, 'Asia/Shanghai')
@@ -104,7 +104,7 @@ WHERE occurred_date BETWEEN toDate(toDateTime64('2026-12-25 00:00:00.000', 3, 'A
                 upper(trimBoth(task_type)) = 'MODULE', 2,
                 upper(trimBoth(task_type)) = 'PLAN', 1, 0),
             occurred_at, trace_id))
-        FROM LQ13_DataGovernance.interface_monitor_event_all FINAL
+        FROM LQ13_DataGovernance.interface_monitor_event_all_v2 FINAL
         WHERE occurred_date BETWEEN toDate(toDateTime64('2026-12-25 00:00:00.000', 3, 'Asia/Shanghai'))
                 AND toDate(addMinutes(toDateTime64('2026-12-26 00:00:00.000', 3, 'Asia/Shanghai'), 10))
             AND occurred_at >= toDateTime64('2026-12-25 00:00:00.000', 3, 'Asia/Shanghai')
@@ -159,7 +159,7 @@ FROM (
                 sumIf(ifNull(tokens,0),event_phase='START') AS tin,
                 sumIf(ifNull(tokens,0),event_phase='FINISH') AS tout,
                 count(tokens) AS coverage, 0 AS has_debug
-            FROM LQ13_DataGovernance.interface_monitor_event_all FINAL
+            FROM LQ13_DataGovernance.interface_monitor_event_all_v2 FINAL
             WHERE occurred_date BETWEEN toDate(toDateTime64('2026-12-25 00:00:00.000', 3, 'Asia/Shanghai'))
                     AND toDate(addMinutes(toDateTime64('2026-12-26 00:00:00.000', 3, 'Asia/Shanghai'), 10))
                 AND occurred_at >= toDateTime64('2026-12-25 00:00:00.000', 3, 'Asia/Shanghai')
@@ -178,7 +178,7 @@ FROM (
             FROM (
                 SELECT trace_id, agent_id, batch_id, ifNull(started_at,occurred_at) AS start_at, occurred_at, event_phase,
                     trimBoth(ifNull(source,''))='DEBUG' AS is_debug
-                FROM LQ13_DataGovernance.interface_monitor_event_all FINAL
+                FROM LQ13_DataGovernance.interface_monitor_event_all_v2 FINAL
                 WHERE occurred_date BETWEEN toDate(toDateTime64('2026-12-25 00:00:00.000', 3, 'Asia/Shanghai'))
                         AND toDate(addMinutes(toDateTime64('2026-12-26 00:00:00.000', 3, 'Asia/Shanghai'), 10))
                     AND occurred_at >= toDateTime64('2026-12-25 00:00:00.000', 3, 'Asia/Shanghai')
@@ -187,7 +187,7 @@ FROM (
                     AND ((metric_scope != 'WORKFLOW' AND trimBoth(ifNull(source,'')) IN ('PROD','')) OR is_debug)
                 UNION ALL
                 SELECT trace_id, agent_id, batch_id, occurred_at AS start_at, occurred_at, event_phase, 0 AS is_debug
-                FROM LQ13_DataGovernance.interface_monitor_batch_event_all FINAL
+                FROM LQ13_DataGovernance.interface_monitor_batch_event_all_v2 FINAL
                 WHERE occurred_date BETWEEN toDate(toDateTime64('2026-12-25 00:00:00.000', 3, 'Asia/Shanghai'))
                         AND toDate(addMinutes(toDateTime64('2026-12-26 00:00:00.000', 3, 'Asia/Shanghai'), 10))
                     AND occurred_at >= toDateTime64('2026-12-25 00:00:00.000', 3, 'Asia/Shanghai')

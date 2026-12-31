@@ -1,6 +1,7 @@
 package com.cmbchina.application.monitor.service;
 
 import com.cmbchina.application.monitor.api.SkillRuntimeApplicationService;
+import com.cmbchina.application.monitor.api.dto.RuntimeRefreshRequest;
 import com.cmbchina.application.monitor.api.dto.SkillRuntimeRequest;
 import com.cmbchina.application.monitor.api.dto.SkillRuntimeRow;
 import com.cmbchina.domain.monitor.model.ExpertDirectory;
@@ -8,11 +9,14 @@ import com.cmbchina.domain.monitor.model.RuntimeAggregate;
 import com.cmbchina.domain.monitor.model.RuntimeFilter;
 import com.cmbchina.domain.monitor.model.MonitorTrace.NamedId;
 import com.cmbchina.domain.monitor.support.ExpertDirectorySupport;
+import com.cmbchina.domain.monitor.support.RuntimeRefreshSupport;
 import com.cmbchina.domain.monitor.support.SkillRuntimeSupport;
 import com.cmbchina.infrastructure.common.ResponseEnum;
 import com.cmbchina.infrastructure.common.exception.BusinessException;
 import com.cmbchina.infrastructure.common.util.BbkUtil;
 import java.time.LocalDateTime;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.time.format.ResolverStyle;
@@ -22,7 +26,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
@@ -33,21 +36,53 @@ public class SkillRuntimeService implements SkillRuntimeApplicationService {
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm:ss.SSS").withResolverStyle(ResolverStyle.STRICT);
     @Autowired(required = false)
     private SkillRuntimeSupport support;
+    @Autowired(required = false)
+    private RuntimeRefreshSupport refreshSupport;
     @Autowired
     private ExpertDirectorySupport expertDirectory;
-    @Value("${app.monitor.trace-finish-window-minutes}")
-    private long finishWindowMinutes;
+
+    @Override
+    public String refresh(RuntimeRefreshRequest request) {
+        if (refreshSupport == null) {
+            throw new BusinessException(ResponseEnum.MONITOR_UPSTREAM_ERROR);
+        }
+        try {
+            if (request == null || (request.getStartTime() == null && request.getEndTime() == null)) {
+                return TIME.format(refreshSupport.refresh(null, null));
+            }
+            if (!StringUtils.hasText(request.getStartTime()) || !StringUtils.hasText(request.getEndTime())) {
+                throw new BusinessException(ResponseEnum.VALIDATION_ERROR.getCode(), "补算需同时指定开始和结束时间", null);
+            }
+            LocalDateTime start = LocalDateTime.parse(request.getStartTime(), TIME);
+            LocalDateTime end = LocalDateTime.parse(request.getEndTime(), TIME);
+            validateReplay(start, end);
+            return TIME.format(refreshSupport.refresh(start, end));
+        } catch (DateTimeParseException error) {
+            throw new BusinessException(ResponseEnum.VALIDATION_ERROR.getCode(), "时间格式应为 yyyy-MM-dd HH:mm:ss.SSS", error);
+        } catch (DataAccessException error) {
+            throw new BusinessException(ResponseEnum.MONITOR_UPSTREAM_ERROR, error);
+        }
+    }
+
+    private void validateReplay(LocalDateTime start, LocalDateTime end) {
+        if (!start.isBefore(end)) {
+            throw new BusinessException(ResponseEnum.VALIDATION_ERROR.getCode(), "补算开始时间必须早于结束时间", null);
+        }
+        if (start.getYear() < 1970 || end.isAfter(LocalDate.now(ZoneId.of("Asia/Shanghai")).plusDays(1).atStartOfDay())) {
+            throw new BusinessException(ResponseEnum.VALIDATION_ERROR.getCode(), "补算范围须在1970年起至明日零点之间", null);
+        }
+    }
 
     @Override
     public List<SkillRuntimeRow> statistics(SkillRuntimeRequest request) {
-        LocalDateTime end = validateTimeRange(request);
+        validateTimeRange(request);
         validateScope(request);
         if (support == null) {
             throw new BusinessException(ResponseEnum.MONITOR_UPSTREAM_ERROR);
         }
         try {
             ExpertDirectory directory = expertDirectory.load();
-            List<RuntimeAggregate> rows = support.query(filter(request, end, directory));
+            List<RuntimeAggregate> rows = support.query(filter(request, directory));
             Set<String> ids = rows.stream().map(RuntimeAggregate::getAgentId).filter(id -> id != null && !id.isEmpty()).collect(Collectors.toSet());
             Map<String, NamedId> labels = directory.find(ids);
             return rows.stream().map(item -> row(item, labels.get(item.getAgentId()))).collect(Collectors.toList());
@@ -56,14 +91,13 @@ public class SkillRuntimeService implements SkillRuntimeApplicationService {
         }
     }
 
-    private LocalDateTime validateTimeRange(SkillRuntimeRequest request) {
+    private void validateTimeRange(SkillRuntimeRequest request) {
         try {
             LocalDateTime start = LocalDateTime.parse(request.getStartTime(), TIME);
             LocalDateTime end = LocalDateTime.parse(request.getEndTime(), TIME);
             if (!end.isAfter(start) || !ChainStatisticsService.withinMonitorDates(start, end)) {
                 throw new BusinessException(ResponseEnum.VALIDATION_ERROR.getCode(), "请选择最近六个月内的有效日期范围", null);
             }
-            return end;
         } catch (DateTimeParseException error) {
             throw new BusinessException(ResponseEnum.VALIDATION_ERROR.getCode(), "时间格式应为 yyyy-MM-dd HH:mm:ss.SSS", error);
         }
@@ -83,11 +117,10 @@ public class SkillRuntimeService implements SkillRuntimeApplicationService {
         }
     }
 
-    private RuntimeFilter filter(SkillRuntimeRequest request, LocalDateTime end, ExpertDirectory directory) {
+    private RuntimeFilter filter(SkillRuntimeRequest request, ExpertDirectory directory) {
         return RuntimeFilter.builder().startTime(request.getStartTime()).endTime(request.getEndTime()).view(request.getView())
-                .catalogIds(directory.getNames().keySet()).eventsUntil(TIME.format(end.plusMinutes(finishWindowMinutes)))
-                .agentId(request.getAgentId()).traceId(request.getTraceId()).batchId(request.getBatchId()).sapId(request.getSapId())
-                .bbkIds(BbkUtil.branchIds(request.getBbkId())).taskType(request.getTaskType()).status(request.getStatus())
+                .catalogIds(directory.getNames().keySet()).agentId(request.getAgentId()).traceId(request.getTraceId()).batchId(request.getBatchId())
+                .sapId(request.getSapId()).bbkIds(BbkUtil.branchIds(request.getBbkId())).taskType(request.getTaskType()).status(request.getStatus())
                 .pageSize(request.getPageSize()).offset((request.getPage() - 1L) * request.getPageSize()).build();
     }
 

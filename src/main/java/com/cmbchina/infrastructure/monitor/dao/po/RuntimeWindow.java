@@ -11,6 +11,8 @@ import lombok.Getter;
 public class RuntimeWindow {
     private String fromTime;
     private String untilTime;
+    private boolean replay;
+    private String shard;
     private long version;
     private String cursor;
     private final int pageSize = 10000;

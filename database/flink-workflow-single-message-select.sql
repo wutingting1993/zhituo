@@ -3,12 +3,11 @@
 -- elapsedMillis 为 BIGINT，其余为 STRING。时间为北京时间 yyyy-MM-dd HH:mm:ss.SSS。
 -- 假设版本为 1，input/output 为脱敏文本，NULL 表示未采集。两个 SELECT 组分别绑定 Sink。
 
--- LQ13_DataGovernance.interface_monitor_event
+-- LQ13_DataGovernance.interface_monitor_event_all_v2
 SELECT
     CONCAT(eventId, '-', 'START') AS `event_id`,
     CAST(1 AS INT) AS `schema_version`,
     CAST(startedAt AS TIMESTAMP(3)) AS `occurred_at`,
-    CAST(SUBSTRING(startedAt, 1, 10) AS DATE) AS `occurred_date`,
     batchId AS `batch_id`,
     traceId AS `trace_id`,
     '' AS `execution_id`,
@@ -39,7 +38,6 @@ SELECT
     CONCAT(eventId, '-', 'FINISH') AS `event_id`,
     CAST(1 AS INT) AS `schema_version`,
     CAST(finishedAt AS TIMESTAMP(3)) AS `occurred_at`,
-    CAST(SUBSTRING(finishedAt, 1, 10) AS DATE) AS `occurred_date`,
     batchId AS `batch_id`,
     traceId AS `trace_id`,
     '' AS `execution_id`,
@@ -64,7 +62,7 @@ SELECT
     parentAttemptId AS `parent_attempt_id`
 FROM workflow_kafka;
 
--- LQ13_DataGovernance.interface_monitor_payload
+-- LQ13_DataGovernance.interface_monitor_payload_all_v2
 SELECT
     CAST(SUBSTRING(startedAt, 1, 10) AS DATE) AS `batch_date`,
     batchId AS `batch_id`,

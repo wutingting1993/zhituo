@@ -5,7 +5,6 @@ import com.cmbchina.domain.monitor.model.MonitorBatchMetric;
 import com.cmbchina.domain.monitor.model.MonitorFilter;
 import com.cmbchina.domain.monitor.model.MonitorMetricRow;
 import com.cmbchina.domain.monitor.model.MonitorRange;
-import com.cmbchina.domain.monitor.model.MonitorRefreshCommand;
 import com.cmbchina.domain.monitor.model.MonitorTrace.NamedId;
 import java.util.List;
 import java.util.Map;
@@ -22,9 +21,6 @@ public interface MonitorDataSupport {
 
     /** 获取离线统计覆盖记录。 */
     List<MonitorCoverage> queryCoverage(MonitorRange request);
-
-    /** 调用离线统计更新接口。 */
-    void refresh(MonitorRefreshCommand request);
 
     /** 查询配置接口名称。 */
     Map<String, NamedId> interfaceNames(Set<String> ids);

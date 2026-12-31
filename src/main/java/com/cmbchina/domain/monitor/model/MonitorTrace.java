@@ -57,8 +57,6 @@ public final class MonitorTrace {
         @JsonIgnore
         private Long minBatchElapsedMillis;
         @JsonIgnore
-        private long finishWindowMinutes;
-        @JsonIgnore
         private String eventsUntil;
         @JsonIgnore
         private long offset;

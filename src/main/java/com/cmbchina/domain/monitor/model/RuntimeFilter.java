@@ -7,13 +7,11 @@ import lombok.Getter;
 import lombok.Builder;
 /** 技能执行时间窗和查询维度。 */
 @Getter
-@Builder(toBuilder = true)
+@Builder
 public class RuntimeFilter {
     private String startTime;
     private String endTime;
-    private String eventsUntil;
     private String view;
-    private String runtimeSource;
     private String agentId;
     private Set<String> catalogIds;
     private String traceId;

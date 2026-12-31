@@ -411,7 +411,6 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
         validateSelections(query.getCacheStatuses(), CACHE_STATUSES, "缓存结果无效");
         query.setPageNumber(pageNumber);
         query.setPageSize(limit);
-        query.setFinishWindowMinutes(finishWindowMinutes);
         query.setEventsUntil(TIME.format(end.plusMinutes(finishWindowMinutes)));
         query.setTraceId(term(query.getTraceId()));
         query.setBatchId(term(query.getBatchId()));

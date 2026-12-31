@@ -3,7 +3,6 @@ package com.cmbchina.application.monitor.api;
 import com.cmbchina.application.monitor.api.dto.MonitorQuery;
 import com.cmbchina.application.monitor.api.dto.MonitorBatchResponse;
 import com.cmbchina.application.monitor.api.dto.ExpertCatalogItem;
-import com.cmbchina.application.monitor.api.dto.MonitorRefresh;
 import com.cmbchina.application.monitor.api.dto.MonitorQueryResponse;
 import java.util.List;
 
@@ -34,6 +33,4 @@ public interface MonitorApplicationService {
     /** 查询专家批量请求完整周期的分钟统计。 */
     MonitorBatchResponse batchMetrics(MonitorQuery request);
 
-    /** 触发指定周期的离线统计更新。 */
-    void refresh(MonitorRefresh request);
 }

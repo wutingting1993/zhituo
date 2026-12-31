@@ -1,5 +1,7 @@
 package com.cmbchina.infrastructure.monitor.dao.config;
 
+import com.cmbchina.infrastructure.common.ResponseEnum;
+import com.cmbchina.infrastructure.common.exception.BusinessException;
 import com.cmbchina.infrastructure.monitor.dao.mapper.ChainStatisticsMapper;
 import com.cmbchina.infrastructure.monitor.dao.mapper.SkillRuntimeMapper;
 import com.cmbchina.infrastructure.monitor.dao.mapper.RuntimeRefreshMapper;
@@ -7,7 +9,8 @@ import com.cmbchina.infrastructure.monitor.dao.mapper.MonitorStatisticsMapper;
 import com.cmbchina.infrastructure.monitor.dao.mapper.MonitorTraceMapper;
 import java.io.IOException;
 import java.io.InputStream;
-import java.util.Properties;
+import java.net.URI;
+import java.net.URISyntaxException;
 import org.apache.ibatis.builder.xml.XMLMapperBuilder;
 import org.apache.ibatis.mapping.Environment;
 import org.apache.ibatis.session.SqlSessionFactoryBuilder;
@@ -19,32 +22,49 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
-import org.springframework.scheduling.annotation.EnableAsync;
 
 /** 为监控查询注册独立的 ClickHouse Mapper，保留 MySQL 的自动配置。 */
 @Configuration(proxyBeanMethods = false)
-@EnableAsync
 @ConditionalOnProperty(name = "app.monitor.mock-enabled", havingValue = "false", matchIfMissing = true)
 public class MonitorClickHouseConfiguration {
-    @Value("${app.monitor.runtime-source:legacy}")
-    private String runtimeSource;
+    @Value("${app.monitor.clickhouse-jdbc-url:}")
+    private String jdbcUrl;
+    @Value("${app.monitor.clickhouse-user:default}")
+    private String user;
+    @Value("${app.monitor.clickhouse-password:}")
+    private String password;
 
     @Bean
-    public MonitorClickHouseSession monitorClickHouseSession(@Value("${app.monitor.clickhouse-jdbc-url:}") String url,
-            @Value("${app.monitor.clickhouse-user:default}") String user, @Value("${app.monitor.clickhouse-password:}") String password)
-            throws IOException {
+    public MonitorClickHouseSession monitorClickHouseSession() throws IOException {
+        return createSession(jdbcUrl);
+    }
+
+    /** 集群元数据给出原生协议端口，分片 HTTP 连接沿用配置的协议、端口、库和参数。 */
+    public RuntimeRefreshMapper shardMapper(String host) {
+        try {
+            int offset = jdbcUrl.indexOf("://");
+            if (offset < 0) {
+                throw new IllegalArgumentException("刷新需要 ClickHouse HTTP 地址");
+            }
+            URI endpoint = URI.create("http" + jdbcUrl.substring(offset));
+            if (endpoint.getHost() == null || endpoint.getUserInfo() != null) {
+                throw new IllegalArgumentException("刷新需要单一 ClickHouse HTTP 地址");
+            }
+            String authority = new URI("http", null, host, endpoint.getPort(), null, null, null).getRawAuthority();
+            String url = jdbcUrl.substring(0, offset + 3) + authority + jdbcUrl.substring(offset + 3 + endpoint.getRawAuthority().length());
+            return createSession(url).template.getMapper(RuntimeRefreshMapper.class);
+        } catch (IOException | URISyntaxException | IllegalArgumentException error) {
+            throw new BusinessException(ResponseEnum.MONITOR_UPSTREAM_ERROR, error);
+        }
+    }
+
+    private MonitorClickHouseSession createSession(String url) throws IOException {
         DriverManagerDataSource dataSource = new DriverManagerDataSource(url, user, password);
         dataSource.setDriverClassName("com.clickhouse.jdbc.ClickHouseDriver");
 
         Environment environment = new Environment("monitorClickHouse", new SpringManagedTransactionFactory(), dataSource);
         org.apache.ibatis.session.Configuration configuration = new org.apache.ibatis.session.Configuration(environment);
         configuration.setMapUnderscoreToCamelCase(true);
-        Properties variables = new Properties();
-        boolean complete = "raw".equals(runtimeSource) || "detail".equals(runtimeSource);
-        variables.setProperty("completeChains", Boolean.toString(complete));
-        variables.setProperty("detailChains", Boolean.toString("detail".equals(runtimeSource)));
-        variables.setProperty("chainSuffix", complete ? "_v2_all" : "_all");
-        configuration.setVariables(variables);
         parseMapper(configuration, "clickhouse/MonitorStatisticsMapper.xml");
         parseMapper(configuration, "clickhouse/ChainStatisticsMapper.xml");
         parseMapper(configuration, "clickhouse/SkillRuntimeMapper.xml");

@@ -91,7 +91,7 @@ FROM (
     FROM filtered
 );
 
--- result_table_name = "interface_monitor_event"
+-- result_table_name = "interface_monitor_event_all_v2"
 SELECT
     schema_version,
     bbk_id,
@@ -118,7 +118,6 @@ SELECT
     task_type,
     inputToken AS tokens,
     '' as cache_result,
-    UDF_DATE_FORMAT (inTime, 'yyyy-MM-dd', 'yyyy-MM-dd HH:mm:ss.SSS') as occurred_date,
     agent_version
 FROM events
 UNION ALL
@@ -152,23 +151,15 @@ SELECT
         WHEN 'false' THEN 'MISS'
         ELSE ''
     END AS cache_result,
-    UDF_DATE_FORMAT (outTime, 'yyyy-MM-dd', 'yyyy-MM-dd HH:mm:ss.SSS') as occurred_date,
     agent_version
 FROM events;
 
--- result_table_name = "interface_monitor_payload"
+-- result_table_name = "interface_monitor_payload_all_v2"
 SELECT
-    schema_version,
-    bbk_id,
     trace_id,
-    agent_id,
     batch_id,
-    parent_attempt_id,
     attempt_id,
-    sap_id,
-    source,
     node_id,
-    node_name,
     'WORKFLOW' AS node_kind,
     'REQUEST' AS direction,
     eventDate AS batch_date,
@@ -179,17 +170,10 @@ SELECT
 FROM events
 UNION ALL
 SELECT
-    schema_version,
-    bbk_id,
     trace_id,
-    agent_id,
     batch_id,
-    parent_attempt_id,
     attempt_id,
-    sap_id,
-    source,
     node_id,
-    node_name,
     'WORKFLOW' AS node_kind,
     'RESPONSE' AS direction,
     eventDate AS batch_date,

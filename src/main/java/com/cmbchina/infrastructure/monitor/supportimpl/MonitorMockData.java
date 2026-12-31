@@ -6,7 +6,6 @@ import com.cmbchina.domain.monitor.model.MonitorMetric;
 import com.cmbchina.domain.monitor.model.MonitorBatchMetric;
 import com.cmbchina.domain.monitor.model.MonitorMetricRow;
 import com.cmbchina.domain.monitor.model.MonitorRange;
-import com.cmbchina.domain.monitor.model.MonitorRefreshCommand;
 import com.cmbchina.domain.monitor.model.MonitorTrace.NamedId;
 import com.cmbchina.domain.monitor.support.MonitorDataSupport;
 import com.google.common.collect.ImmutableList;
@@ -21,7 +20,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
-import java.util.concurrent.atomic.AtomicReference;
 import lombok.AllArgsConstructor;
 import java.util.function.BiConsumer;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -44,18 +42,10 @@ public class MonitorMockData implements MonitorDataSupport {
             new Traffic("sample-holdings", "客户持仓查询", "sample-wealth", "财富顾问专家", 1450, 100, 220),
             new Traffic("sample-holdings", "客户持仓查询", "sample-risk-team", "风险识别专家", 510, 100, 242));
 
-    private final AtomicReference<LocalDateTime> lastRefresh = new AtomicReference<>();
-
     /** 现有样例未记录批量响应终态，返回未覆盖。 */
     @Override
     public List<MonitorBatchMetric> queryBatchStatistics(MonitorFilter request) {
         return Lists.newArrayList();
-    }
-
-    /** 记录本地模拟统计的更新时间。 */
-    @Override
-    public void refresh(MonitorRefreshCommand request) {
-        lastRefresh.set(LocalDateTime.now());
     }
 
     /** 模拟统计查询。 */
@@ -115,8 +105,7 @@ public class MonitorMockData implements MonitorDataSupport {
 
     /** 空流量也可显示离线覆盖时间。 */
     private MonitorCoverage coverage(LocalDateTime start, LocalDateTime end, LocalDateTime cutoff) {
-        LocalDateTime refreshed = lastRefresh.get();
-        LocalDateTime completed = refreshed != null && refreshed.isAfter(cutoff) ? refreshed : cutoff;
+        LocalDateTime completed = cutoff;
         return MonitorCoverage.builder().availableFrom(TIME.format(start)).availableThrough(TIME.format(end))
                 .effectiveSeconds(ChronoUnit.SECONDS.between(start, end)).statisticsCompletedAt(TIME.format(completed)).build();
     }

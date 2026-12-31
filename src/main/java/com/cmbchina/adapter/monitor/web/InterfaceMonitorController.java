@@ -5,7 +5,6 @@ import com.cmbchina.application.monitor.api.MonitorApplicationService;
 import com.cmbchina.application.monitor.api.dto.ExpertCatalogItem;
 import com.cmbchina.application.monitor.api.dto.MonitorQuery;
 import com.cmbchina.application.monitor.api.dto.MonitorBatchResponse;
-import com.cmbchina.application.monitor.api.dto.MonitorRefresh;
 import com.cmbchina.application.monitor.api.dto.MonitorQueryResponse;
 import com.cmbchina.application.monitor.api.MonitorTraceApplicationService;
 import com.cmbchina.domain.monitor.model.MonitorTrace.BatchCall;
@@ -111,12 +110,5 @@ public class InterfaceMonitorController {
     @PostMapping("/traces/payload")
     public Result<List<Payload>> tracePayload(@RequestBody PayloadQuery query) {
         return Result.success(traceService.payloads(query));
-    }
-
-    /** 提交后台离线更新任务，成功响应表示任务已接收。 */
-    @PostMapping("/refresh")
-    public Result<Void> refresh(@Valid @RequestBody MonitorRefresh request) {
-        service.refresh(request);
-        return Result.success(null);
     }
 }
