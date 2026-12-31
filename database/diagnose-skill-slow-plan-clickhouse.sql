@@ -46,7 +46,7 @@ FROM (
                 sumIf(ifNull(tokens,0),event_phase='START') AS tin,
                 sumIf(ifNull(tokens,0),event_phase='FINISH') AS tout,
                 count(tokens) AS coverage, 0 AS has_debug
-            FROM LQ13_DataGovernance.interface_monitor_event_all FINAL
+            FROM LQ13_DataGovernance.interface_monitor_event_all_v2 FINAL
             WHERE occurred_date BETWEEN toDate(substring('2026-12-25 00:00:00.000', 1, 10))
                     AND toDate(substring('2026-12-26 00:10:00.000', 1, 10))
                 AND occurred_at >= toDateTime64('2026-12-25 00:00:00.000', 3, 'Asia/Shanghai')
@@ -66,7 +66,7 @@ FROM (
             FROM (
                 SELECT trace_id, agent_id, batch_id, ifNull(started_at,occurred_at) AS start_at, occurred_at, event_phase,
                     trimBoth(ifNull(source,''))='DEBUG' AS is_debug
-                FROM LQ13_DataGovernance.interface_monitor_event_all FINAL
+                FROM LQ13_DataGovernance.interface_monitor_event_all_v2 FINAL
                 WHERE occurred_date BETWEEN toDate(substring('2026-12-25 00:00:00.000', 1, 10))
                         AND toDate(substring('2026-12-26 00:10:00.000', 1, 10))
                     AND occurred_at >= toDateTime64('2026-12-25 00:00:00.000', 3, 'Asia/Shanghai')
@@ -76,7 +76,7 @@ FROM (
                     AND ((metric_scope != 'WORKFLOW' AND trimBoth(ifNull(source,'')) IN ('PROD','')) OR is_debug)
                 UNION ALL
                 SELECT trace_id, agent_id, batch_id, occurred_at AS start_at, occurred_at, event_phase, 0 AS is_debug
-                FROM LQ13_DataGovernance.interface_monitor_batch_event_all FINAL
+                FROM LQ13_DataGovernance.interface_monitor_batch_event_all_v2 FINAL
                 WHERE occurred_date BETWEEN toDate(substring('2026-12-25 00:00:00.000', 1, 10))
                         AND toDate(substring('2026-12-26 00:10:00.000', 1, 10))
                     AND occurred_at >= toDateTime64('2026-12-25 00:00:00.000', 3, 'Asia/Shanghai')
@@ -139,7 +139,7 @@ FROM
                 sumIf(ifNull(tokens,0),event_phase='START') AS tin,
                 sumIf(ifNull(tokens,0),event_phase='FINISH') AS tout,
                 count(tokens) AS coverage, 0 AS has_debug
-            FROM LQ13_DataGovernance.interface_monitor_event_all FINAL
+            FROM LQ13_DataGovernance.interface_monitor_event_all_v2 FINAL
             WHERE occurred_date BETWEEN toDate(substring('2026-12-25 00:00:00.000', 1, 10))
                     AND toDate(substring('2026-12-26 00:10:00.000', 1, 10))
                 AND occurred_at >= toDateTime64('2026-12-25 00:00:00.000', 3, 'Asia/Shanghai')
@@ -159,7 +159,7 @@ FROM
             FROM (
                 SELECT trace_id, agent_id, batch_id, ifNull(started_at,occurred_at) AS start_at, occurred_at, event_phase,
                     trimBoth(ifNull(source,''))='DEBUG' AS is_debug
-                FROM LQ13_DataGovernance.interface_monitor_event_all FINAL
+                FROM LQ13_DataGovernance.interface_monitor_event_all_v2 FINAL
                 WHERE occurred_date BETWEEN toDate(substring('2026-12-25 00:00:00.000', 1, 10))
                         AND toDate(substring('2026-12-26 00:10:00.000', 1, 10))
                     AND occurred_at >= toDateTime64('2026-12-25 00:00:00.000', 3, 'Asia/Shanghai')
@@ -169,7 +169,7 @@ FROM
                     AND ((metric_scope != 'WORKFLOW' AND trimBoth(ifNull(source,'')) IN ('PROD','')) OR is_debug)
                 UNION ALL
                 SELECT trace_id, agent_id, batch_id, occurred_at AS start_at, occurred_at, event_phase, 0 AS is_debug
-                FROM LQ13_DataGovernance.interface_monitor_batch_event_all FINAL
+                FROM LQ13_DataGovernance.interface_monitor_batch_event_all_v2 FINAL
                 WHERE occurred_date BETWEEN toDate(substring('2026-12-25 00:00:00.000', 1, 10))
                         AND toDate(substring('2026-12-26 00:10:00.000', 1, 10))
                     AND occurred_at >= toDateTime64('2026-12-25 00:00:00.000', 3, 'Asia/Shanghai')

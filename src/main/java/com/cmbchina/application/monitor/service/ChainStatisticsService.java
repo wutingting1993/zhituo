@@ -39,9 +39,9 @@ import org.springframework.stereotype.Service;
 public class ChainStatisticsService implements ChainStatisticsApplicationService {
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm:ss.SSS").withResolverStyle(ResolverStyle.STRICT);
 
-    @Autowired(required = false)
+    @Autowired
     private ChainStatisticsSupport support;
-    @Autowired(required = false)
+    @Autowired
     private MonitorTraceSupport names;
     @Autowired
     private ExpertDirectorySupport expertDirectory;
@@ -51,9 +51,7 @@ public class ChainStatisticsService implements ChainStatisticsApplicationService
         validate(request);
         try {
             ExpertDirectory directory = expertDirectory.load();
-            List<ChainAggregate> rows = support == null
-                    ? Collections.emptyList()
-                    : support.aggregate(request.getStartTime(), request.getEndTime(), request.getExpertId());
+            List<ChainAggregate> rows = support.aggregate(request.getStartTime(), request.getEndTime(), request.getExpertId());
             Map<String, List<ChainAggregate>> groups = rows.stream().collect(Collectors.groupingBy(ChainAggregate::getCategory));
             return assemble(groups, directory);
         } catch (DataAccessException error) {

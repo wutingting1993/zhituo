@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.cmbchina.infrastructure.monitor.dao.mapper.RuntimeCheckpointMapper">
+    <select id="load" resultType="com.cmbchina.infrastructure.monitor.dao.po.RuntimeCheckpoint">
+        SELECT through_time,version,running FROM monitor_runtime_refresh_v2 WHERE shard_id=#{shard}
+    </select>
+    <insert id="initialize">
+        INSERT INTO monitor_runtime_refresh_v2 (shard_id,through_time) VALUES (#{shard},#{start})
+        ON DUPLICATE KEY UPDATE shard_id=shard_id
+    </insert>
+    <update id="claim">
+        UPDATE monitor_runtime_refresh_v2 SET running=1,version=version+1
+        WHERE shard_id=#{shard} AND running=0 AND version=#{previous}
+    </update>
+    <update id="finish">
+        UPDATE monitor_runtime_refresh_v2 SET running=0,through_time=#{until}
+        WHERE shard_id=#{shard} AND running=1 AND version=#{version}
+    </update>
+</mapper>

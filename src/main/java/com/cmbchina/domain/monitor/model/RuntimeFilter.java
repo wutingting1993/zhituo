@@ -11,7 +11,6 @@ import lombok.Builder;
 public class RuntimeFilter {
     private String startTime;
     private String endTime;
-    private String eventsUntil;
     private String view;
     private String agentId;
     private Set<String> catalogIds;

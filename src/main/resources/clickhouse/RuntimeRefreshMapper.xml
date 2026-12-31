@@ -1,0 +1,381 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.cmbchina.infrastructure.monitor.dao.mapper.RuntimeRefreshMapper">
+    <!-- 分片一沿用集群名，保留已有单分片检查点和分钟键。 -->
+    <select id="shards" resultType="com.cmbchina.infrastructure.monitor.dao.po.RuntimeShard">
+        SELECT if(shard_num=1,cluster,concat(cluster,':',toString(shard_num))) AS shard_id,shard_num,host_name
+        FROM system.clusters WHERE cluster=#{cluster} AND replica_num=1 ORDER BY shard_num
+    </select>
+    <select id="localShard" resultType="int">
+        SELECT if(count()=1,max(shard_num),0) FROM system.clusters
+        WHERE cluster=#{cluster} AND replica_num=1 AND is_local=1
+    </select>
+    <!-- 有历史结果却缺失检查点时禁止从零重新发号。 -->
+    <select id="initialTime" resultType="string">
+        SELECT toString(first_cut) FROM (SELECT min(cut) AS first_cut FROM (
+            SELECT minOrNull(ingested_at) AS cut FROM LQ13_DataGovernance.interface_monitor_event_v2
+            UNION ALL SELECT minOrNull(ingested_at) FROM LQ13_DataGovernance.interface_monitor_batch_event_v2
+            UNION ALL SELECT now64(3,'Asia/Shanghai') - INTERVAL 1 MINUTE
+        ))
+        WHERE (SELECT count() FROM LQ13_DataGovernance.interface_monitor_skill_task_detail_v2)=0
+            AND (SELECT count() FROM LQ13_DataGovernance.interface_monitor_skill_module_detail_v2)=0
+            AND (SELECT count() FROM LQ13_DataGovernance.interface_monitor_chain_detail_v2)=0
+            AND (SELECT count() FROM LQ13_DataGovernance.interface_monitor_batch_call_detail_v2)=0
+            AND (SELECT count() FROM LQ13_DataGovernance.interface_monitor_batch_minute_v2)=0
+            AND (SELECT count() FROM LQ13_DataGovernance.interface_monitor_execution_detail_v2)=0
+            AND (SELECT count() FROM LQ13_DataGovernance.interface_monitor_offline_daily_v2)=0
+    </select>
+    <sql id="changed">
+        SELECT batch_id FROM LQ13_DataGovernance.interface_monitor_${source}_v2
+        WHERE occurred_date BETWEEN toDate(l)-1 AND toDate(r)
+            AND occurred_at &lt; r
+            <choose>
+                <when test="replay">AND occurred_at >= l</when>
+                <otherwise>AND occurred_at >= l - INTERVAL 24 HOUR AND ingested_at >= l AND ingested_at &lt; r</otherwise>
+            </choose>
+            AND notEmpty(trimBoth(batch_id)) AND batch_id > #{cursor}
+    </sql>
+    <select id="changes" resultType="string">
+        WITH toDateTime64(#{fromTime},3,'Asia/Shanghai') AS l, toDateTime64(#{untilTime},3,'Asia/Shanghai') AS r
+        SELECT DISTINCT batch_id FROM (
+            <include refid="changed"><property name="source" value="event"/></include>
+            UNION ALL
+            <include refid="changed"><property name="source" value="batch_event"/></include>
+        ) ORDER BY batch_id LIMIT #{pageSize} SETTINGS max_threads=3,max_memory_usage=2147483648
+    </select>
+    <sql id="range">
+        ${day} BETWEEN toDate(substring(#{fromTime},1,10))-2 AND toDate(substring(#{untilTime},1,10))+1
+        AND batch_id IN <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+    </sql>
+    <sql id="batchPeriod">
+        <include refid="com.cmbchina.infrastructure.monitor.dao.mapper.RuntimeRefreshMapper.range"><property name="day" value="occurred_date"/></include>
+        AND notEmpty(trimBoth(ifNull(trace_id,'')))
+    </sql>
+    <sql id="stored">
+        <include refid="range"><property name="day" value="anchor_day"/></include>
+    </sql>
+    <sql id="oldAnchor">
+        SELECT batch_id,anchor_day AS d,1 AS stored,version AS prior FROM LQ13_DataGovernance.interface_monitor_${detail}_detail_v2
+        WHERE <include refid="stored"/>
+    </sql>
+    <select id="anchors" resultType="com.cmbchina.infrastructure.monitor.dao.po.RuntimeAnchor">
+        SELECT batch_id,toString(if(countIf(stored)>0,minIf(d,stored),min(d))) AS anchor_day,
+            uniqExactIf(d,stored) AS dates,countIf(NOT stored) AS events
+        FROM (
+            SELECT batch_id,occurred_date AS d,0 AS stored,toUInt64(0) AS prior FROM LQ13_DataGovernance.interface_monitor_event_v2
+            WHERE <include refid="range"><property name="day" value="occurred_date"/></include>
+            UNION ALL
+            SELECT batch_id,occurred_date AS d,0 AS stored,toUInt64(0) AS prior FROM LQ13_DataGovernance.interface_monitor_batch_event_v2
+            WHERE <include refid="range"><property name="day" value="occurred_date"/></include>
+            UNION ALL <include refid="oldAnchor"><property name="detail" value="skill_task"/></include>
+            UNION ALL <include refid="oldAnchor"><property name="detail" value="skill_module"/></include>
+            UNION ALL <include refid="oldAnchor"><property name="detail" value="chain"/></include>
+            UNION ALL <include refid="oldAnchor"><property name="detail" value="batch_call"/></include>
+        ) GROUP BY batch_id HAVING throwIf(max(prior)>=#{version})=0 SETTINGS max_threads=3,max_memory_usage=2147483648
+    </select>
+    <sql id="anchor">
+        toDate(transform(batch_id,
+            <foreach collection="anchors" item="a" open="[" separator="," close="]">#{a.batchId}</foreach>,
+            <foreach collection="anchors" item="a" open="[" separator="," close="]">#{a.anchorDay}</foreach>,''))
+    </sql>
+    <sql id="limits">
+        SETTINGS max_threads=3,max_memory_usage=2147483648,optimize_move_to_prewhere=0
+    </sql>
+    <insert id="tasks">
+        INSERT INTO LQ13_DataGovernance.interface_monitor_skill_task_detail_v2
+        SELECT <include refid="anchor"/>,batch_id,trace_id,agent_id,manager,branch_id,kind,nullIf(entry_id,''),
+            nullIf(parent_id_final,''),workflow_start,req,done,toUnixTimestamp64Milli(done)-toUnixTimestamp64Milli(req),
+            module_total_ms,nullIf(final_status,''),nullIf(error_type,''),nullIf(error_code,''),report_hit,mod_count,
+            mod_hits,consumed_in,consumed_out,covered>0,1,toUInt64(#{version})
+        FROM (<include refid="com.cmbchina.infrastructure.monitor.dao.mapper.SkillRuntimeMapper.groupTasks"/>)
+        <include refid="limits"/>
+    </insert>
+    <insert id="modules">
+        INSERT INTO LQ13_DataGovernance.interface_monitor_skill_module_detail_v2
+        SELECT <include refid="anchor"/>,batch_id,trace_id,agent_id,attempt_id,node_id,title,began,stopped,
+            if(stopped>=began,toUnixTimestamp64Milli(stopped)-toUnixTimestamp64Milli(began),NULL),
+            nullIf(result,''),cache_state='HIT',tin,tout,coverage>0,1,toUInt64(#{version})
+        FROM (<include refid="com.cmbchina.infrastructure.monitor.dao.mapper.SkillRuntimeMapper.calls"/>)
+        WHERE typ='MODULE' AND (trace_id,agent_id,batch_id) IN (
+            SELECT trace_id,agent_id,batch_id FROM LQ13_DataGovernance.interface_monitor_skill_task_detail_v2 FINAL
+            WHERE <include refid="stored"/> AND version=#{version} AND is_valid=1 AND task_type='PLAN'
+        )
+        <include refid="limits"/>
+    </insert>
+    <insert id="chains">
+        INSERT INTO LQ13_DataGovernance.interface_monitor_chain_detail_v2
+        SELECT <include refid="anchor"/>,batch_id,trace_id,agent_id,root_sap_id,root_bbk_id,root_event_id,
+            root_attempt_id,root_kind,root_start,root_end,root_finish_id,root_status,root_error_message,
+            elapsed_ms,chain_type,data_type,interface_ids,1,toUInt64(#{version})
+        FROM (
+            <include refid="com.cmbchina.infrastructure.monitor.dao.mapper.ChainStatisticsMapper.chainRows"/>
+        )
+        <include refid="limits"/>
+    </insert>
+    <insert id="batchCalls">
+        INSERT INTO LQ13_DataGovernance.interface_monitor_batch_call_detail_v2
+        SELECT <include refid="anchor"/>,batch_id,call_id,
+            argMinIf(agent_id,tuple(stage!='FINISH',occurred_at,entrypoint,agent_id,event_id),agent_id!=''),
+            arraySort(groupArray(tuple(occurred_at,entrypoint,agent_id,event_id,stage,
+                upper(trimBoth(outcome)),http_ms,trace_id,agent_version,bbk_id,sap_id))),1,toUInt64(#{version})
+        FROM (
+            SELECT batch_id,ifNull(attempt_id,'') AS call_id,agent_id,occurred_at,entrypoint,event_id,
+                upper(trimBoth(event_phase)) AS stage,outcome,trace_id,agent_version,bbk_id,sap_id,
+                <include refid="com.cmbchina.infrastructure.monitor.dao.mapper.MonitorTraceMapper.batchCallMillis"/> AS http_ms
+            FROM LQ13_DataGovernance.interface_monitor_batch_event_v2 FINAL
+            WHERE <include refid="range"><property name="day" value="occurred_date"/></include>
+                AND <include refid="com.cmbchina.infrastructure.monitor.dao.mapper.MonitorTraceMapper.engineBatchCall"/>
+        )
+        GROUP BY batch_id,call_id
+        <include refid="limits"/>
+    </insert>
+    <insert id="expireCalls">
+        <include refid="expire">
+            <property name="detail" value="batch_call"/>
+            <property name="keys" value="anchor_day,batch_id,attempt_id"/>
+        </include>
+    </insert>
+
+    <!-- 变化调用的全部阶段定位旧分钟。统计时按自然日和阶段各保留首条。 -->
+    <sql id="minuteBounds">
+        toDateTime64(#{fromTime},3,'Asia/Shanghai') AS lo,
+        least(toDateTime64(#{untilTime},3,'Asia/Shanghai'),now64(3,'Asia/Shanghai')) AS hi
+    </sql>
+    <sql id="affectedMinute">
+        ((${minute} >= toStartOfMinute(lo) AND ${minute} &lt; toStartOfMinute(hi))
+            OR ${minute} IN (
+                SELECT toDateTime64(toStartOfMinute(tupleElement(arrayJoin(phases),1)),3,'Asia/Shanghai')
+                FROM LQ13_DataGovernance.interface_monitor_batch_call_detail_v2 FINAL
+                WHERE anchor_day BETWEEN toDate(lo)-2 AND toDate(hi)+1 AND version=#{version} AND is_valid=1
+            ))
+    </sql>
+    <sql id="batchSamples">
+        SELECT toDateTime64(toStartOfMinute(item.1),3,'Asia/Shanghai') AS minute_at,item.2 AS route,agent_id AS expert,
+            item.5 AS stage,item.6 AS result,item.7 AS millis
+        FROM (
+            SELECT agent_id,arrayJoin(arrayFilter((p,n) -> n=1,phases,
+                arrayEnumerateUniq(arrayMap(p -> tuple(toDate(p.1),p.5),phases)))) AS item
+            FROM LQ13_DataGovernance.interface_monitor_batch_call_detail_v2 FINAL
+            WHERE anchor_day BETWEEN toDate(lo)-3 AND toDate(hi)+2 AND is_valid=1
+        )
+        WHERE <include refid="affectedMinute"><property name="minute" value="minute_at"/></include>
+    </sql>
+    <sql id="oldMinuteRows">
+        FROM LQ13_DataGovernance.interface_monitor_batch_minute_v2 FINAL
+        WHERE stat_date BETWEEN toDate(lo)-2 AND toDate(hi)+1 AND shard_id=#{shard} AND row_kind='METRIC'
+            AND <include refid="affectedMinute"><property name="minute" value="bucket_start"/></include>
+    </sql>
+    <sql id="minuteColumns">
+        (stat_date,bucket_start,row_kind,statistics_completed_at,entrypoint,agent_id,started_count,success_count,
+            partial_failure_count,failure_count,cancelled_count,latency_sum_millis,latency_sample_count,latency_state,shard_id,version)
+    </sql>
+    <insert id="batchMinutes">
+        INSERT INTO LQ13_DataGovernance.interface_monitor_batch_minute_v2
+        <include refid="minuteColumns"/>
+        WITH <include refid="minuteBounds"/>,
+            stage='FINISH' AS finished,
+            finished AND result IN ('SUCCESS','PARTIAL_FAILURE','FAILURE') AND isNotNull(millis) AS sampled
+        SELECT toDate(minute_at),minute_at,'METRIC',now64(3,'Asia/Shanghai'),route,expert,
+            countIf(stage='START'),countIf(finished AND result='SUCCESS'),countIf(finished AND result='PARTIAL_FAILURE'),
+            countIf(finished AND result='FAILURE'),countIf(finished AND result='CANCELLED'),
+            sumIf(ifNull(millis,toUInt64(0)),sampled),countIf(sampled),
+            quantilesTDigestIfState(0.95,0.99)(ifNull(millis,toUInt64(0)),sampled),#{shard},toUInt64(#{version})
+        FROM (
+            <include refid="batchSamples"/>
+            UNION ALL
+            SELECT bucket_start,entrypoint,agent_id,'','',NULL <include refid="oldMinuteRows"/>
+        )
+        GROUP BY minute_at,route,expert
+        <include refid="limits"/>
+    </insert>
+    <select id="inconsistentMinutes" resultType="long">
+        WITH <include refid="minuteBounds"/>
+        SELECT count() FROM (
+            SELECT minute_at,route,expert FROM (
+                SELECT minute_at,route,expert,toInt64(stage='START') AS starts,
+                    toInt64(stage='FINISH' AND result IN ('SUCCESS','PARTIAL_FAILURE','FAILURE','CANCELLED')) AS ends
+                FROM (<include refid="batchSamples"/>)
+                UNION ALL
+                SELECT bucket_start,entrypoint,agent_id,-toInt64(started_count),
+                    -toInt64(success_count+partial_failure_count+failure_count+cancelled_count)
+                <include refid="oldMinuteRows"/> AND version=#{version}
+            ) GROUP BY minute_at,route,expert HAVING sum(starts)!=0 OR sum(ends)!=0
+        )
+        <include refid="limits"/>
+    </select>
+    <insert id="batchCoverage">
+        INSERT INTO LQ13_DataGovernance.interface_monitor_batch_minute_v2
+        <include refid="minuteColumns"/>
+        WITH <include refid="minuteBounds"/>
+        SELECT toDate(bucket),bucket,'COVERAGE',now64(3,'Asia/Shanghai'),'','',0,0,0,0,0,0,0,
+            quantilesTDigestIfState(0.95,0.99)(toUInt64(0),toUInt8(0)),#{shard},toUInt64(#{version})
+        FROM (
+            SELECT addMinutes(toStartOfMinute(lo),toInt64(number)) AS bucket FROM numbers(1441)
+            WHERE bucket >= lo AND addMinutes(bucket,1) &lt;= hi
+            UNION ALL
+            SELECT bucket_start FROM LQ13_DataGovernance.interface_monitor_batch_minute_v2 FINAL
+            WHERE stat_date BETWEEN toDate(lo)-2 AND toDate(hi)+1 AND shard_id=#{shard} AND row_kind='COVERAGE'
+                AND <include refid="affectedMinute"><property name="minute" value="bucket_start"/></include>
+        ) GROUP BY bucket
+        <include refid="limits"/>
+    </insert>
+    <!-- 本页新版本先同步写入。FINAL 后仍落在旧版本的有效键才需要失效。 -->
+    <sql id="expire">
+        INSERT INTO LQ13_DataGovernance.interface_monitor_${detail}_detail_v2 (${keys},is_valid,version)
+        SELECT ${keys},0,toUInt64(#{version}) FROM LQ13_DataGovernance.interface_monitor_${detail}_detail_v2 FINAL
+        WHERE <include refid="stored"/> AND is_valid=1 AND version &lt; #{version}
+        <include refid="limits"/>
+    </sql>
+    <insert id="expireTasks">
+        <include refid="expire">
+            <property name="detail" value="skill_task"/>
+            <property name="keys" value="anchor_day,batch_id,trace_id,agent_id"/>
+        </include>
+    </insert>
+    <insert id="expireModules">
+        <include refid="expire">
+            <property name="detail" value="skill_module"/>
+            <property name="keys" value="anchor_day,batch_id,trace_id,agent_id,attempt_id"/>
+        </include>
+    </insert>
+    <insert id="expireChains">
+        <include refid="expire">
+            <property name="detail" value="chain"/>
+            <property name="keys" value="anchor_day,batch_id,trace_id"/>
+        </include>
+    </insert>
+    <!-- 校验同一固定副本上是否仍有旧有效键，并逐份核对报告的模块数。 -->
+    <select id="inconsistent" resultType="long">
+        SELECT count() FROM (
+            SELECT batch_id,trace_id,agent_id,sum(expected) AS expected_count,sum(actual) AS actual_count,
+                min(row_version) AS min_version
+            FROM (
+                SELECT batch_id,trace_id,agent_id,if(task_type='PLAN',module_count,0) AS expected,
+                    toUInt64(0) AS actual,version AS row_version
+                FROM LQ13_DataGovernance.interface_monitor_skill_task_detail_v2 FINAL
+                WHERE <include refid="stored"/> AND is_valid=1
+                UNION ALL
+                SELECT batch_id,trace_id,agent_id,toUInt64(0),toUInt64(1),version
+                FROM LQ13_DataGovernance.interface_monitor_skill_module_detail_v2 FINAL
+                WHERE <include refid="stored"/> AND is_valid=1
+                UNION ALL
+                SELECT batch_id,'','',toUInt64(0),toUInt64(0),version
+                FROM LQ13_DataGovernance.interface_monitor_batch_call_detail_v2 FINAL
+                WHERE <include refid="stored"/> AND is_valid=1
+                UNION ALL
+                SELECT batch_id,trace_id,agent_id,toUInt64(0),toUInt64(0),version
+                FROM LQ13_DataGovernance.interface_monitor_chain_detail_v2 FINAL
+                WHERE <include refid="stored"/> AND is_valid=1
+            ) GROUP BY batch_id,trace_id,agent_id
+            HAVING expected_count!=actual_count OR min_version!=#{version}
+        )
+        <include refid="limits"/>
+    </select>
+    <sql id="operationKey">
+        upper(trimBoth(metric_scope)) AS op_scope,upper(trimBoth(event_phase)) AS op_stage,
+        if(op_scope='EXECUTION',execution_id,ifNull(attempt_id,'')) AS op_id,
+        tuple(occurred_date,op_scope,op_stage,empty(op_id),if(empty(op_id),event_id,op_id)) AS op_key
+    </sql>
+    <!-- 以事件日和调用阶段去重，保留所有涉及的桶，迟到的较早事件可能改变归属。 -->
+    <insert id="executions">
+        INSERT INTO LQ13_DataGovernance.interface_monitor_execution_detail_v2
+        WITH <include refid="minuteBounds"/>, <include refid="operationKey"/>,
+            argMin(tuple(occurred_at,interface_id,agent_id,upper(trimBoth(outcome)),upper(trimBoth(failure_kind)),
+                upper(trimBoth(cache_result)),elapsed_millis),tuple(occurred_at,event_id,interface_id,agent_id)) AS winner
+        SELECT op_key.1,op_key.2,op_key.3,op_key.4,op_key.5,
+            winner.1,winner.2,winner.3,winner.4,winner.5,winner.6,winner.7,
+            groupUniqArray(toStartOfTenMinutes(occurred_at)),toUInt64(#{version})
+        FROM LQ13_DataGovernance.interface_monitor_event_v2 FINAL
+        WHERE op_scope IN ('EXECUTION','DOWNSTREAM','UPSTREAM') AND op_stage IN ('START','FINISH')
+        <choose>
+            <!-- 补算整日直接分组，避免构造包含全日调用标识的 IN 集合。 -->
+            <when test="replay and fromTime.endsWith(' 00:00:00.000') and untilTime.endsWith(' 00:00:00.000')">
+                AND occurred_date=toDate(lo) AND occurred_at &lt; hi
+            </when>
+            <otherwise>
+                AND occurred_date BETWEEN toDate(lo)-1 AND toDate(hi) AND op_key IN (
+                    WITH <include refid="operationKey"/>
+                    SELECT op_key.1,op_key.2,op_key.3,op_key.4,op_key.5 FROM LQ13_DataGovernance.interface_monitor_event_v2
+                    WHERE occurred_date BETWEEN toDate(lo)-1 AND toDate(hi) AND occurred_at &lt; hi
+                        AND op_scope IN ('EXECUTION','DOWNSTREAM','UPSTREAM') AND op_stage IN ('START','FINISH')
+                        <choose>
+                            <when test="replay">AND occurred_at >= lo</when>
+                            <otherwise>AND occurred_at >= lo - INTERVAL 24 HOUR AND ingested_at >= lo AND ingested_at &lt; hi</otherwise>
+                        </choose>
+                )
+            </otherwise>
+        </choose>
+        GROUP BY op_key
+        SETTINGS max_threads=3,max_memory_usage=2147483648,optimize_move_to_prewhere=0,max_bytes_before_external_group_by=536870912
+    </insert>
+    <sql id="affectedBuckets">
+        SELECT arrayJoin(touched_buckets) FROM LQ13_DataGovernance.interface_monitor_execution_detail_v2 FINAL
+        WHERE stat_date BETWEEN toDate(lo)-1 AND toDate(hi) AND version=#{version}
+    </sql>
+    <insert id="interfaceMetrics">
+        INSERT INTO LQ13_DataGovernance.interface_monitor_offline_daily_v2
+        WITH <include refid="minuteBounds"/>, event_phase = 'START' AS is_start,
+            event_phase = 'FINISH' AS is_finish,
+            is_finish AND outcome IN ('SUCCESS', 'FAILURE') AND isNotNull(elapsed_millis) AS has_latency_sample
+        SELECT
+            toDate(metric_bucket_start),
+            fromUnixTimestamp64Milli(
+                intDiv(toUnixTimestamp64Milli(occurred_at) + 28800000, 600000) * 600000 - 28800000, 'Asia/Shanghai'
+            ) AS metric_bucket_start,
+            'METRIC',
+            now64(3,'Asia/Shanghai'),
+            interface_id,
+            agent_id,
+            metric_scope,
+            countIf(is_start) AS started_count,
+            countIf(is_finish AND outcome = 'SUCCESS') AS success_count,
+            countIf(is_finish AND outcome = 'FAILURE') AS failure_count,
+            countIf(is_finish AND outcome = 'FAILURE' AND failure_kind = 'TIMEOUT') AS timeout_count,
+            countIf(is_finish AND outcome = 'CANCELLED') AS cancelled_count,
+            countIf(metric_scope = 'EXECUTION' AND is_finish
+                AND cache_result IN ('HIT', 'MISS', 'READ_ERROR')) AS cache_read_count,
+            countIf(metric_scope = 'EXECUTION' AND is_finish AND cache_result = 'HIT') AS cache_hit_count,
+            countIf(has_latency_sample) AS latency_sample_count,
+            quantilesTDigestIfState(0.95, 0.99)(
+                ifNull(elapsed_millis, toUInt64(0)), has_latency_sample
+            ) AS latency_state,
+            sumMapIf(
+                [toUInt16(intDiv(toUnixTimestamp64Milli(occurred_at) - toUnixTimestamp64Milli(metric_bucket_start), 1000))],
+                [toUInt64(is_start)],
+                [toUInt64(is_finish AND outcome = 'SUCCESS')],
+                [toUInt64(1)],
+                is_start OR is_finish
+            ) AS second_counts,#{shard},toUInt64(#{version})
+        FROM (
+            SELECT occurred_at,interface_id,agent_id,if(scope='UPSTREAM','DOWNSTREAM',scope) AS metric_scope,
+                stage AS event_phase,outcome,failure_kind,cache_result,elapsed_millis
+            FROM LQ13_DataGovernance.interface_monitor_execution_detail_v2 FINAL
+            WHERE stat_date BETWEEN toDate(lo)-1 AND toDate(hi)
+                AND toStartOfTenMinutes(occurred_at) IN (<include refid="affectedBuckets"/>)
+            UNION ALL
+            SELECT bucket_start,interface_id,agent_id,metric_scope,'','','','',NULL
+            FROM LQ13_DataGovernance.interface_monitor_offline_daily_v2 FINAL
+            WHERE stat_date BETWEEN toDate(lo)-1 AND toDate(hi) AND row_kind='METRIC' AND shard_id=#{shard}
+                AND toStartOfTenMinutes(bucket_start) IN (<include refid="affectedBuckets"/>)
+        )
+        GROUP BY metric_bucket_start,interface_id,agent_id,metric_scope
+        <include refid="limits"/>
+    </insert>
+    <insert id="interfaceCoverage">
+        INSERT INTO LQ13_DataGovernance.interface_monitor_offline_daily_v2
+            (stat_date,bucket_start,row_kind,statistics_completed_at,latency_state,shard_id,version)
+        WITH <include refid="minuteBounds"/>
+        SELECT toDate(bucket),bucket,'COVERAGE',now64(3,'Asia/Shanghai'),
+            quantilesTDigestIfState(0.95,0.99)(toUInt64(0),toUInt8(0)),#{shard},toUInt64(#{version})
+        FROM (
+            SELECT addMinutes(toStartOfTenMinutes(lo),10*toInt64(number)) AS bucket FROM numbers(145)
+            WHERE addMinutes(bucket,10) &lt;= hi
+                <if test="replay">AND bucket >= lo</if>
+            UNION ALL
+            SELECT bucket_start FROM LQ13_DataGovernance.interface_monitor_offline_daily_v2 FINAL
+            WHERE stat_date BETWEEN toDate(lo)-1 AND toDate(hi) AND shard_id=#{shard} AND row_kind='COVERAGE'
+                AND toStartOfTenMinutes(bucket_start) IN (<include refid="affectedBuckets"/>)
+        ) GROUP BY bucket
+        <include refid="limits"/>
+    </insert>
+</mapper>

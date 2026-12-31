@@ -2,6 +2,7 @@ package com.cmbchina.adapter.monitor.web;
 
 import com.cmbchina.application.api.dto.Result;
 import com.cmbchina.application.monitor.api.SkillRuntimeApplicationService;
+import com.cmbchina.application.monitor.api.dto.RuntimeRefreshRequest;
 import com.cmbchina.application.monitor.api.dto.SkillRuntimeRequest;
 import com.cmbchina.application.monitor.api.dto.SkillRuntimeRow;
 import java.util.List;
@@ -21,5 +22,11 @@ public class SkillRuntimeController {
     @PostMapping("/api/v1/interface-monitor/skill-runtime")
     public Result<List<SkillRuntimeRow>> statistics(@Valid @RequestBody SkillRuntimeRequest request) {
         return Result.success(service.statistics(request));
+    }
+
+    /** 同步刷新当前分片，返回已提交的检查点时间。 */
+    @PostMapping("/api/v1/interface-monitor/skill-runtime/refresh")
+    public Result<String> refresh(@Valid @RequestBody(required = false) RuntimeRefreshRequest request) {
+        return Result.success(service.refresh(request));
     }
 }

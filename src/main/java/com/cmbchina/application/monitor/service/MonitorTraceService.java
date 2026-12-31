@@ -65,7 +65,7 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
             .thenComparing(Event::getEntrypoint, Comparator.nullsLast(Comparator.naturalOrder()))
             .thenComparing(Event::getAgentId, Comparator.nullsLast(Comparator.naturalOrder())).thenComparing(Event::getEventId);
 
-    @Autowired(required = false)
+    @Autowired
     private MonitorTraceSupport support;
     @Autowired
     private ExpertDirectorySupport expertDirectory;
@@ -80,9 +80,6 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
         validate(query);
         try {
             ExpertDirectory directory = expertDirectory.load();
-            if (support == null) {
-                return new Page(Collections.emptyList(), 0, 1);
-            }
             resolveNames(query);
             long total = support.countStarts(query);
             if (total == 0) {
@@ -101,7 +98,7 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
                 return new Page(chainPage(page, query, experts), total, pageNumber);
             }
             Set<String> ids = page.stream().map(Event::getBatchId).collect(Collectors.toSet());
-            List<Event> events = support.findEvents(ids, page.get(page.size() - 1).getOccurredAt(), query.getEventsUntil(), false);
+            List<Event> events = support.findEvents(ids, page.get(page.size() - 1).getOccurredAt(), query.getEventsUntil(), false, null);
             Map<String, List<Event>> byBatch = events.stream().collect(Collectors.groupingBy(Event::getBatchId));
             Map<String, NamedId> interfaces = interfaces(events);
             List<Batch> result = page.stream().map(start -> summarize(start, byBatch.getOrDefault(start.getBatchId(), Collections.emptyList()),
@@ -147,9 +144,6 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
             if ("expert".equals(kind)) {
                 return expertDirectory.load().suggestions(searchTerm, 20);
             }
-            if (support == null) {
-                return Collections.emptyList();
-            }
             return support.findInterfaceSuggestions(searchTerm);
         } catch (DataAccessException error) {
             throw new BusinessException(ResponseEnum.MONITOR_UPSTREAM_ERROR, error);
@@ -164,14 +158,11 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
         if (batchId == null) {
             throw invalid("批次 ID 必填");
         }
-        validateRoot(locator);
+        String chainTraceId = validateRoot(locator);
         try {
             ExpertDirectory directory = expertDirectory.load();
-            if (support == null) {
-                return new Detail(null, Collections.emptyList());
-            }
             List<Event> events = support.findEvents(Collections.singleton(batchId), TIME.format(start),
-                    TIME.format(start.plusMinutes(finishWindowMinutes)), true);
+                    TIME.format(start.plusMinutes(finishWindowMinutes)), true, chainTraceId);
             events.forEach(this::decorate);
             Event entry = locator.isChainMode() ? findRoot(locator, start, batchId) : findEntry(events, start, term(locator.getAttemptId()));
             if (entry == null) {
@@ -200,7 +191,7 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
                     ? batch
                     : batch.toBuilder().timeRange(support.findTimeRanges(Collections.singletonList(window)).stream().findFirst().orElse(null))
                             .build();
-            List<Event> timeline = detailTimeline(window, events);
+            List<Event> timeline = detailTimeline(window, events, locator.isChainMode());
             timeline.forEach(this::decorate);
             return new Detail(withRange, timeline);
         } catch (DataAccessException error) {
@@ -217,10 +208,12 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
                 .orElse(null);
     }
 
-    private void validateRoot(Cursor locator) {
-        if (locator.isChainMode() && term(locator.getTraceId()) == null) {
+    private String validateRoot(Cursor locator) {
+        String traceId = locator.isChainMode() ? term(locator.getTraceId()) : null;
+        if (locator.isChainMode() && traceId == null) {
             throw invalid("链路详情需要跟踪 ID");
         }
+        return traceId;
     }
 
     private Event findRoot(Cursor locator, LocalDateTime start, String batchId) {
@@ -256,7 +249,7 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
     private TimelineWindow timelineWindow(Event entry) {
         LocalDateTime anchor = parse(entry.getOccurredAt());
         return TimelineWindow.builder().batchId(entry.getBatchId()).traceId(hasValue(entry.getTraceId()) ? entry.getTraceId() : null)
-                .engineFrom(entry.getOccurredAt()).externalFrom(TIME.format(anchor.minusDays(EXTERNAL_LOOKBACK_DAYS)))
+                .anchorDay(entry.getAnchorDay()).engineFrom(entry.getOccurredAt()).externalFrom(TIME.format(anchor.minusDays(EXTERNAL_LOOKBACK_DAYS)))
                 .to(TIME.format(anchor.plusMinutes(finishWindowMinutes))).build();
     }
 
@@ -268,12 +261,12 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
                 .collect(Collectors.toList());
     }
 
-    private List<Event> detailTimeline(TimelineWindow window, List<Event> events) {
+    private List<Event> detailTimeline(TimelineWindow window, List<Event> events, boolean chainMode) {
         if (window.getTraceId() == null) {
             return events;
         }
         List<Event> timeline = new ArrayList<>(events);
-        timeline.addAll(support.findExternalEvents(window.getBatchId(), window.getTraceId(), window.getExternalFrom(), window.getTo()));
+        timeline.addAll(support.findExternalEvents(window.getBatchId(), window.getTraceId(), window.getExternalFrom(), window.getTo(), chainMode));
         timeline.sort(Comparator.comparing(Event::getOccurredAt).thenComparing(Event::getEventId));
         return timeline;
     }
@@ -289,9 +282,6 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
             throw invalid("批次日期、批次 ID、节点类型和尝试 ID 必填");
         }
         validateBatchDate(batchDate);
-        if (support == null) {
-            return Collections.emptyList();
-        }
         query.setBatchDate(batchDate);
         query.setBatchId(batchId);
         query.setNodeKind(nodeKind);
@@ -409,7 +399,6 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
         validateSelections(query.getCacheStatuses(), CACHE_STATUSES, "缓存结果无效");
         query.setPageNumber(pageNumber);
         query.setPageSize(limit);
-        query.setFinishWindowMinutes(finishWindowMinutes);
         query.setEventsUntil(TIME.format(end.plusMinutes(finishWindowMinutes)));
         query.setTraceId(term(query.getTraceId()));
         query.setBatchId(term(query.getBatchId()));
@@ -534,9 +523,6 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
         LocalDateTime start = parse(locator.getStartedAt());
         if (batchId == null || traceId == null) {
             throw invalid("批次 ID 和跟踪 ID 必填");
-        }
-        if (support == null) {
-            return Collections.emptyList();
         }
         TimelineWindow window = TimelineWindow.builder().batchId(batchId).traceId(traceId).engineFrom(TIME.format(start))
                 .to(TIME.format(start.plusMinutes(finishWindowMinutes))).build();

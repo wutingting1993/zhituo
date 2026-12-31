@@ -57,8 +57,6 @@ public final class MonitorTrace {
         @JsonIgnore
         private Long minBatchElapsedMillis;
         @JsonIgnore
-        private long finishWindowMinutes;
-        @JsonIgnore
         private String eventsUntil;
         @JsonIgnore
         private long offset;
@@ -98,6 +96,8 @@ public final class MonitorTrace {
         private String attributedAgentId;
         @JsonIgnore
         private String rootEndText;
+        @JsonIgnore
+        private String anchorDay;
         @JsonInclude(JsonInclude.Include.NON_NULL)
         private String rootStatus;
         @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -186,6 +186,7 @@ public final class MonitorTrace {
     public static class TimelineWindow {
         String batchId;
         String traceId;
+        String anchorDay;
         String engineFrom;
         String externalFrom;
         String to;

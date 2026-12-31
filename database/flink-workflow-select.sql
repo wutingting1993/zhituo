@@ -2,12 +2,11 @@
 -- 源字段 schemaVersion、httpStatus 为 INT，elapsedMillis、byteCount 为 BIGINT，其余为 STRING。
 -- 时间为北京时间 yyyy-MM-dd HH:mm:ss.SSS，batchDate 为 yyyy-MM-dd。可选字段缺失时读为 NULL。
 
--- 1. LQ13_DataGovernance.interface_monitor_event
+-- 1. LQ13_DataGovernance.interface_monitor_event_all_v2
 SELECT
     eventId AS event_id,
     schemaVersion AS schema_version,
     CAST(occurredAt AS TIMESTAMP(3)) AS occurred_at,
-    CAST(SUBSTRING(occurredAt, 1, 10) AS DATE) AS occurred_date,
     batchId AS batch_id,
     traceId AS trace_id,
     '' AS execution_id,
@@ -34,7 +33,7 @@ SELECT
 FROM monitor_kafka
 WHERE eventType IN ('WORKFLOW_STARTED', 'WORKFLOW_FINISHED');
 
--- 2. LQ13_DataGovernance.interface_monitor_payload
+-- 2. LQ13_DataGovernance.interface_monitor_payload_all_v2
 -- 跨日响应仍沿用节点开始日 batchDate。
 SELECT
     CAST(batchDate AS DATE) AS batch_date,

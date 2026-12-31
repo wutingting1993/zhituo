@@ -6,51 +6,43 @@ import com.cmbchina.domain.monitor.model.MonitorMetric;
 import com.cmbchina.domain.monitor.model.MonitorBatchMetric;
 import com.cmbchina.domain.monitor.model.MonitorMetricRow;
 import com.cmbchina.domain.monitor.model.MonitorRange;
-import com.cmbchina.domain.monitor.model.MonitorRefreshCommand;
 import com.cmbchina.domain.monitor.model.MonitorTrace.NamedId;
 import com.cmbchina.domain.monitor.support.MonitorDataSupport;
 import com.cmbchina.infrastructure.common.ResponseEnum;
 import com.cmbchina.infrastructure.common.exception.BusinessException;
+import com.cmbchina.infrastructure.monitor.dao.config.RuntimeCluster;
+import com.cmbchina.infrastructure.monitor.dao.po.RuntimeShard;
 import com.cmbchina.infrastructure.monitor.dao.mapper.MonitorNameMapper;
 import com.cmbchina.infrastructure.monitor.dao.mapper.MonitorStatisticsMapper;
 import com.cmbchina.infrastructure.monitor.dao.po.MonitorCoverageRow;
 import com.cmbchina.infrastructure.monitor.dao.po.MonitorStatisticsRow;
 import org.springframework.dao.DataAccessException;
 import java.util.stream.Collectors;
-import java.time.DayOfWeek;
-import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
-import java.time.temporal.ChronoUnit;
-import java.time.temporal.TemporalAdjusters;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Component;
 
 /** 读取 ClickHouse 离线统计，并从合并后的业务库补齐接口名称。 */
 @Component
-@ConditionalOnProperty(name = "app.monitor.mock-enabled", havingValue = "false", matchIfMissing = true)
 public class MonitorDataSupportImpl implements MonitorDataSupport {
-    private static final int BUCKET_MINUTES = 10;
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSS");
     @Autowired
     private MonitorNameMapper nameMapper;
 
     @Autowired
     private MonitorStatisticsMapper statisticsMapper;
+    @Autowired
+    private RuntimeCluster cluster;
 
     /** 查询平铺统计结果。 */
     @Override
     public List<MonitorMetricRow> queryStatistics(MonitorFilter request) {
         try {
-            List<MonitorStatisticsRow> rows = statisticsMapper.queryStatistics(request);
-            if (rows.stream().anyMatch(MonitorStatisticsRow::isStatisticsConflict)) {
-                throw new BusinessException(ResponseEnum.MONITOR_UPSTREAM_ERROR.getCode(), "接口离线统计存在同键冲突，请更新所选日期的统计", null);
-            }
+            List<MonitorStatisticsRow> rows = statisticsMapper.queryStatistics(request, shards());
             return rows.stream().map(this::metricRow).collect(Collectors.toList());
         } catch (DataAccessException error) {
             throw new BusinessException(ResponseEnum.MONITOR_UPSTREAM_ERROR.getCode(), "ClickHouse 监控统计查询失败", error);
@@ -61,11 +53,7 @@ public class MonitorDataSupportImpl implements MonitorDataSupport {
     @Override
     public List<MonitorBatchMetric> queryBatchStatistics(MonitorFilter request) {
         try {
-            List<MonitorBatchMetric> metrics = statisticsMapper.queryBatchStatistics(request);
-            if (metrics.stream().anyMatch(MonitorBatchMetric::isStatisticsConflict)) {
-                throw new BusinessException(ResponseEnum.MONITOR_UPSTREAM_ERROR.getCode(), "批量分钟统计存在同键冲突，请更新所选日期的统计", null);
-            }
-            return metrics;
+            return statisticsMapper.queryBatchStatistics(request, shards());
         } catch (DataAccessException error) {
             throw new BusinessException(ResponseEnum.MONITOR_UPSTREAM_ERROR.getCode(), "ClickHouse 批量请求统计查询失败", error);
         }
@@ -75,7 +63,7 @@ public class MonitorDataSupportImpl implements MonitorDataSupport {
     @Override
     public List<MonitorCoverage> queryCoverage(MonitorRange request) {
         try {
-            return statisticsMapper.queryCoverage(request).stream().map(this::coverageRow).collect(Collectors.toList());
+            return statisticsMapper.queryCoverage(request, shards()).stream().map(this::coverageRow).collect(Collectors.toList());
         } catch (DataAccessException error) {
             throw new BusinessException(ResponseEnum.MONITOR_UPSTREAM_ERROR.getCode(), "ClickHouse 监控覆盖查询失败", error);
         }
@@ -86,71 +74,8 @@ public class MonitorDataSupportImpl implements MonitorDataSupport {
                 .effectiveSeconds(row.getEffectiveSeconds()).statisticsCompletedAt(toApiTime(row.getStatisticsCompletedAt())).build();
     }
 
-    /** 在后台按已闭合的时间桶逐日重算离线指标。 */
-    @Override
-    @Async
-    public synchronized void refresh(MonitorRefreshCommand request) {
-        LocalDateTime now = LocalDateTime.now();
-        LocalDate today = now.toLocalDate();
-        long offset = request.getOffset();
-        LocalDateTime minuteCutoff = now.truncatedTo(ChronoUnit.MINUTES);
-        LocalDateTime cutoff = minuteCutoff.minusMinutes(now.getMinute() % BUCKET_MINUTES);
-        boolean hourly = "hour".equals(request.getPeriodType());
-        LocalDateTime hourlyMetricFrom = cutoff.minusHours(hourly ? request.getHours() : 0);
-        LocalDate start;
-        LocalDate end;
-        if (hourly) {
-            start = hourlyMetricFrom.toLocalDate();
-            end = today.plusDays(1);
-        } else if ("week".equals(request.getPeriodType())) {
-            start = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)).minusWeeks(offset);
-            end = start.plusWeeks(1);
-        } else if ("month".equals(request.getPeriodType())) {
-            start = today.withDayOfMonth(1).minusMonths(offset);
-            end = start.plusMonths(1);
-        } else {
-            start = today.minusDays(offset);
-            end = start.plusDays(1);
-        }
-        if (start.toEpochDay() < 0) {
-            throw new BusinessException(ResponseEnum.VALIDATION_ERROR.getCode(), "离线更新日期超出 ClickHouse 支持范围", null);
-        }
-        LocalDateTime metricFrom = hourly ? hourlyMetricFrom : start.atStartOfDay();
-        LocalDateTime batchFrom = hourly ? minuteCutoff.minusHours(request.getHours()) : start.atStartOfDay();
-        refreshDates(start, end, metricFrom, cutoff, batchFrom, minuteCutoff);
-    }
-
-    private void refreshDates(LocalDate start, LocalDate end, LocalDateTime metricFrom, LocalDateTime cutoff, LocalDateTime batchFrom,
-            LocalDateTime minuteCutoff) {
-        try {
-            for (LocalDate date = start; date.isBefore(end) && date.atStartOfDay().isBefore(minuteCutoff); date = date.plusDays(1)) {
-                refreshDate(date, metricFrom, cutoff, batchFrom, minuteCutoff);
-            }
-        } catch (DataAccessException error) {
-            throw new BusinessException(ResponseEnum.MONITOR_UPSTREAM_ERROR.getCode(), "ClickHouse 监控离线更新失败", error);
-        }
-    }
-
-    private void refreshDate(LocalDate date, LocalDateTime metricFrom, LocalDateTime cutoff, LocalDateTime batchFrom, LocalDateTime minuteCutoff) {
-        LocalDateTime dayStart = date.atStartOfDay();
-        LocalDateTime nextDay = dayStart.plusDays(1);
-        LocalDateTime metricStart = metricFrom.isAfter(dayStart) ? metricFrom : dayStart;
-        LocalDateTime metricEnd = nextDay.isBefore(cutoff) ? nextDay : cutoff;
-        LocalDateTime batchStart = batchFrom.isAfter(dayStart) ? batchFrom : dayStart;
-        LocalDateTime batchEnd = nextDay.isBefore(minuteCutoff) ? nextDay : minuteCutoff;
-        String statDate = date.toString();
-        if (metricStart.isBefore(metricEnd)) {
-            String coveredFrom = TIME.format(metricStart);
-            String coveredUntil = TIME.format(metricEnd);
-            statisticsMapper.saveMetrics(statDate, coveredFrom, coveredUntil, TIME.format(LocalDateTime.now()));
-            statisticsMapper.saveCoverage(statDate, coveredFrom, coveredUntil, TIME.format(LocalDateTime.now()));
-        }
-        if (batchStart.isBefore(batchEnd)) {
-            String coveredFrom = TIME.format(batchStart);
-            String coveredUntil = TIME.format(batchEnd);
-            statisticsMapper.saveBatchMetrics(statDate, coveredFrom, coveredUntil, TIME.format(LocalDateTime.now()));
-            statisticsMapper.saveBatchCoverage(statDate, coveredFrom, coveredUntil, TIME.format(LocalDateTime.now()));
-        }
+    private List<String> shards() {
+        return cluster.discover().stream().map(RuntimeShard::getShardId).collect(Collectors.toList());
     }
 
     /** 将 ClickHouse 协议值转换为领域指标。 */

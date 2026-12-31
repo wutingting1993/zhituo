@@ -39,6 +39,8 @@ curl -fsS "http://127.0.0.1:8123/?query=SELECT%201"
 cd /Users/natasha/data/code/zhituo
 export JAVA_HOME=$(/usr/libexec/java_home -v 17)
 export PATH="$JAVA_HOME/bin:$PATH"
+export CLICKHOUSE_CLUSTER=local_monitor
+export EXPERT_SERVICE_BASE_URL=http://127.0.0.1:18082
 export CLICKHOUSE_JDBC_URL='jdbc:clickhouse://127.0.0.1:8123/LQ13_DataGovernance'
 mvn -Dmaven.repo.local=.tool-cache/m2 spring-boot:run -Dspring-boot.run.arguments=--server.address=127.0.0.1
 
@@ -79,4 +81,4 @@ bash scripts/backend-gate.sh src/main/java/
 
 hook 依赖项目自身的 Git 仓库，启用方式见 scripts/HOOKS.md；需用户审查信任。
 
-接口调用监控见 [接口说明](docs/interface-monitor-api.md)。从配置服务迁移数据库时，使用 [合库说明](database/merge-api-config.md)。
+首次启动前按[监控部署说明](docs/skill-runtime-incremental-design.md)建表、迁移和刷新。接口调用监控见 [接口说明](docs/interface-monitor-api.md)。从配置服务迁移数据库时，使用 [合库说明](database/merge-api-config.md)。

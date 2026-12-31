@@ -1,9 +1,9 @@
--- 仅用于本机报表联调。先执行 clickhouse-monitor-trace-columns.sql 中的字段迁移。
+-- 仅用于本机报表联调。先按 clickhouse-runtime-incremental.sql 建表。
 -- 批次 external-trace-complex-demo。以 ClickHouse 事件模拟各服务，样例 URL 不会被调用。
 
 -- 入口工作流直接调用引擎 HTTP。该请求返回 200，业务部分失败，第 4 项规则参数校验失败。
 
-INSERT INTO LQ13_DataGovernance.interface_monitor_batch_event
+INSERT INTO LQ13_DataGovernance.interface_monitor_batch_event_all_v2
     (event_id, schema_version, batch_id, trace_id, occurred_at, entrypoint, agent_id, event_phase,
      outcome, elapsed_millis, latency_scope, business_outcome, http_status, write_outcome, error_code, error_message, interface_id, rule_id, query_index, attempt_id, parent_attempt_id)
 VALUES
@@ -13,7 +13,7 @@ VALUES
 
 -- 前置和后置工作流、并行服务、三种缓存结果、上游重试、异步失败和待终态节点。
 
-INSERT INTO LQ13_DataGovernance.interface_monitor_event
+INSERT INTO LQ13_DataGovernance.interface_monitor_event_all_v2
     (event_id, batch_id, trace_id, occurred_at, started_at, metric_scope, event_phase, outcome,
      failure_kind, cache_result, attempt_id, execution_id, interface_id, elapsed_millis, http_status, error_code, error_message, node_id, node_name, parent_attempt_id)
 VALUES
@@ -43,7 +43,7 @@ VALUES
 
 -- 请求和响应快照。回源超时使用 NOT_RECEIVED，审计回传节点目前只有请求。
 
-INSERT INTO LQ13_DataGovernance.interface_monitor_payload
+INSERT INTO LQ13_DataGovernance.interface_monitor_payload_all_v2
     (batch_date, batch_id, trace_id, node_kind, node_id, attempt_id, execution_id, direction,
      occurred_at, body, body_status, content_type, byte_count, request_url, request_headers, response_headers)
 VALUES

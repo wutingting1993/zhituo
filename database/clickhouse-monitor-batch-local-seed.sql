@@ -1,8 +1,8 @@
 -- 仅用于本机验收。事件标识固定，重复写入由 FINAL 去重。
 -- 覆盖最近八天，每天 300 批，两个入口、两个专家及未归属。
-INSERT INTO LQ13_DataGovernance.interface_monitor_batch_event
+INSERT INTO LQ13_DataGovernance.interface_monitor_batch_event_all_v2
     (event_id, schema_version, batch_id, occurred_at, entrypoint, agent_id,
-     event_phase, outcome, elapsed_millis)
+     event_phase, outcome, elapsed_millis, latency_scope)
 SELECT
     concat('local-batch-', toString(toDate(started_at)), '-', toString(sample), '-', toString(phase)),
     toUInt16(1),
@@ -13,7 +13,8 @@ SELECT
     if(phase = 0, 'START', 'FINISH'),
     if(phase = 0, '', multiIf(sample % 10 < 6, 'SUCCESS', sample % 10 < 8, 'PARTIAL_FAILURE',
         sample % 10 = 8, 'FAILURE', 'CANCELLED')),
-    if(phase = 0, NULL, toUInt64(duration_ms))
+    if(phase = 0, NULL, toUInt64(duration_ms)),
+    'HTTP'
 FROM
 (
     SELECT
@@ -29,9 +30,9 @@ ARRAY JOIN [0, 1] AS phase
 WHERE fromUnixTimestamp64Milli(toUnixTimestamp64Milli(started_at) + toInt64(duration_ms), 'Asia/Shanghai') < now64(3, 'Asia/Shanghai') - INTERVAL 1 MINUTE;
 
 -- 一批请求在前一天开始，下一天完成，用于核对跨天归属。
-INSERT INTO LQ13_DataGovernance.interface_monitor_batch_event
+INSERT INTO LQ13_DataGovernance.interface_monitor_batch_event_all_v2
     (event_id, schema_version, batch_id, occurred_at, entrypoint, agent_id,
-     event_phase, outcome, elapsed_millis)
+     event_phase, outcome, elapsed_millis, latency_scope)
 SELECT
     concat('local-batch-boundary-', toString(toDate(now('Asia/Shanghai'))), '-', toString(phase)),
     toUInt16(1),
@@ -43,6 +44,7 @@ SELECT
     'local-expert-1',
     if(phase = 0, 'START', 'FINISH'),
     if(phase = 0, '', 'SUCCESS'),
-    if(phase = 0, NULL, toUInt64(3000))
+    if(phase = 0, NULL, toUInt64(3000)),
+    'HTTP'
 FROM numbers(1)
 ARRAY JOIN [0, 1] AS phase;

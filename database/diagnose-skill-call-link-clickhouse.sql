@@ -33,7 +33,7 @@ FROM
         ifNull(parent_attempt_id, '') AS parent_attempt_id,
         ifNull(node_id, '') AS node_id,
         ifNull(node_name, '') AS node_name
-    FROM LQ13_DataGovernance.interface_monitor_event_all FINAL
+    FROM LQ13_DataGovernance.interface_monitor_event_all_v2 FINAL
     WHERE occurred_date BETWEEN toDate(toDateTime64('2026-12-28 00:00:00.000', 3, 'Asia/Shanghai'))
             AND toDate(addMinutes(toDateTime64('2026-12-29 00:00:00.000', 3, 'Asia/Shanghai'), 10))
         AND occurred_at >= toDateTime64('2026-12-28 00:00:00.000', 3, 'Asia/Shanghai')
@@ -86,7 +86,7 @@ FROM
             upper(trimBoth(toString(outcome))) AS outcome,
             upper(trimBoth(toString(cache_result))) AS cache_result,
             upper(trimBoth(ifNull(source, ''))) AS source
-        FROM LQ13_DataGovernance.interface_monitor_event_all FINAL
+        FROM LQ13_DataGovernance.interface_monitor_event_all_v2 FINAL
         WHERE occurred_date BETWEEN toDate(toDateTime64('2026-12-28 00:00:00.000', 3, 'Asia/Shanghai'))
                 AND toDate(addMinutes(toDateTime64('2026-12-29 00:00:00.000', 3, 'Asia/Shanghai'), 10))
             AND occurred_at >= toDateTime64('2026-12-28 00:00:00.000', 3, 'Asia/Shanghai')
@@ -136,7 +136,7 @@ FROM
             ifNull(attempt_id, '') AS attempt_id,
             ifNull(parent_attempt_id, '') AS parent_attempt_id,
             ifNull(node_id, '') AS node_id
-        FROM LQ13_DataGovernance.interface_monitor_event_all FINAL
+        FROM LQ13_DataGovernance.interface_monitor_event_all_v2 FINAL
         WHERE occurred_date BETWEEN toDate(toDateTime64('2026-12-28 00:00:00.000', 3, 'Asia/Shanghai'))
                 AND toDate(addMinutes(toDateTime64('2026-12-29 00:00:00.000', 3, 'Asia/Shanghai'), 10))
             AND occurred_at >= toDateTime64('2026-12-28 00:00:00.000', 3, 'Asia/Shanghai')
@@ -167,7 +167,7 @@ GLOBAL ANY LEFT JOIN
             ifNull(attempt_id, '') AS attempt_id,
             ifNull(parent_attempt_id, '') AS parent_attempt_id,
             ifNull(node_id, '') AS node_id
-        FROM LQ13_DataGovernance.interface_monitor_event_all FINAL
+        FROM LQ13_DataGovernance.interface_monitor_event_all_v2 FINAL
         WHERE occurred_date BETWEEN addDays(toDate(toDateTime64('2026-12-28 00:00:00.000', 3, 'Asia/Shanghai')), -2)
                 AND toDate(addMinutes(toDateTime64('2026-12-29 00:00:00.000', 3, 'Asia/Shanghai'), 10))
             AND occurred_at >= addDays(toDateTime64('2026-12-28 00:00:00.000', 3, 'Asia/Shanghai'), -2)
@@ -217,7 +217,7 @@ FROM
             ifNull(attempt_id, '') AS attempt_id,
             ifNull(parent_attempt_id, '') AS parent_attempt_id,
             ifNull(node_id, '') AS node_id
-        FROM LQ13_DataGovernance.interface_monitor_event_all FINAL
+        FROM LQ13_DataGovernance.interface_monitor_event_all_v2 FINAL
         WHERE occurred_date BETWEEN toDate(toDateTime64('2026-12-28 00:00:00.000', 3, 'Asia/Shanghai'))
                 AND toDate(addMinutes(toDateTime64('2026-12-29 00:00:00.000', 3, 'Asia/Shanghai'), 10))
             AND occurred_at >= toDateTime64('2026-12-28 00:00:00.000', 3, 'Asia/Shanghai')
@@ -246,7 +246,7 @@ GLOBAL ANY LEFT JOIN
             ifNull(sap_id, '') AS sap_id,
             ifNull(attempt_id, '') AS attempt_id,
             ifNull(node_id, '') AS node_id
-        FROM LQ13_DataGovernance.interface_monitor_event_all FINAL
+        FROM LQ13_DataGovernance.interface_monitor_event_all_v2 FINAL
         WHERE occurred_date BETWEEN addDays(toDate(toDateTime64('2026-12-28 00:00:00.000', 3, 'Asia/Shanghai')), -2)
                 AND toDate(addMinutes(toDateTime64('2026-12-29 00:00:00.000', 3, 'Asia/Shanghai'), 10))
             AND occurred_at >= addDays(toDateTime64('2026-12-28 00:00:00.000', 3, 'Asia/Shanghai'), -2)
@@ -281,7 +281,7 @@ FROM
         ifNull(batch_id, '') AS batch_id,
         ifNull(attempt_id, '') AS attempt_id,
         upper(trimBoth(toString(task_type))) AS task_type
-    FROM LQ13_DataGovernance.interface_monitor_event_all FINAL
+    FROM LQ13_DataGovernance.interface_monitor_event_all_v2 FINAL
     WHERE occurred_date BETWEEN addDays(toDate(toDateTime64('2026-12-28 00:00:00.000', 3, 'Asia/Shanghai')), -2)
             AND toDate(addMinutes(toDateTime64('2026-12-29 00:00:00.000', 3, 'Asia/Shanghai'), 10))
         AND occurred_at >= addDays(toDateTime64('2026-12-28 00:00:00.000', 3, 'Asia/Shanghai'), -2)

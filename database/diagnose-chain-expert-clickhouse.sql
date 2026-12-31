@@ -9,16 +9,16 @@ SELECT source_table, event_scope, event_phase, count() AS event_count,
     uniqExactIf(agent_id, notEmpty(agent_id)) AS expert_count
 FROM
 (
-    SELECT 'interface_monitor_event_all' AS source_table, toString(metric_scope) AS event_scope,
+    SELECT 'interface_monitor_event_all_v2' AS source_table, toString(metric_scope) AS event_scope,
         toString(event_phase) AS event_phase, agent_id
-    FROM LQ13_DataGovernance.interface_monitor_event_all FINAL
+    FROM LQ13_DataGovernance.interface_monitor_event_all_v2 FINAL
     WHERE occurred_date BETWEEN toDate(toDateTime64('2026-12-17 00:00:00.000', 3, 'Asia/Shanghai'))
             AND addDays(toDate(toDateTime64('2026-12-18 00:00:00.000', 3, 'Asia/Shanghai')), 2)
         AND occurred_at >= toDateTime64('2026-12-17 00:00:00.000', 3, 'Asia/Shanghai')
         AND occurred_at < addDays(toDateTime64('2026-12-18 00:00:00.000', 3, 'Asia/Shanghai'), 2)
     UNION ALL
-    SELECT 'interface_monitor_batch_event_all', 'HTTP', toString(event_phase), agent_id
-    FROM LQ13_DataGovernance.interface_monitor_batch_event_all FINAL
+    SELECT 'interface_monitor_batch_event_all_v2', 'HTTP', toString(event_phase), agent_id
+    FROM LQ13_DataGovernance.interface_monitor_batch_event_all_v2 FINAL
     WHERE occurred_date BETWEEN toDate(toDateTime64('2026-12-17 00:00:00.000', 3, 'Asia/Shanghai'))
             AND addDays(toDate(toDateTime64('2026-12-18 00:00:00.000', 3, 'Asia/Shanghai')), 2)
         AND occurred_at >= toDateTime64('2026-12-17 00:00:00.000', 3, 'Asia/Shanghai')
@@ -46,7 +46,7 @@ FROM
             AND event_phase = 'START' AS is_root_start,
         metric_scope IN ('WORKFLOW', 'SERVICE') AND upper(task_type) != 'MODULE' AND empty(ifNull(parent_attempt_id, ''))
             AS current_attribution_candidate
-    FROM LQ13_DataGovernance.interface_monitor_event_all FINAL
+    FROM LQ13_DataGovernance.interface_monitor_event_all_v2 FINAL
     WHERE occurred_date BETWEEN toDate(toDateTime64('2026-12-17 00:00:00.000', 3, 'Asia/Shanghai'))
             AND addDays(toDate(toDateTime64('2026-12-18 00:00:00.000', 3, 'Asia/Shanghai')), 2)
         AND occurred_at >= toDateTime64('2026-12-17 00:00:00.000', 3, 'Asia/Shanghai')
@@ -55,7 +55,7 @@ FROM
     UNION ALL
     SELECT batch_id, assumeNotNull(trace_id), occurred_at, occurred_at, 'HTTP', toString(event_phase), agent_id,
         0, 0, event_phase IN ('START', 'FINISH')
-    FROM LQ13_DataGovernance.interface_monitor_batch_event_all FINAL
+    FROM LQ13_DataGovernance.interface_monitor_batch_event_all_v2 FINAL
     WHERE occurred_date BETWEEN toDate(toDateTime64('2026-12-17 00:00:00.000', 3, 'Asia/Shanghai'))
             AND addDays(toDate(toDateTime64('2026-12-18 00:00:00.000', 3, 'Asia/Shanghai')), 2)
         AND occurred_at >= toDateTime64('2026-12-17 00:00:00.000', 3, 'Asia/Shanghai')
@@ -84,7 +84,7 @@ FROM
         toString(event_phase) AS event_phase, agent_id,
         metric_scope IN ('WORKFLOW', 'SERVICE') AND upper(task_type) != 'MODULE' AND empty(ifNull(parent_attempt_id, ''))
             AND event_phase = 'START' AS is_root_start
-    FROM LQ13_DataGovernance.interface_monitor_event_all FINAL
+    FROM LQ13_DataGovernance.interface_monitor_event_all_v2 FINAL
     WHERE occurred_date BETWEEN toDate(toDateTime64('2026-12-17 00:00:00.000', 3, 'Asia/Shanghai'))
             AND addDays(toDate(toDateTime64('2026-12-18 00:00:00.000', 3, 'Asia/Shanghai')), 2)
         AND occurred_at >= toDateTime64('2026-12-17 00:00:00.000', 3, 'Asia/Shanghai')
@@ -92,7 +92,7 @@ FROM
         AND notEmpty(ifNull(trace_id, '')) AND notEmpty(batch_id)
     UNION ALL
     SELECT batch_id, assumeNotNull(trace_id), occurred_at, occurred_at, 'HTTP', toString(event_phase), agent_id, 0
-    FROM LQ13_DataGovernance.interface_monitor_batch_event_all FINAL
+    FROM LQ13_DataGovernance.interface_monitor_batch_event_all_v2 FINAL
     WHERE occurred_date BETWEEN toDate(toDateTime64('2026-12-17 00:00:00.000', 3, 'Asia/Shanghai'))
             AND addDays(toDate(toDateTime64('2026-12-18 00:00:00.000', 3, 'Asia/Shanghai')), 2)
         AND occurred_at >= toDateTime64('2026-12-17 00:00:00.000', 3, 'Asia/Shanghai')
@@ -116,7 +116,7 @@ FROM
 (
     SELECT batch_id, ifNull(trace_id, '') AS trace_id, occurred_at, toString(metric_scope) AS event_scope,
         toString(event_phase) AS event_phase, agent_id, 0 AS is_batch_start, 0 AS is_http_candidate
-    FROM LQ13_DataGovernance.interface_monitor_event_all FINAL
+    FROM LQ13_DataGovernance.interface_monitor_event_all_v2 FINAL
     WHERE occurred_date BETWEEN toDate(toDateTime64('2026-12-17 00:00:00.000', 3, 'Asia/Shanghai'))
             AND addDays(toDate(toDateTime64('2026-12-18 00:00:00.000', 3, 'Asia/Shanghai')), 2)
         AND occurred_at >= toDateTime64('2026-12-17 00:00:00.000', 3, 'Asia/Shanghai')
@@ -124,7 +124,7 @@ FROM
     UNION ALL
     SELECT batch_id, ifNull(trace_id, ''), occurred_at, 'HTTP', toString(event_phase), agent_id,
         event_phase = 'START', event_phase IN ('START', 'FINISH')
-    FROM LQ13_DataGovernance.interface_monitor_batch_event_all FINAL
+    FROM LQ13_DataGovernance.interface_monitor_batch_event_all_v2 FINAL
     WHERE occurred_date BETWEEN toDate(toDateTime64('2026-12-17 00:00:00.000', 3, 'Asia/Shanghai'))
             AND addDays(toDate(toDateTime64('2026-12-18 00:00:00.000', 3, 'Asia/Shanghai')), 2)
         AND occurred_at >= toDateTime64('2026-12-17 00:00:00.000', 3, 'Asia/Shanghai')
@@ -148,24 +148,24 @@ SELECT source_table, event_id, batch_id, trace_id, toString(occurred_at) AS occu
         event_scope = 'EXECUTION', 'EXCLUDED_EXECUTION',
         event_scope = 'UPSTREAM', 'EXCLUDED_UPSTREAM',
         event_scope IN ('WORKFLOW', 'SERVICE') AND notEmpty(parent_attempt_id), 'EXCLUDED_CHILD_NODE',
-        source_table = 'interface_monitor_batch_event_all', 'EXCLUDED_HTTP_NON_START_FINISH',
+        source_table = 'interface_monitor_batch_event_all_v2', 'EXCLUDED_HTTP_NON_START_FINISH',
         'EXCLUDED_OTHER') AS current_rule_result
 FROM
 (
-    SELECT 'interface_monitor_event_all' AS source_table, event_id, batch_id, ifNull(trace_id, '') AS trace_id,
+    SELECT 'interface_monitor_event_all_v2' AS source_table, event_id, batch_id, ifNull(trace_id, '') AS trace_id,
         occurred_at, toString(metric_scope) AS event_scope, toString(event_phase) AS event_phase,
         ifNull(if(metric_scope = 'EXECUTION', nullIf(execution_id, ''), attempt_id), '') AS attempt_id,
         ifNull(parent_attempt_id, '') AS parent_attempt_id, agent_id,
         metric_scope IN ('WORKFLOW', 'SERVICE') AND upper(task_type) != 'MODULE' AND empty(ifNull(parent_attempt_id, ''))
             AS current_attribution_candidate
-    FROM LQ13_DataGovernance.interface_monitor_event_all FINAL
+    FROM LQ13_DataGovernance.interface_monitor_event_all_v2 FINAL
     WHERE batch_id = '替换为批次ID'
         AND trace_id = '替换为链路ID'
     UNION ALL
-    SELECT 'interface_monitor_batch_event_all', event_id, batch_id, ifNull(trace_id, ''), occurred_at,
+    SELECT 'interface_monitor_batch_event_all_v2', event_id, batch_id, ifNull(trace_id, ''), occurred_at,
         'HTTP', toString(event_phase), ifNull(attempt_id, ''), ifNull(parent_attempt_id, ''), agent_id,
         event_phase IN ('START', 'FINISH')
-    FROM LQ13_DataGovernance.interface_monitor_batch_event_all FINAL
+    FROM LQ13_DataGovernance.interface_monitor_batch_event_all_v2 FINAL
     WHERE batch_id = '替换为批次ID'
         AND trace_id = '替换为链路ID'
 )

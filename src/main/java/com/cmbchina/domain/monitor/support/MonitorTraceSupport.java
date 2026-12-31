@@ -22,9 +22,9 @@ public interface MonitorTraceSupport {
 
     List<Event> findBatchCallEvents(TimelineWindow window);
 
-    List<Event> findEvents(Set<String> batchIds, String from, String to, boolean includeRuleFailures);
+    List<Event> findEvents(Set<String> batchIds, String from, String to, boolean includeRuleFailures, String chainTraceId);
 
-    List<Event> findExternalEvents(String batchId, String traceId, String from, String to);
+    List<Event> findExternalEvents(String batchId, String traceId, String from, String to, boolean chainMode);
 
     List<TimeRange> findTimeRanges(List<TimelineWindow> windows);
 

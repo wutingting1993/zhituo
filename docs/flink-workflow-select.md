@@ -10,18 +10,18 @@ Kafka 工作流消息通过两段 Flink SQL 分别写入 `LQ13_DataGovernance` �
 
 | Kafka 消息 | CK 目标表 | 写入内容 |
 | --- | --- | --- |
-| `WORKFLOW_STARTED` | `interface_monitor_event` | 工作流开始事件 START |
-| `WORKFLOW_STARTED` | `interface_monitor_payload` | 请求快照 REQUEST |
-| `WORKFLOW_FINISHED` | `interface_monitor_event` | 工作流结束事件 FINISH |
-| `PAYLOAD` 且 `nodeKind=WORKFLOW`、`direction=RESPONSE` | `interface_monitor_payload` | 响应快照 RESPONSE |
+| `WORKFLOW_STARTED` | `interface_monitor_event_all_v2` | 工作流开始事件 START |
+| `WORKFLOW_STARTED` | `interface_monitor_payload_all_v2` | 请求快照 REQUEST |
+| `WORKFLOW_FINISHED` | `interface_monitor_event_all_v2` | 工作流结束事件 FINISH |
+| `PAYLOAD` 且 `nodeKind=WORKFLOW`、`direction=RESPONSE` | `interface_monitor_payload_all_v2` | 响应快照 RESPONSE |
 
 开始消息需同时进入两条写入路径。请求和响应快照均要求 `bodyFormat=TEXT`。工作流无需写入引擎的批量 HTTP 事件表。
 
 ## Flink 配置
 
 1. 将 `monitor_kafka` 替换为实际 Kafka 源表名。源表需按[工作流消息规范](interface-monitor-external-trace-fields.md)将 UTF-8 JSON 解析为平铺的驼峰字段。如果源表只提供原始 JSON 字符串，需先提取字段。可选字段也要在源表中声明，消息缺失时读取为 NULL。
-2. 将第一段 SELECT 绑定到事件表 Sink（26 列），第二段绑定到正文快照表 Sink（16 列）。按下方输出顺序配置目标列。
-3. 时间按北京时间处理，保留毫秒精度。对照[部署 SQL 样例](../database/clickhouse-monitor-external-trace.sql)确认目标表已有工作流字段。
+2. 将第一段 SELECT 绑定到事件表 Sink（25 列），第二段绑定到正文快照表 Sink（16 列）。按下方输出顺序配置目标列。
+3. 时间按北京时间处理，保留毫秒精度。对照[部署 SQL 样例](../database/clickhouse-runtime-incremental.sql)确认目标表已有工作流字段。
 
 ## 关键字段
 
@@ -33,7 +33,7 @@ Kafka 工作流消息通过两段 Flink SQL 分别写入 `LQ13_DataGovernance` �
 | `attempt_id` | 同一次工作流执行的开始、结束、请求和响应共用，业务重试生成新值 |
 | `parent_attempt_id` | 直接调用方的执行 ID，入口工作流可为空 |
 | `node_id` | 工作流定义 ID |
-| `occurred_date` | 取当前阶段实际发生的北京时间日期 |
+| `occurred_date` | ClickHouse 按阶段发生时间物化，Sink 不写入 |
 | `batch_date` | 取节点开始日期，跨午夜的响应仍沿用开始日 |
 | `outcome`、`elapsed_millis` | 开始事件分别填空字符串和 NULL，结束事件取实际结果和耗时 |
 
@@ -46,12 +46,11 @@ Kafka 工作流消息通过两段 Flink SQL 分别写入 `LQ13_DataGovernance` �
 -- 源字段 schemaVersion、httpStatus 为 INT，elapsedMillis、byteCount 为 BIGINT，其余为 STRING。
 -- 时间为北京时间 yyyy-MM-dd HH:mm:ss.SSS，batchDate 为 yyyy-MM-dd。可选字段缺失时读为 NULL。
 
--- 1. LQ13_DataGovernance.interface_monitor_event
+-- 1. LQ13_DataGovernance.interface_monitor_event_all_v2
 SELECT
     eventId AS event_id,
     schemaVersion AS schema_version,
     CAST(occurredAt AS TIMESTAMP(3)) AS occurred_at,
-    CAST(SUBSTRING(occurredAt, 1, 10) AS DATE) AS occurred_date,
     batchId AS batch_id,
     traceId AS trace_id,
     '' AS execution_id,
@@ -78,7 +77,7 @@ SELECT
 FROM monitor_kafka
 WHERE eventType IN ('WORKFLOW_STARTED', 'WORKFLOW_FINISHED');
 
--- 2. LQ13_DataGovernance.interface_monitor_payload
+-- 2. LQ13_DataGovernance.interface_monitor_payload_all_v2
 -- 跨日响应仍沿用节点开始日 batchDate。
 SELECT
     CAST(batchDate AS DATE) AS batch_date,
@@ -105,11 +104,11 @@ WHERE bodyFormat = 'TEXT'
 
 ## 验证范围
 
-已用 `python3` 静态核对两段 SELECT 的输出列名和顺序，与部署 SQL 样例中的 26 列事件字段和 16 列快照字段一致。尚未在 Flink 环境执行或向 ClickHouse 写入，实际源表字段类型与 Sink 映射仍需联调确认。
+示例为 25 列事件字段和 16 列快照字段。尚未在 Flink 环境执行或向 ClickHouse 写入，实际源表字段类型与 Sink 映射仍需联调确认。
 
 ## 单条完成消息拆分为四行
 
-将 `workflow_kafka` 替换为只包含工作流完成消息的源表。第一组 UNION ALL 生成 START 和 FINISH，各 26 列。第二组生成 REQUEST 和 RESPONSE，各 16 列。两组分别绑定对应的 CK Sink。开始事件要等完成消息到达后才能展示。
+将 `workflow_kafka` 替换为只包含工作流完成消息的源表。第一组 UNION ALL 生成 START 和 FINISH，各 25 列。第二组生成 REQUEST 和 RESPONSE，各 16 列。两组分别绑定对应的 CK Sink。开始事件要等完成消息到达后才能展示。
 
 源字段按示例假设，实际字段名需与源表对齐。eventId 必须唯一且重发保持不变，两个阶段分别追加 -START 和 -FINISH。两行均写入 nodeName，四行共用 attemptId。跨日时事件分别按发生日分区，快照都取开始日。
 
@@ -121,12 +120,11 @@ WHERE bodyFormat = 'TEXT'
 -- elapsedMillis 为 BIGINT，其余为 STRING。时间为北京时间 yyyy-MM-dd HH:mm:ss.SSS。
 -- 假设版本为 1，input/output 为脱敏文本，NULL 表示未采集。两个 SELECT 组分别绑定 Sink。
 
--- LQ13_DataGovernance.interface_monitor_event
+-- LQ13_DataGovernance.interface_monitor_event_all_v2
 SELECT
     CONCAT(eventId, '-', 'START') AS `event_id`,
     CAST(1 AS INT) AS `schema_version`,
     CAST(startedAt AS TIMESTAMP(3)) AS `occurred_at`,
-    CAST(SUBSTRING(startedAt, 1, 10) AS DATE) AS `occurred_date`,
     batchId AS `batch_id`,
     traceId AS `trace_id`,
     '' AS `execution_id`,
@@ -157,7 +155,6 @@ SELECT
     CONCAT(eventId, '-', 'FINISH') AS `event_id`,
     CAST(1 AS INT) AS `schema_version`,
     CAST(finishedAt AS TIMESTAMP(3)) AS `occurred_at`,
-    CAST(SUBSTRING(finishedAt, 1, 10) AS DATE) AS `occurred_date`,
     batchId AS `batch_id`,
     traceId AS `trace_id`,
     '' AS `execution_id`,
@@ -182,7 +179,7 @@ SELECT
     parentAttemptId AS `parent_attempt_id`
 FROM workflow_kafka;
 
--- LQ13_DataGovernance.interface_monitor_payload
+-- LQ13_DataGovernance.interface_monitor_payload_all_v2
 SELECT
     CAST(SUBSTRING(startedAt, 1, 10) AS DATE) AS `batch_date`,
     batchId AS `batch_id`,

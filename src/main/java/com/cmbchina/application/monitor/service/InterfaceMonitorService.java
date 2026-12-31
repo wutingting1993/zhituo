@@ -11,7 +11,6 @@ import com.cmbchina.application.monitor.api.dto.MonitorMetricsResponse;
 import com.cmbchina.application.monitor.api.dto.MonitorOverviewResponse;
 import com.cmbchina.application.monitor.api.dto.MonitorQuery;
 import com.cmbchina.application.monitor.api.dto.MonitorQueryResponse;
-import com.cmbchina.application.monitor.api.dto.MonitorRefresh;
 import com.cmbchina.domain.monitor.model.ExpertDirectory;
 import com.cmbchina.domain.monitor.model.MonitorBatchMetric;
 import com.cmbchina.domain.monitor.model.MonitorCoverage;
@@ -19,13 +18,11 @@ import com.cmbchina.domain.monitor.model.MonitorFilter;
 import com.cmbchina.domain.monitor.model.MonitorMetric;
 import com.cmbchina.domain.monitor.model.MonitorMetricRow;
 import com.cmbchina.domain.monitor.model.MonitorRange;
-import com.cmbchina.domain.monitor.model.MonitorRefreshCommand;
 import com.cmbchina.domain.monitor.model.MonitorTrace.NamedId;
 import com.cmbchina.domain.monitor.support.ExpertDirectorySupport;
 import com.cmbchina.domain.monitor.support.MonitorDataSupport;
 import com.cmbchina.infrastructure.common.ResponseEnum;
 import com.cmbchina.infrastructure.common.exception.BusinessException;
-import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.Lists;
 import com.google.common.collect.Maps;
 import com.google.common.collect.Sets;
@@ -52,11 +49,8 @@ public class InterfaceMonitorService implements MonitorApplicationService {
     private static final int RANK_LIMIT = 10;
     private static final int LOOKBACK_MONTHS = 6;
     private static final int COVERAGE_BUCKET_SECONDS = 600;
-    private static final long MAX_OFFSET = 4294967295L;
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSS");
     private static final int DAY_BUCKET_SECONDS = 86400;
-    private static final Set<String> PERIODS = ImmutableSet.of("day", "week", "month", "hour");
-    private static final int DEFAULT_REFRESH_HOURS = 2;
     @Autowired
     private MonitorDataSupport data;
     @Autowired
@@ -277,32 +271,6 @@ public class InterfaceMonitorService implements MonitorApplicationService {
                 .bucketEnd(metric.getBucketEnd()).build();
     }
 
-    /** 手动重算指定周期，无页面回看窗口限制。 */
-    @Override
-    public void refresh(MonitorRefresh request) {
-        if (!PERIODS.contains(request.getPeriodType()) || request.getOffset() < 0 || request.getOffset() > MAX_OFFSET) {
-            throw new BusinessException(ResponseEnum.VALIDATION_ERROR.getCode(), "离线更新周期或偏移量无效", null);
-        }
-        boolean hourly = "hour".equals(request.getPeriodType());
-        int hours = refreshHours(request);
-        if ((hourly && (request.getOffset() != 0 || hours <= 0)) || (!hourly && request.getHours() != null)) {
-            throw new BusinessException(ResponseEnum.VALIDATION_ERROR.getCode(), "小时刷新参数无效", null);
-        }
-        data.refresh(MonitorRefreshCommand.builder().periodType(request.getPeriodType()).offset(request.getOffset()).hours(hours).build());
-    }
-
-    private int refreshHours(MonitorRefresh request) {
-        if (request.getHours() == null) {
-            return DEFAULT_REFRESH_HOURS;
-        }
-        try {
-            return request.getHours().intValueExact();
-        } catch (ArithmeticException error) {
-            throw new BusinessException(ResponseEnum.VALIDATION_ERROR.getCode(), "刷新小时数必须为正整数", error);
-        }
-    }
-
-    /** 保持查询和重算的不同时间边界。 */
     private void validate(MonitorQuery request) {
         validateDates(request.getStartDate(), request.getEndDate());
         if (request.isUnattributedOnly() && !orEmpty(request.getAgentId()).isEmpty()) {

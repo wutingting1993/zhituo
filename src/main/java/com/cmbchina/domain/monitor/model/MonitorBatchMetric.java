@@ -26,5 +26,4 @@ public class MonitorBatchMetric {
     private String bucketEnd;
     private long effectiveSeconds;
     private String statisticsCompletedAt;
-    private boolean statisticsConflict;
 }

@@ -11,6 +11,7 @@ SELECT
     GET_JSON_OBJECT(input, '$.attemptId') as attempt_id,
     GET_JSON_OBJECT(input, '$.sapId') as sap_id,
     GET_JSON_OBJECT(input, '$.source') as source,
+    GET_JSON_OBJECT(input, '$.isEntry') as entry_flag,
     metadataKey as node_id,
     metadataName as node_name,
     input,
@@ -40,6 +41,9 @@ SELECT
     COALESCE( parent_attempt_id, secondNodeOutput['parentAttemptId'] ) as parent_attempt_id,
     COALESCE(attempt_id, secondNodeOutput['attemptId']) as attempt_id,
     COALESCE(sap_id, secondNodeOutput['sapId']) as sap_id,
+    CASE LOWER(TRIM(COALESCE(entry_flag, secondNodeOutput['isEntry'])))
+        WHEN 'true' THEN 1 WHEN '1' THEN 1 WHEN 'false' THEN 0 WHEN '0' THEN 0 ELSE NULL
+    END AS is_entry,
     IF ( COALESCE(source, TRIM(secondNodeOutput['source']), '') IN ('PRODUCTION', 'PROD', ''), 'PROD', 'DEBUG' ) AS source,
     schema_version,
     node_id,
@@ -66,6 +70,7 @@ FROM (
         IF(is_blank_str(parent_attempt_id), CAST(NULL AS STRING), parent_attempt_id) AS parent_attempt_id,
         IF(is_blank_str(attempt_id), CAST(NULL AS STRING), attempt_id) AS attempt_id,
         IF(is_blank_str(sap_id), CAST(NULL AS STRING), sap_id) AS sap_id,
+        IF(is_blank_str(entry_flag), CAST(NULL AS STRING), entry_flag) AS entry_flag,
         IF(is_blank_str(source), CAST(NULL AS STRING), source) AS source,
         IF ( GET_JSON_OBJECT(secondNodeOutput, '$[0]') <> '', JSON_TO_MAP_ARRAY (secondNodeOutput) [1], JSON_TO_MAP ('{}') ) as secondNodeOutput,
         schema_version,
@@ -86,7 +91,7 @@ FROM (
     FROM filtered
 );
 
--- result_table_name = "interface_monitor_event"
+-- result_table_name = "interface_monitor_event_all_v2"
 SELECT
     schema_version,
     bbk_id,
@@ -97,6 +102,7 @@ SELECT
     attempt_id,
     sap_id,
     source,
+    is_entry,
     node_id,
     node_name,
     'WORKFLOW' AS metric_scope,
@@ -112,7 +118,6 @@ SELECT
     task_type,
     inputToken AS tokens,
     '' as cache_result,
-    UDF_DATE_FORMAT (inTime, 'yyyy-MM-dd', 'yyyy-MM-dd HH:mm:ss.SSS') as occurred_date,
     agent_version
 FROM events
 UNION ALL
@@ -126,6 +131,7 @@ SELECT
     attempt_id,
     sap_id,
     source,
+    is_entry,
     node_id,
     node_name,
     'WORKFLOW' AS metric_scope,
@@ -145,23 +151,15 @@ SELECT
         WHEN 'false' THEN 'MISS'
         ELSE ''
     END AS cache_result,
-    UDF_DATE_FORMAT (inTime, 'yyyy-MM-dd', 'yyyy-MM-dd HH:mm:ss.SSS') as occurred_date,
     agent_version
 FROM events;
 
--- result_table_name = "interface_monitor_payload"
+-- result_table_name = "interface_monitor_payload_all_v2"
 SELECT
-    schema_version,
-    bbk_id,
     trace_id,
-    agent_id,
     batch_id,
-    parent_attempt_id,
     attempt_id,
-    sap_id,
-    source,
     node_id,
-    node_name,
     'WORKFLOW' AS node_kind,
     'REQUEST' AS direction,
     eventDate AS batch_date,
@@ -172,17 +170,10 @@ SELECT
 FROM events
 UNION ALL
 SELECT
-    schema_version,
-    bbk_id,
     trace_id,
-    agent_id,
     batch_id,
-    parent_attempt_id,
     attempt_id,
-    sap_id,
-    source,
     node_id,
-    node_name,
     'WORKFLOW' AS node_kind,
     'RESPONSE' AS direction,
     eventDate AS batch_date,
