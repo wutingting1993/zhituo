@@ -65,7 +65,7 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
             .thenComparing(Event::getEntrypoint, Comparator.nullsLast(Comparator.naturalOrder()))
             .thenComparing(Event::getAgentId, Comparator.nullsLast(Comparator.naturalOrder())).thenComparing(Event::getEventId);
 
-    @Autowired(required = false)
+    @Autowired
     private MonitorTraceSupport support;
     @Autowired
     private ExpertDirectorySupport expertDirectory;
@@ -80,9 +80,6 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
         validate(query);
         try {
             ExpertDirectory directory = expertDirectory.load();
-            if (support == null) {
-                return new Page(Collections.emptyList(), 0, 1);
-            }
             resolveNames(query);
             long total = support.countStarts(query);
             if (total == 0) {
@@ -147,9 +144,6 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
             if ("expert".equals(kind)) {
                 return expertDirectory.load().suggestions(searchTerm, 20);
             }
-            if (support == null) {
-                return Collections.emptyList();
-            }
             return support.findInterfaceSuggestions(searchTerm);
         } catch (DataAccessException error) {
             throw new BusinessException(ResponseEnum.MONITOR_UPSTREAM_ERROR, error);
@@ -167,9 +161,6 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
         String chainTraceId = validateRoot(locator);
         try {
             ExpertDirectory directory = expertDirectory.load();
-            if (support == null) {
-                return new Detail(null, Collections.emptyList());
-            }
             List<Event> events = support.findEvents(Collections.singleton(batchId), TIME.format(start),
                     TIME.format(start.plusMinutes(finishWindowMinutes)), true, chainTraceId);
             events.forEach(this::decorate);
@@ -291,9 +282,6 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
             throw invalid("批次日期、批次 ID、节点类型和尝试 ID 必填");
         }
         validateBatchDate(batchDate);
-        if (support == null) {
-            return Collections.emptyList();
-        }
         query.setBatchDate(batchDate);
         query.setBatchId(batchId);
         query.setNodeKind(nodeKind);
@@ -535,9 +523,6 @@ public class MonitorTraceService implements MonitorTraceApplicationService {
         LocalDateTime start = parse(locator.getStartedAt());
         if (batchId == null || traceId == null) {
             throw invalid("批次 ID 和跟踪 ID 必填");
-        }
-        if (support == null) {
-            return Collections.emptyList();
         }
         TimelineWindow window = TimelineWindow.builder().batchId(batchId).traceId(traceId).engineFrom(TIME.format(start))
                 .to(TIME.format(start.plusMinutes(finishWindowMinutes))).build();

@@ -42,10 +42,6 @@
             AND upper(trimBoth(toString(cache_result))) IN ('HIT', 'MISS', 'READ_ERROR')
         <if test="batchId != null">AND batch_id = #{batchId}</if>
     </sql>
-    <sql id="decodedPayloadBody">
-        if(upper(trimBoth(body_status)) = 'CAPTURED' AND length(body) != byte_count
-            AND length(legacy_text) = byte_count AND isValidUTF8(legacy_text), legacy_text, body)
-    </sql>
     <sql id="payloadHeaderMatch">
         arrayExists(header -&gt; positionCaseInsensitiveUTF8(header.1, #{keyword}) &gt; 0
             OR arrayExists(value -&gt; positionCaseInsensitiveUTF8(value, #{keyword}) &gt; 0, header.2),
@@ -67,7 +63,6 @@
     <sql id="payloadMatch">
         AND (toDate(<choose><when test="chainMode">root_start</when><otherwise>start_event.2</otherwise></choose>), batch_id) GLOBAL IN
         (
-            WITH tryBase64Decode(body) AS legacy_text
             SELECT batch_date, batch_id
             FROM LQ13_DataGovernance.interface_monitor_payload_all_v2 FINAL
             WHERE batch_date BETWEEN toDate(substring(#{startTime}, 1, 10))
@@ -77,7 +72,7 @@
                         OR (upper(trimBoth(toString(node_kind))) = 'HTTP' AND node_id IN <include refid="engineBatchPaths"/>))
                 </if>
             <if test="batchId != null">AND batch_id = #{batchId}</if>
-                AND (positionCaseInsensitiveUTF8(ifNull(<include refid="decodedPayloadBody"/>, ''), #{keyword}) &gt; 0
+                AND (positionCaseInsensitiveUTF8(ifNull(body, ''), #{keyword}) &gt; 0
                     OR <include refid="payloadHeaderMatch"><property name="headerColumn" value="request_headers"/></include>
                     OR <include refid="payloadHeaderMatch"><property name="headerColumn" value="response_headers"/></include>)
             GROUP BY batch_date, batch_id
@@ -444,18 +439,16 @@
         GROUP BY batch_id
     </select>
     <resultMap id="payloadResult" type="com.cmbchina.domain.monitor.model.MonitorTrace$Payload" autoMapping="true">
-        <result property="body" column="decoded_body"/>
         <result property="requestHeaders" column="request_headers"
                 typeHandler="com.cmbchina.infrastructure.monitor.dao.mapper.MonitorHeadersTypeHandler"/>
         <result property="responseHeaders" column="response_headers"
                 typeHandler="com.cmbchina.infrastructure.monitor.dao.mapper.MonitorHeadersTypeHandler"/>
     </resultMap>
     <select id="findPayloads" resultMap="payloadResult">
-        WITH tryBase64Decode(body) AS legacy_text, upper(trimBoth(toString(node_kind))) AS kind,
+        WITH upper(trimBoth(toString(node_kind))) AS kind,
             upper(trimBoth(#{nodeKind})) AS requested_kind
         SELECT upper(trimBoth(direction)) AS direction, upper(trimBoth(body_status)) AS body_status,
-            content_type, byte_count, request_url, request_headers, response_headers,
-            <include refid="decodedPayloadBody"/> AS decoded_body
+            content_type, byte_count, request_url, request_headers, response_headers, body
         FROM LQ13_DataGovernance.interface_monitor_payload_all_v2 FINAL
         WHERE batch_date = toDate(#{batchDate})
             AND batch_id = #{batchId}

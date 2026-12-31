@@ -1,6 +1,6 @@
 # 工作流和下游服务链路日志埋点字段
 
-适用于工作流运行器和下游服务。列名和类型按 ClickHouse 部署表编写，完整写入样例见 [SQL 脚本](../database/clickhouse-monitor-external-trace.sql)。`WORKFLOW`、`SERVICE`、`DOWNSTREAM` 和对应的 Kafka 事件类型是本方案约定，需随采集映射一起发布。历史数据中的 `UPSTREAM` 只作为兼容值读取，并在接口和详情响应中归一为 `DOWNSTREAM`。
+适用于工作流运行器和下游服务。列名和类型按 ClickHouse 部署表编写，完整表结构见 [SQL 脚本](../database/clickhouse-runtime-incremental.sql)。`WORKFLOW`、`SERVICE`、`DOWNSTREAM` 和对应的 Kafka 事件类型是本方案约定，需随采集映射一起发布。历史数据中的 `UPSTREAM` 只作为兼容值读取，并在接口和详情响应中归一为 `DOWNSTREAM`。
 
 ## ID 与传播规则
 
@@ -36,7 +36,7 @@ demo-batch-101
             └─ 下游请求  demo-downstream-02
 ```
 
-## 阶段事件 `interface_monitor_event`
+## 阶段事件 `interface_monitor_event_all_v2`
 
 每次调用通常写两条，开始时写 `START`，结束时写 `FINISH`。类型为部署表列类型，应用侧约束见「填写规则」。
 
@@ -45,7 +45,7 @@ demo-batch-101
 | `event_id` | `String` | 唯一 ID | 必填。每个阶段一条，重发沿用。 | `demo-wf-start` |
 | `schema_version` | `UInt16` | 采集契约版本 | 必填。按发布方与接收端约定的版本填写。 | `1` |
 | `occurred_at` | `DateTime64(3, 'Asia/Shanghai')` | 北京时间，毫秒精度 | 必填。取本阶段实际发生时间。 | `2026-12-15 23:59:58.100` |
-| `occurred_date` | `Date` | `yyyy-MM-dd` | 技能工作流 START、FINISH 均取 inTime 的北京时间日期，其他分阶段事件取 occurred_at 的北京时间日期。本地物化列由表生成。 | `2026-12-15` |
+| `occurred_date` | `Date` | `yyyy-MM-dd` | 由表按各阶段 occurred_at 的北京时间日期物化，写入时省略。 | `2026-12-15` |
 | `batch_id` | `String` | 执行发起方生成的 ID | 必填。同一次客户级执行的全部节点共用。 | `demo-batch-101` |
 | `trace_id` | `Nullable(String)` | 上游 Trace ID | 本方案必填。继承上游上下文。 | `demo-trace-01` |
 | `attempt_id` | `Nullable(String)` | 本次节点执行 ID | 工作流、下游服务和下游请求必填。`START`、`FINISH` 和正文行共用。引擎内部 `EXECUTION` 在详情统一映射 `execution_id` 为 `attemptId`。 | `demo-wf-attempt-01` |
@@ -71,7 +71,7 @@ demo-batch-101
 | `bbk_id` | `Nullable(String)` | 分行标识 | 未取得时填 `NULL`。 | `NULL` |
 | `source` | `String` | 运行环境，DEBUG 为调试，PROD 或空串为正式 | 技能工作流在请求体和第二节点均无有效值时写 PROD，其他事件可保留空串。START、FINISH 使用同一环境。 | `PROD` |
 
-## 批量 HTTP 事件 `interface_monitor_batch_event`
+## 批量 HTTP 事件 `interface_monitor_batch_event_all_v2`
 
 | 新增列 | ClickHouse 类型 | 填写规则 | 样例 |
 | --- | --- | --- | --- |
@@ -80,7 +80,7 @@ demo-batch-101
 
 同一 `batchId` 可以有多个批量 HTTP 请求。报表按 `attemptId` 配对各自的开始、结束和规则失败。引擎内部接口执行的父 ID 填所属 HTTP 请求的 `attemptId`，下游请求的父 ID 填所属内部接口的 `executionId`。缓存仍按对应内部接口执行展示。
 
-## 正文快照 `interface_monitor_payload`
+## 正文快照 `interface_monitor_payload_all_v2`
 
 请求和响应各占一行。通过 `batch_date + batch_id + node_kind + attempt_id` 定位快照，`direction` 区分请求和响应。父节点关系来自事件表，正文表沿用现有字段。新 HTTP 快照的 `attempt_id` 使用本次独立 HTTP 调用 ID，历史 HTTP 快照继续用 `batch_id`。
 
@@ -115,14 +115,14 @@ demo-batch-101
 
 | 消息 `eventType` | 写入表 | 阶段或快照类型 |
 | --- | --- | --- |
-| `WORKFLOW_STARTED` | `interface_monitor_event` 和 `interface_monitor_payload` | `WORKFLOW` / `START`，同时写 `REQUEST` 快照 |
-| `WORKFLOW_FINISHED` | `interface_monitor_event` | `WORKFLOW` / `FINISH` |
-| `SERVICE_STARTED` | `interface_monitor_event` 和 `interface_monitor_payload` | `SERVICE` / `START`，同时写 `REQUEST` 快照 |
-| `SERVICE_FINISHED` | `interface_monitor_event` | `SERVICE` / `FINISH` |
-| `BATCH_STARTED`、`BATCH_FINISHED` | `interface_monitor_batch_event` | 同一次批量 HTTP 调用共用 `attemptId` 和 `parentAttemptId` |
-| `PAYLOAD` | `interface_monitor_payload` | 下游节点的 `RESPONSE` 快照，`bodyFormat=TEXT`，`nodeKind=DOWNSTREAM`、`WORKFLOW` 或 `SERVICE` |
+| `WORKFLOW_STARTED` | `interface_monitor_event_all_v2` 和 `interface_monitor_payload_all_v2` | `WORKFLOW` / `START`，同时写 `REQUEST` 快照 |
+| `WORKFLOW_FINISHED` | `interface_monitor_event_all_v2` | `WORKFLOW` / `FINISH` |
+| `SERVICE_STARTED` | `interface_monitor_event_all_v2` 和 `interface_monitor_payload_all_v2` | `SERVICE` / `START`，同时写 `REQUEST` 快照 |
+| `SERVICE_FINISHED` | `interface_monitor_event_all_v2` | `SERVICE` / `FINISH` |
+| `BATCH_STARTED`、`BATCH_FINISHED` | `interface_monitor_batch_event_all_v2` | 同一次批量 HTTP 调用共用 `attemptId` 和 `parentAttemptId` |
+| `PAYLOAD` | `interface_monitor_payload_all_v2` | 下游节点的 `RESPONSE` 快照，`bodyFormat=TEXT`，`nodeKind=DOWNSTREAM`、`WORKFLOW` 或 `SERVICE` |
 
-Kafka 消息使用现有驼峰命名，例如 `batchId`、`traceId`、`attemptId`。详情查询以 `batch_id` 关联节点，并校验 `trace_id`。`interface_monitor_batch_event` 的批次入口和终态继续由引擎写入，工作流和服务埋点写上述两张表即可。
+Kafka 消息使用现有驼峰命名，例如 `batchId`、`traceId`、`attemptId`。详情查询以 `batch_id` 关联节点，并校验 `trace_id`。`interface_monitor_batch_event_all_v2` 的批次入口和终态继续由引擎写入，工作流和服务埋点写上述两张表即可。
 
 ## Kafka 消息格式和示例
 
@@ -142,7 +142,7 @@ Kafka 消息使用现有驼峰命名，例如 `batchId`、`traceId`、`attemptId
 | 响应正文 `nodeKind` | `WORKFLOW` | `SERVICE` |
 | `nodeId` | 工作流定义 ID，例如 `wf-customer-review` | 服务操作标识，例如 `risk-service.check` |
 
-外部节点阶段消息必填 `eventType`、`schemaVersion`、`eventId`、`batchId`、`traceId`、`attemptId`、`nodeId`、`occurredAt`、`startedAt`。有父节点时附带 `parentAttemptId`。`FINISH` 另填 `outcome`、`elapsedMillis`，按实际情况附带失败分类、错误或 HTTP 状态。分阶段采集从 `eventType` 映射 `metric_scope`、`event_phase`，从 `occurredAt` 取得 `occurred_date`。技能工作流完成消息单独按开始日归档。外部节点未上报的 `interfaceId`、`executionId`、`cacheResult`、`agentId` 写库时补空字符串，分阶段采集未上报的 `source` 补空字符串。技能工作流完成日志的两个来源均为空时写 PROD。
+外部节点阶段消息必填 `eventType`、`schemaVersion`、`eventId`、`batchId`、`traceId`、`attemptId`、`nodeId`、`occurredAt`、`startedAt`。有父节点时附带 `parentAttemptId`。`FINISH` 另填 `outcome`、`elapsedMillis`，按实际情况附带失败分类、错误或 HTTP 状态。分阶段采集从 `eventType` 映射 `metric_scope`、`event_phase`，从 `occurredAt` 取得 `occurred_date`。外部节点未上报的 `interfaceId`、`executionId`、`cacheResult`、`agentId` 写库时补空字符串，分阶段采集未上报的 `source` 补空字符串。技能工作流完成日志的两个来源均为空时写 PROD。
 
 `START` 还需填写 `batchDate`、`bodyFormat=TEXT`、`bodyStatus` 和对应的正文及元数据字段。未采集请求正文时仍发送开始消息，填 `bodyStatus=NOT_CAPTURED`、`body=null`，字节数未知时填 `null`。
 
@@ -313,7 +313,7 @@ Kafka 消息使用现有驼峰命名，例如 `batchId`、`traceId`、`attemptId
 | --- | --- | --- | --- |
 | 1 | **外部服务 · 专家技能发起方** | 在第一次调用前为每次客户级执行生成 `batchId`，继承 `traceId`。HTTP 调用、任务和回调都传这两个 ID。没有客户字段时仍按独立执行分配。如果目前一次引擎请求混合多个客户，先确认并按客户级执行拆批。 | 同一 `traceId` 下的两次独立执行有两个 `batchId`，最早的工作流已带自己的 `batchId`。 |
 | 2 | **本服务 · 接口引擎** | 接收调用方传入的 `X-Batch-Id`、`X-Trace-Id`、`X-Attempt-Id`，用调用方的 `X-Attempt-Id` 作为父 ID，为每次批量 HTTP 请求生成独立 `attemptId`。在 HTTP 生命周期、规则失败和快照上使用该 ID。给内部接口和上游尝试写各自的父 ID，调用下游时传播当前调用者 ID。 | 同一 `batchId` 下两个 HTTP 请求能独立关联事件、内部执行和正文。 |
-| 3 | **本服务 · 监控采集** | 执行 [SQL 脚本](../database/clickhouse-monitor-external-trace.sql) 第 1 节。事件表及 `_all` 表新增 `parent_attempt_id`，批次事件表及 `_all` 表新增 `attempt_id`、`parent_attempt_id`。同步 Flink 源表和两个事件 Sink。 | 父 ID 正确落库。新批量 HTTP 请求各自独立计算开始和终态。 |
+| 3 | **本服务 · 监控采集** | 执行 [SQL 脚本](../database/clickhouse-runtime-incremental.sql) 建立 v2 表。同步 Flink 源表和两个事件 Sink。 | 父 ID 正确落库。新批量 HTTP 请求各自独立计算开始和终态。 |
 | 4 | **外部服务 · 工作流平台、业务服务** | 每次执行生成 `attemptId`，继承传入的 `parentAttemptId`。`START` 带请求，`FINISH` 携带同一对 ID，响应 `PAYLOAD` 保持现有格式。调用下游时把自身 `attemptId` 作为下游的 `parentAttemptId`。异步任务从元数据恢复。 | 子工作流、外部服务及其调用都能找到直接父节点。重试产生新的当前 ID，父 ID 沿用。 |
 | 5 | **本服务 · `zhituo` 查询后端** | 按批次返回各节点的 `attemptId`、`parentAttemptId` 和快照日期。用 HTTP 调用 ID 配对 HTTP 起止及规则事件，放行新 HTTP 调用 ID 查询正文，兼容历史请求。实施时同步更新 [接口文档](interface-monitor-api.md)。 | 同批多次 HTTP 调用的终态、内部接口和正文不会互串。 |
 | 6 | **本服务 · `RmReport` 页面** | 用 `parentAttemptId` 组装可展开的调用树，并将同级节点按开始时间排列。复用现有输入输出面板。 | 能展开入口工作流、子工作流、批量 HTTP、内部接口、缓存和上游重试。 |
@@ -323,8 +323,8 @@ Kafka 消息使用现有驼峰命名，例如 `batchId`、`traceId`、`attemptId
 ### 本服务 · Flink 源表与 Sink
 
 - Kafka 源表 `A` 补可空 `STRING` 字段 `nodeId`、`nodeName`、`parentAttemptId`，沿用已有 `attemptId`。旧消息缺少新增字段时应允许解码并写 `NULL`。
-- 事件 Sink 增加 `node_id`、`node_name`、`parent_attempt_id`。批次事件 Sink 增加 `attempt_id`、`parent_attempt_id`。以上新增字段均为可空 `STRING`，同步实际作业的列映射和顺序。`occurred_date` 沿用既有日期映射，本地若为物化列则由表生成。
-- 以下 SQL 替换 `interface_monitor_kafka_to_clickhouse.sql` 中写入 `interface_monitor_event` 的 `SELECT`。`BATCH_RECEIVED` 映射沿用现有逻辑。
+- 事件 Sink 增加 `node_id`、`node_name`、`parent_attempt_id`。批次事件 Sink 增加 `attempt_id`、`parent_attempt_id`。以上新增字段均为可空 `STRING`，同步实际作业的列映射和顺序。`occurred_date` 由表按阶段发生时间物化，Sink 不写入该列。
+- 以下 SQL 替换 `interface_monitor_kafka_to_clickhouse.sql` 中写入 `interface_monitor_event_all_v2` 的 `SELECT`。`BATCH_RECEIVED` 映射沿用现有逻辑。
 
 ```sql
 SELECT
@@ -371,7 +371,7 @@ WHERE a.eventType IN (
 );
 ```
 
-同一文件里写入 `interface_monitor_batch_event` 的阶段 `SELECT` 也要追加两列，原有过滤条件及其他列保持现有映射：
+同一文件里写入 `interface_monitor_batch_event_all_v2` 的阶段 `SELECT` 也要追加两列，原有过滤条件及其他列保持现有映射：
 
 ```sql
     a.ruleId AS rule_id,

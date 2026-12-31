@@ -165,8 +165,13 @@
         WHERE stat_date BETWEEN toDate(lo)-2 AND toDate(hi)+1 AND shard_id=#{shard} AND row_kind='METRIC'
             AND <include refid="affectedMinute"><property name="minute" value="bucket_start"/></include>
     </sql>
+    <sql id="minuteColumns">
+        (stat_date,bucket_start,row_kind,statistics_completed_at,entrypoint,agent_id,started_count,success_count,
+            partial_failure_count,failure_count,cancelled_count,latency_sum_millis,latency_sample_count,latency_state,shard_id,version)
+    </sql>
     <insert id="batchMinutes">
         INSERT INTO LQ13_DataGovernance.interface_monitor_batch_minute_v2
+        <include refid="minuteColumns"/>
         WITH <include refid="minuteBounds"/>,
             stage='FINISH' AS finished,
             finished AND result IN ('SUCCESS','PARTIAL_FAILURE','FAILURE') AND isNotNull(millis) AS sampled
@@ -174,7 +179,7 @@
             countIf(stage='START'),countIf(finished AND result='SUCCESS'),countIf(finished AND result='PARTIAL_FAILURE'),
             countIf(finished AND result='FAILURE'),countIf(finished AND result='CANCELLED'),
             sumIf(ifNull(millis,toUInt64(0)),sampled),countIf(sampled),
-            quantilesTDigestIfState(0.95,0.99)(ifNull(millis,toUInt64(0)),sampled),1,#{shard},toUInt64(#{version})
+            quantilesTDigestIfState(0.95,0.99)(ifNull(millis,toUInt64(0)),sampled),#{shard},toUInt64(#{version})
         FROM (
             <include refid="batchSamples"/>
             UNION ALL
@@ -200,9 +205,10 @@
     </select>
     <insert id="batchCoverage">
         INSERT INTO LQ13_DataGovernance.interface_monitor_batch_minute_v2
+        <include refid="minuteColumns"/>
         WITH <include refid="minuteBounds"/>
         SELECT toDate(bucket),bucket,'COVERAGE',now64(3,'Asia/Shanghai'),'','',0,0,0,0,0,0,0,
-            quantilesTDigestIfState(0.95,0.99)(toUInt64(0),toUInt8(0)),1,#{shard},toUInt64(#{version})
+            quantilesTDigestIfState(0.95,0.99)(toUInt64(0),toUInt8(0)),#{shard},toUInt64(#{version})
         FROM (
             SELECT addMinutes(toStartOfMinute(lo),toInt64(number)) AS bucket FROM numbers(1441)
             WHERE bucket >= lo AND addMinutes(bucket,1) &lt;= hi

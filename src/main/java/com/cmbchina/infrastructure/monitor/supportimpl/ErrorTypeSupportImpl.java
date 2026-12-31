@@ -20,7 +20,7 @@ public class ErrorTypeSupportImpl implements ErrorTypeSupport {
 
     @Autowired
     private ErrorTypeMapper mapper;
-    @Autowired(required = false)
+    @Autowired
     private SkillRuntimeMapper runtime;
 
     @Override
@@ -60,9 +60,6 @@ public class ErrorTypeSupportImpl implements ErrorTypeSupport {
 
     @Override
     public boolean matches(String expression, String sample) {
-        if (runtime == null) {
-            throw new BusinessException(ResponseEnum.MONITOR_UPSTREAM_ERROR);
-        }
         try {
             return runtime.matches(expression, sample);
         } catch (DataAccessException error) {

@@ -25,13 +25,11 @@ import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.dao.DataRetrievalFailureException;
 import org.springframework.stereotype.Component;
 
 /** 从明细表及配置库读取链路数据。 */
 @Component
-@ConditionalOnProperty(name = "app.monitor.mock-enabled", havingValue = "false", matchIfMissing = true)
 public class MonitorTraceSupportImpl implements MonitorTraceSupport {
     @Autowired
     private MonitorTraceMapper traceMapper;

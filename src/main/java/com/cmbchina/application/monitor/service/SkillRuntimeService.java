@@ -34,18 +34,15 @@ import org.springframework.util.StringUtils;
 @Service
 public class SkillRuntimeService implements SkillRuntimeApplicationService {
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm:ss.SSS").withResolverStyle(ResolverStyle.STRICT);
-    @Autowired(required = false)
+    @Autowired
     private SkillRuntimeSupport support;
-    @Autowired(required = false)
+    @Autowired
     private RuntimeRefreshSupport refreshSupport;
     @Autowired
     private ExpertDirectorySupport expertDirectory;
 
     @Override
     public String refresh(RuntimeRefreshRequest request) {
-        if (refreshSupport == null) {
-            throw new BusinessException(ResponseEnum.MONITOR_UPSTREAM_ERROR);
-        }
         try {
             if (request == null || (request.getStartTime() == null && request.getEndTime() == null)) {
                 return TIME.format(refreshSupport.refresh(null, null));
@@ -77,9 +74,6 @@ public class SkillRuntimeService implements SkillRuntimeApplicationService {
     public List<SkillRuntimeRow> statistics(SkillRuntimeRequest request) {
         validateTimeRange(request);
         validateScope(request);
-        if (support == null) {
-            throw new BusinessException(ResponseEnum.MONITOR_UPSTREAM_ERROR);
-        }
         try {
             ExpertDirectory directory = expertDirectory.load();
             List<RuntimeAggregate> rows = support.query(filter(request, directory));

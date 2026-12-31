@@ -7,13 +7,11 @@ import com.cmbchina.infrastructure.monitor.dao.po.RuntimeShard;
 import java.util.List;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
 /** 刷新和分钟覆盖查询使用同一套集群分片标识。 */
 @Component
-@ConditionalOnProperty(name = "app.monitor.mock-enabled", havingValue = "false", matchIfMissing = true)
 public class RuntimeCluster {
     @Value("${app.monitor.clickhouse-cluster:}")
     private String cluster;

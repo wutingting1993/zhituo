@@ -11,8 +11,7 @@
     <sql id="deduplicatedInterfaceMetrics">
         SELECT bucket_start,interface_id,agent_id,metric_scope,
             tuple(started_count,success_count,failure_count,timeout_count,cancelled_count,
-                cache_read_count,cache_hit_count,latency_sample_count,latency_state,second_counts) AS metric,
-            toUInt8(0) AS statistics_conflict
+                cache_read_count,cache_hit_count,latency_sample_count,latency_state,second_counts) AS metric
         FROM LQ13_DataGovernance.interface_monitor_offline_daily_all_v2 FINAL
         WHERE row_kind='METRIC' AND <include refid="statisticsRange"/> AND <include refid="expectedShards"/>
             AND bucket_start GLOBAL IN (SELECT bucket_start FROM (<include refid="deduplicatedInterfaceCoverage"/>))
@@ -52,19 +51,18 @@
             interface_count,
             started_count / nullIf(effective_seconds, 0) AS average_qps,
             success_count / nullIf(effective_seconds, 0) AS success_tps,
-            if(missing_second_counts > 0 OR active_seconds = 0, NULL,
+            if(active_seconds = 0, NULL,
                 arraySort(throughput.2)[percentile_rank]) AS active_second_p95_qps,
-            if(missing_second_counts > 0 OR active_seconds = 0, NULL,
+            if(active_seconds = 0, NULL,
                 arraySort(throughput.3)[percentile_rank]) AS active_second_p95_success_tps,
-            if(missing_second_counts > 0 OR active_seconds = 0, NULL,
+            if(active_seconds = 0, NULL,
                 arrayMax(throughput.2)) AS peak_qps,
             failure_count / nullIf(success_count + failure_count, 0) AS error_rate,
             timeout_count / nullIf(success_count + failure_count, 0) AS timeout_rate,
             cache_hit_count / nullIf(cache_read_count, 0) AS cache_hit_rate,
             if(total_latency_samples = 0, NULL, latency_quantiles[1]) AS p95_millis,
             if(total_latency_samples = 0, NULL, latency_quantiles[2]) AS p99_millis,
-            total_latency_samples AS latency_sample_count,
-            statistics_conflict
+            total_latency_samples AS latency_sample_count
         FROM
         (
             SELECT
@@ -82,7 +80,6 @@
                 sum(cache_hit_count) AS total_cache_hit,
                 uniqExactIf(agent_id, metric_scope = 'EXECUTION' AND started_count > 0 AND agent_id != '') AS expert_count,
                 uniqExactIf(interface_id, metric_scope = 'EXECUTION' AND started_count > 0) AS interface_count,
-                countIf(empty(second_counts.1)) AS missing_second_counts,
                 sumMap(
                     arrayMap(offset -> bucket_epoch_second + offset, second_counts.1),
                     second_counts.2,
@@ -92,7 +89,6 @@
                 length(throughput.1) AS active_seconds,
                 intDiv(95 * active_seconds + 99, 100) AS percentile_rank,
                 sum(latency_sample_count) AS total_latency_samples,
-                max(statistics_conflict) AS statistics_conflict,
                 quantilesTDigestIfMerge(0.95, 0.99)(latency_state) AS latency_quantiles
             FROM
             (
@@ -110,7 +106,6 @@
                     metric.8 AS latency_sample_count,
                     metric.9 AS latency_state,
                     metric.10 AS second_counts,
-                    statistics_conflict,
                     intDiv(toUnixTimestamp64Milli(bucket_start), 1000) AS bucket_epoch_second,
                     toInt64(toUInt32(#{range.bucketSeconds})) * 1000 AS bucket_ms,
                     multiIf(lower(trimBoth(#{groupBy})) = 'interface', interface_id, lower(trimBoth(#{groupBy})) = 'expert', agent_id, '') AS group_key,
@@ -186,7 +181,7 @@
     <sql id="deduplicatedBatchRows">
                 SELECT bucket_start,row_kind,agent_id,toUnixTimestamp64Milli(statistics_completed_at) AS completed_at_ms,
                     tuple(started_count,success_count,partial_failure_count,failure_count,cancelled_count,
-                        latency_sum_millis,latency_sample_count,latency_state) AS metric,toUInt8(0) AS statistics_conflict
+                        latency_sum_millis,latency_sample_count,latency_state) AS metric
                 FROM LQ13_DataGovernance.interface_monitor_batch_minute_all_v2 FINAL
                 WHERE <include refid="statisticsRange"/>
                     AND <include refid="expectedShards"/>
@@ -205,7 +200,6 @@
         <choose>
             <when test="groupBy != null and groupBy.trim().equalsIgnoreCase('expert')">
                 SELECT agent_id AS group_key,
-                    max(statistics_conflict) AS statistics_conflict,
                     sum(metric.1) AS started_count,
                     sum(metric.2) AS success_count,
                     sum(metric.3) AS partial_failure_count,
@@ -228,7 +222,6 @@
             CAST(min(minute_at) AS String) AS bucket_start,
             CAST(max(minute_at + INTERVAL 1 MINUTE) AS String) AS bucket_end,
             count() * 60 AS effective_seconds,
-            max(statistics_conflict) AS statistics_conflict,
             CAST(fromUnixTimestamp64Milli(nullIf(max(completed_at_ms), 0), 'Asia/Shanghai') AS String) AS statistics_completed_at,
             sum(started_count) AS started_count,
             sum(success_count) AS success_count,
@@ -250,7 +243,6 @@
             SELECT
                 bucket_start AS minute_at,
                 maxIf(completed_at_ms, row_kind = 'COVERAGE') AS completed_at_ms,
-                max(statistics_conflict) AS statistics_conflict,
                 sum(metric.1) AS started_count,
                 sum(metric.2) AS success_count,
                 sum(metric.3) AS partial_failure_count,

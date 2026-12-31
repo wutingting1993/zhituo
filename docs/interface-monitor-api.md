@@ -93,7 +93,7 @@
 | active_second_p95_success_tps | integer (int64) | 必填、可空 | 活跃秒成功完成次数的第 95 百分位 |
 | peak_qps | integer (int64) | 必填、可空 | 活跃秒开始次数的最大值 |
 
-自然秒按事件发生时间划分。开始或结束事件使该秒成为活跃秒。两个 P95 使用同一组活跃秒，缺少开始或成功完成事件的秒分别计 0。先在查询分组和指标口径内按同一秒合并计数，再排序取第 `ceil(0.95 × 活跃秒数)` 项。没有活跃秒或分组包含尚未生成秒级计数的指标行时，三项均为 null。
+自然秒按事件发生时间划分。开始或结束事件使该秒成为活跃秒。两个 P95 使用同一组活跃秒，缺少开始或成功完成事件的秒分别计 0。先在查询分组和指标口径内按同一秒合并计数，再排序取第 `ceil(0.95 × 活跃秒数)` 项。没有活跃秒时，三项均为 null。
 
 请求示例 `POST /api/v1/interface-monitor/interfaces`，请求体为 `{"startDate":"2026-11-19","endDate":"2026-11-19"}`。响应指标片段如下。
 
@@ -273,7 +273,7 @@ summary 和 points 的每项均返回下表字段，计数为非负 int64。buck
 
 请求示例：`{"startDate":"2026-11-27","endDate":"2026-11-27","interfaceId":"local-iface-1"}`。响应新增字段片段：`{"cacheEnabled":false}`，位于原成功信封的 `data` 内；原有 items、coverage、statisticsCompletedAt 保留。配置未关联时原响应中不出现 cacheEnabled。
 
-本机缓存四态验收：执行 [MySQL 缓存配置样例](../database/mysql-monitor-cache-local-seed.sql)，仅调整 local-iface-1/2/3/4。账户查询（local-iface-1）关闭缓存，资产与理财持仓汇总（local-iface-2）开启缓存且当前样例命中率为 0，长名称批量查询接口（local-iface-3）不关联发布版本、配置未知。前三种沿用现有 ClickHouse 监控样例。再执行 [ClickHouse 命中样例](../database/clickhouse-monitor-cache-hit-local-seed.sql) 并刷新当天统计，新增「缓存命中验证查询」（local-iface-4）：缓存开启，20 次成功执行，10 次命中与 10 次未命中，命中率 50%。事件固定标识，重复执行同一天样例按 FINAL 去重。
+本机缓存四态验收：执行 [MySQL 缓存配置样例](../database/mysql-monitor-cache-local-seed.sql)，仅调整 local-iface-1/2/3/4。账户查询（local-iface-1）关闭缓存，资产与理财持仓汇总（local-iface-2）开启缓存且当前样例命中率为 0，长名称批量查询接口（local-iface-3）不关联发布版本、配置未知。前三种沿用现有 ClickHouse 监控样例。再执行 [ClickHouse 命中样例](../database/clickhouse-monitor-cache-hit-local-seed.sql) 并通过 `/skill-runtime/refresh` 指定样例发生日补算，新增「缓存命中验证查询」（local-iface-4）：缓存开启，20 次成功执行，10 次命中与 10 次未命中，命中率 50%。事件固定标识，重复执行同一天样例按 FINAL 去重。
 
 ## POST /api/v1/interface-monitor/expert-executions
 
@@ -303,7 +303,7 @@ summary 和 points 的每项均返回下表字段，计数为非负 int64。buck
 | --- | --- |
 | 执行次数、成功次数、失败次数、超时次数、取消次数 | 分别统计开始、成功终态、失败终态、超时失败终态和取消终态。超时属于失败。 |
 | QPS、成功 TPS | 开始次数、成功次数分别除以已发布的 10 分钟桶秒数之和，包含已覆盖的空闲秒。 |
-| 活跃 P95 QPS、活跃 P95 成功 TPS、峰值 QPS | 同一自然秒先合并计数。只使用有开始或终态的秒，对开始次数和成功次数分别取第 `ceil(0.95 × 活跃秒数)` 项，峰值取开始次数最大值。无活跃秒或缺少历史秒级数据时为空。 |
+| 活跃 P95 QPS、活跃 P95 成功 TPS、峰值 QPS | 同一自然秒先合并计数。只使用有开始或终态的秒，对开始次数和成功次数分别取第 `ceil(0.95 × 活跃秒数)` 项，峰值取开始次数最大值。无活跃秒时为空。 |
 | 错误率、超时率 | 失败次数、超时次数分别除以成功加失败次数。分母为零时为空。 |
 | P95 / P99 耗时、耗时样本数 | 仅使用有耗时的成功、失败终态。合并 t-digest 状态取近似分位数，单位毫秒。无样本时分位数为空。 |
 | 缓存读取数、命中数、命中率 | 仅接口执行终态的 HIT、MISS、READ_ERROR 计入读取，HIT 计入命中。命中率为命中数除以读取数。页面另用接口当前发布配置展示是否开启缓存。 |
@@ -428,7 +428,7 @@ summary 和 points 的每项均返回下表字段，计数为非负 int64。buck
 
 筛选字符串首尾去空白，空值表示未指定该条件，单项最多 256 字符。`bbkIds` 会去重，空数组或 null 查询全部分行。工作流按链路内已采集的 `WORKFLOW` 节点标识筛选，与时间、专家、接口等条件按且组合。组合查询时，同时指定接口和错误时，两个条件必须命中同一个接口执行或上游事件。默认批量模式下，专家匹配和展示优先使用带专家的最早 `FINISH`，其次使用带专家的最早 `START`。链路模式不再使用查询结束后 10 分钟截断。默认批量模式仍使用 `app.monitor.trace-finish-window-minutes` 配置的读取窗口。仅默认批量模式的批次摘要及状态筛选使用最早 `FINISH` 的 `outcome`，没有终态时按 `PENDING` 匹配。同一开始时间按批次 ID 倒序分页。缓存状态按批次匹配。三档汇总仅统计上报 `HIT` 或 `MISS` 的接口执行终态。两者均有为部分命中，仅有 `HIT` 为全部命中，仅有 `MISS` 为全部未命中。读取异常单独标记，不计入三档汇总。没有命中、未命中或读取异常记录的批次可按未查询缓存筛选。多个缓存选项之间为或关系，缓存筛选与其他条件按且组合。非法缓存状态返回业务错误 10000。
 
-关键字命中同一批次内任一批量 HTTP 或上游调用快照即可，与其他筛选条件按且组合。正文使用与快照详情一致的文本及历史 Base64 解码规则。匹配按批次开始日期查询快照，涵盖归在该日期下的跨日响应。只搜索仍可查询的已采集内容。关键字条件同时应用于总条数与分页，响应结构不变。字符串超长返回 `10000`，快照表查询失败返回 `10006`。
+关键字命中同一批次内任一批量 HTTP 或上游调用快照即可，与其他筛选条件按且组合。正文直接匹配快照表中保存的文本，与详情返回值一致，不做解码。匹配按批次开始日期查询快照，涵盖归在该日期下的跨日响应。只搜索仍可查询的已采集内容。关键字条件同时应用于总条数与分页，响应结构不变。字符串超长返回 `10000`，快照表查询失败返回 `10006`。
 
 成功响应的 data 含数组 `items`、筛选后的整数总条数 `total` 及实际返回的整数页码 `pageNumber`，三者均非空。每项为批次对象，含 `start`、可空的 `finish`、可空的 `timeRange`、可空的 `expert`、去重的 `interfaces` 和 `cacheStatuses` 数组，以及可空的字符串 `matchedEventId` 和 `errorMessage`。`expert` 和 `interfaces[]` 名称对象的 `id`、`name` 均为字符串，缺少配置名称时 `name` 使用 ID。可空字符串 `ownerName`、`ownerId` 的取值同统计列表，例如 `{"id":"local-expert-1","name":"财富顾问","ownerName":"示例人员","ownerId":"local-user-1"}`。无终态时 finish 为 null，历史采集口径的 finish.elapsedMillis 为 null。`cacheStatuses` 最多返回一个汇总状态和一个读取异常标记，未查询缓存时返回空数组。例如，一个接口命中且另一个读取异常时返回 `["ALL_HIT","READ_ERROR"]`。
 
@@ -503,7 +503,7 @@ summary 和 points 的每项均返回下表字段，计数为非负 int64。buck
 
 两种模式的 `events` 均仅将上述两个引擎入口的 START 和 FINISH 返回为 HTTP 节点。默认批量模式的时间范围也排除其他 HTTP 入口。规则查找和解析失败仍作为独立事件保留，工作流、模块、服务、接口执行和下游调用沿用原有口径。
 
-上线前按目标集群流程在事件表及查询分布式表应用[链路字段迁移](../database/clickhouse-monitor-trace-columns.sql)。
+链路字段由[统一建表脚本](../database/clickhouse-runtime-incremental.sql)定义。
 
 链路追踪详情传 `chainMode`（可选 boolean，默认 false）为 true，必填非空字符串 batchId、traceId、startedAt 分别来自列表 start.batchId、start.traceId、start.occurredAt。attemptId 为可空字符串，传入非空值时校验入口调用 ID。即使无批量调用也可定位入口。请求示例 `{"chainMode":true,"batchId":"B1","traceId":"T1","startedAt":"2026-12-17 14:03:00.000"}`。响应沿用下方 batch 和 events 结构，batch 的入口和终态与链路列表一致，返回实际接口名称数组，不返回 batchCalls、batchCallCount 和 interfaceCount；batchElapsedMillis 为 null。校验失败返回 10000，数据源错误返回 10006。
 
@@ -560,7 +560,7 @@ data 中的 `batch` 结构同列表项，专家及终态遵循相同选择规则
 | `bodyStatus` | string | `CAPTURED`、`EMPTY`、`NOT_RECEIVED`、`NOT_CAPTURED` 或 `INCOMPLETE` |
 | `contentType` | string 或 null | 已采集的正文媒体类型及字符编码 |
 | `byteCount` | integer 或 null | 有正文时为 UTF-8 文本的字节数，空正文为 0。正文不可用时为已知的原始字节数或 null |
-| `body` | string 或 null | 完整纯文本，空正文为 `""`，正文不可用时为 null。历史 Base64 行在解码后为有效 UTF-8 且符合记录字节数时返回解码文本 |
+| `body` | string 或 null | 完整纯文本，空正文为 `""`，正文不可用时为 null。按存储原文返回，历史编码文本不解码 |
 | `requestUrl` | string 或 null | 请求行的实际 URL，保留查询串。响应行或历史未采集时为 null |
 | `requestHeaders` | object 或 null | 请求行采集到的头部，键为头部名称，值为字符串数组。空对象表示采集到零个头部，null 表示无采集值 |
 | `responseHeaders` | object 或 null | 响应行采集到的头部，字段结构同请求头。收到头部后正文读取失败时仍有头部数据。未收到响应时为 null，可结合 `bodyStatus=NOT_RECEIVED` 区分 |

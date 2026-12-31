@@ -222,7 +222,6 @@ CREATE TABLE LQ13_DataGovernance.interface_monitor_batch_minute_v2
     latency_sum_millis UInt64 COMMENT '成功、部分失败和失败请求的总耗时',
     latency_sample_count UInt64 COMMENT '耗时样本数，不包含取消',
     latency_state AggregateFunction(quantilesTDigestIf(0.95, 0.99), UInt64, UInt8) COMMENT '可合并的整批耗时分布',
-    http_latency_only UInt8 DEFAULT 0 COMMENT '耗时分布是否仅包含 HTTP 样本',
     shard_id String COMMENT '统计来源分片',
     version UInt64 COMMENT '分片重算版本'
 )

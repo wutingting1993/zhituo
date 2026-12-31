@@ -36,6 +36,23 @@ ClickHouse 22.3.2.1。运行时只读写以 `_v2` 结尾的监控表。所有页
 5. 同批事件跨度和迟到均不得超过 24 小时。每页最多一万批次，每组最多五百批次，按[固定日期规则](skill-runtime-detail-design.md)重算。接口执行独立按每段变化的调用阶段重算，记录所有受影响的桶。若更早事件迟到，原桶与新桶都重算，消失的旧分组写零。补算只为完整包含的闭合桶新增覆盖。增量发布本次闭合的桶，受影响的已覆盖桶同步更新。
 6. 分片检查点 `monitor_runtime_refresh_v2` 通过条件更新取得写入权并分配单调版本。失败后核查已提交分片。若 running 仍为 1，先隔离旧执行者，确认 ClickHouse 查询和写入已停止、副本追平，再按分片及原版本条件解除占用，保留版本和时间。重试原补算区间或继续增量。已有明细缺失检查点时从备份恢复，禁止从零覆盖。没有运行时旧架构开关。
 
+## 已有 v2 表升级
+
+批量分钟表仅统计 HTTP 耗时。已部署旧版 v2 表时，先部署显式列写入的后端，确认所有旧写入者已停止，核对历史耗时样本均为 HTTP 口径。混有其他口径时先按事件发生日补算并核对。随后在各节点更新分布式表，每个复制分片在一个副本上更新本地表。新建表无需执行此步骤。
+
+```sql
+ALTER TABLE LQ13_DataGovernance.interface_monitor_batch_minute_all_v2 DROP COLUMN IF EXISTS http_latency_only;
+ALTER TABLE LQ13_DataGovernance.interface_monitor_batch_minute_v2 DROP COLUMN IF EXISTS http_latency_only;
+```
+
+## 本机造数
+
+五个脚本只用于本机，写入 v2 分布式入口。执行后等待写入可见，调用 `/skill-runtime/refresh` 按样例发生时间补算。固定日期样例不能依赖无参增量发现。
+
+- [批量请求](../database/clickhouse-monitor-batch-local-seed.sql)先生成最近八天的入口和终态，再执行[关联接口](../database/clickhouse-monitor-batch-local-interface-seed.sql)。
+- [缓存命中](../database/clickhouse-monitor-cache-hit-local-seed.sql)使用 2026-11-27。
+- [跨日链路](../database/clickhouse-monitor-external-trace-local-seed.sql)和[复杂链路](../database/clickhouse-monitor-external-trace-complex-local-seed.sql)覆盖 2026-12-14 至 2026-12-15，补算结束时间取 16 日零点。
+
 ## 本机验证记录
 
 本机单分片 local_monitor 使用 ReplacingMergeTree。2026-11-19 至 2026-12-31（不含）补算后，任务 292、模块 2409、链路 369、批量调用 2444、报文 47 行。接口阶段按键去重后 START 15512、FINISH 15511，与十分钟表计数一致。生产仍需验证多副本可见性、跨片合并、峰值内存和读放大，特别是按日回读阶段及大批次重算。
